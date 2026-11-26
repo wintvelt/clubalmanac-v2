@@ -171,15 +171,23 @@ Waarom:
 - Alle stand staat dan in Convex (invariant 3). Een nieuwe host begint leeg.
 - Kenmerken gaan alleen de backend in, nooit eruit, ook niet naar de service (strenger dan invariant 12).
 - Toestemming, toegang en correcties staan al in Convex. Het indelen leest ze in dezelfde transactie als het resultaat. Een toestemming die tijdens een run wordt ingetrokken, telt dus vanzelf mee.
-- Een nieuwe foto sluit aan zonder alles opnieuw in te delen: zijn gezichten worden alleen met de referenties vergeleken.
+- Een nieuwe foto sluit aan zonder alles opnieuw in te delen: zijn gezichten worden alleen met de referenties en de open groepjes vergeleken.
 
 Hoe het indelen werkt:
 1. **Referentie.** Een gezicht dat het lid of de oprichter met de hand aanwees als dat lid ("dit gezicht ben ik"). Alleen leden met toestemming hebben referenties. Een automatisch gevonden gezicht is geen referentie: dan zou een fout zichzelf versterken. Per lid tellen de nieuwste 50.
-2. **Automatisch.** Elk nieuw gezicht wordt vergeleken met de referenties van alle leden met toestemming (cosinus). Het beste lid boven de drempel (A13) krijgt het gezicht. Per foto krijgt een lid hooguit één gezicht: het gezicht met de hoogste score.
-3. **Kring.** Alle leden met toestemming doen mee, niet alleen de leden van de groepen van de foto. Toestemming is algemeen (besluit 6), en wie wat ziet, regelt de toegang (A8).
-4. **Nieuwe of vervallen referentie.** Dan worden eerdere foto's opnieuw beoordeeld. Hoe, hangt af van open vraag 1: zonder bewaarde kenmerken gaan de foto's opnieuw door de service; met bewaarde kenmerken doet Convex het zelf.
+2. **Automatisch.** Elk nieuw gezicht wordt vergeleken met de referenties van de leden in de kring (cosinus). Het beste lid boven de drempel (A13) krijgt het gezicht. Per foto krijgt een lid hooguit één gezicht: het gezicht met de hoogste score.
+3. **Kring (besluit 13).** Een lid met toestemming is alleen kandidaat op een foto die in een album staat van een groep waar hij nu lid van is. Een foto in geen album (alleen Mijn foto's) herkent niemand automatisch; met de hand kan het lid zichzelf er wel op zetten (A8). Een automatische toewijzing telt alleen zolang de foto in een groep van het lid staat; gaat het lid uit die groep, of de foto uit die albums, dan telt hij niet meer. Een gezicht met de markering "geen lid" krijgt nooit automatisch een lid.
+4. **Nieuwe kring of referentie.** Komt er een referentie bij of gaat er een weg, komt een foto in een album van een nieuwe groep, of komt er een lid bij een groep, dan worden de foto's in die groep(en) opnieuw beoordeeld. Een gezicht dat nog kenmerken heeft (open groepje, of van een lid), beoordeelt Convex zelf. Een foto met een gezicht zonder kenmerken, zonder lid en zonder "geen lid" gaat opnieuw door de service (een nieuwe ronde, besluit 11).
 
-**Een naam bij splitsen of samenvoegen.** Een toewijzing hangt aan een foto en een lid (en eventueel aan een plek in die foto), nooit aan een groepje gezichten. Groepjes bestaan alleen bij optie B van open vraag 1, als hulpmiddel voor de oprichter. Splitst of verandert een groepje, dan verandert geen enkele toewijzing.
+**Groepjes (besluit 9, 10, 11).**
+1. **Alleen bij de eerste verwerking.** De eerste keer dat een foto een resultaat krijgt, komt elk gezicht zonder lid in een groepje: bij het open groepje met het meest gelijkende gezicht (cosinus boven de drempel), anders in een nieuw groepje. Open is een groepje met een gezicht dat nog kenmerken heeft. Oude foto's tellen niet mee.
+2. **30 dagen.** Vanaf die verwerking blijven de kenmerken van zo'n gezicht hooguit 30 dagen (A13). Daarna wist een ronde in Convex ze; het kader blijft, zonder groepje. Wordt het gezicht in die tijd aan een lid toegewezen, dan blijven zijn kenmerken bij dat lid (toestemming). Verliest een gezicht zijn lid (weggehaald, referentie vervallen, toestemming uit), dan gaan zijn kenmerken meteen weg en komt het niet (meer) in een groepje.
+3. **Een nieuwe ronde** (draaien, een nieuw model, een nieuwe kring of referentie): een gezicht zonder lid wordt meteen weer vergeten. Geen groepje, geen nieuwe termijn. Een gezicht dat in een open groepje zat, valt er dan uit (A-keuze 13).
+4. **Wat de oprichter ziet.** Van een groepje alleen de gezichten op foto's in een album van zijn groep, die nog kenmerken hebben, zonder lid en zonder "geen lid". Een groepje dat ook gezichten op foto's van een andere groep heeft, toont hij alleen voor zijn deel, en zijn acties raken alleen dat deel.
+5. **Toewijzen.** De oprichter wijst zijn deel van een groepje in één keer toe aan een lid van zijn groep met toestemming. Dat telt als een beslissing van de oprichter met dat gezicht, per foto (A4.1: dus referenties). Een foto waar het lid zelf al over besliste, slaat hij over, net als een foto waar het lid al op een ander gezicht staat.
+6. **"Geen lid" (besluit 10).** De oprichter markeert zijn deel van een groepje. De kenmerken gaan meteen weg; het kader blijft met de markering, en komt nooit meer in een groepje, ook niet na een nieuwe ronde (de markering gaat mee naar het gezicht op dezelfde plek, zoals een beslissing met de hand). Wijst iemand het gezicht later met de hand aan, dan gaat de markering weg.
+
+**Een naam bij splitsen of samenvoegen.** Een groepje splitst of voegt nooit samen: een gezicht komt er één keer in en gaat er alleen uit (toegewezen, "geen lid", termijn voorbij, nieuwe ronde). Een toewijzing hangt aan een foto en een lid (en eventueel een plek), nooit aan een groepje. Toewijzen per groepje maakt gewone beslissingen per foto; daarna doet het groepje er niet meer toe.
 
 **Een correctie overleeft een run** (besluit 8):
 - Een correctie is een beslissing over (foto, lid): "staat erop" of "staat er niet op", door het lid zelf of door een oprichter. Met "staat erop" kan een plek mee: het gezicht dat werd aangewezen.
@@ -210,9 +218,11 @@ Vijf nieuwe tabellen. De velden die naar een andere tabel wijzen, liggen vast (W
 |---|---|---|---|
 | `faceConsents` | lid met toestemming | `userId` (verplicht) | sinds wanneer. Geen rij = geen toestemming |
 | `faceScans` | foto die de service had | `photoId` (verplicht) | voor welke stand en welk model, gelukt of mislukt, aantal pogingen, of hij uitstaat bij een run |
-| `faces` | gevonden gezicht | `photoId` (verplicht), `userId` (optioneel: het lid van dit gezicht) | plek, score, kenmerken (alleen waar A15 dat toestaat), hoe toegewezen (automatisch, door het lid, door een oprichter) |
+| `faces` | gevonden gezicht | `photoId` (verplicht), `userId` (optioneel: het lid van dit gezicht) | plek, score, kenmerken (bij een lid met toestemming, of hooguit 30 dagen in een groepje), groepje (een ondoorzichtige sleutel, geen id), tot wanneer, de markering "geen lid", hoe toegewezen (automatisch, door het lid, door een oprichter) |
 | `photoPeople` | beslissing met de hand over (foto, lid) | `photoId`, `userId` (beide verplicht) | staat erop of niet, door het lid zelf of door een oprichter, wanneer, en eventueel de plek |
 | `faceRuns` | run | geen | begin, laatste teken van leven, einde, aantallen |
+
+De markering "geen lid" staat op het gezicht en gaat bij een nieuwe ronde mee naar het gezicht op dezelfde plek. Op `faceScans` staat of de foto al eens een resultaat had (de eerste verwerking, A4).
 
 - **Plek:** `{ x, y, w, h }`, tussen 0 en 1, als deel van de breedte en hoogte van de **ruwe** pixels van *groot* (A1.2).
 - **Geen verwijzing die kan blijven hangen.** De oprichter die een beslissing nam, wordt niet bewaard: wie het was, doet er niet toe (de laatste oprichter wint), en zo laat zijn vertrek niets achter. Een run wordt niet met een id bewaard op een foto of gezicht.
@@ -268,7 +278,7 @@ Volgorde van de controles, zoals WP41:
   - `embedding` heeft precies 128 eindige getallen.
   - `error` is tekst van hooguit 200 tekens.
 - **Wordt niet bewaard (`skipped`)** als de foto weg is, niet op naam van deze run staat, of een andere stand heeft dan bij `claim`. Een gedraaide foto komt dan vanzelf terug in de volgende `claim`. Er ontstaat nooit een gezicht zonder foto (invariant 18).
-- **Wordt wel bewaard (`stored`):** de gezichten vervangen alle vorige gezichten van die foto. Daarna deelt Convex ze in (A4).
+- **Wordt wel bewaard (`stored`):** de gezichten vervangen alle vorige gezichten van die foto. Daarna deelt Convex ze in (A4): eerst leden in de kring en beslissingen met de hand, dan, alleen bij de eerste verwerking, groepjes. Een gezicht zonder lid in een nieuwe ronde bewaart alleen zijn plek (en de markering "geen lid" als die op die plek stond).
 - **Met `error`** telt het als een mislukte poging, en de foto komt terug.
 
 **Verder:**
@@ -305,6 +315,19 @@ Weigeringen:
 - `faces.photosOf({ userId })`: de foto-id's waarop dat lid staat, nieuwste eerst (`takenAt`, anders `createdAt`). Alleen foto's waar de caller nu toegang toe heeft. Een lid dat de caller niet mag zien, zonder toestemming of onbekend: `[]`. Zo is er geen verschil te zien.
 - `faces.consentingMembers({ groupId })`: de leden van de groep met toestemming, als `{ _id, name? }`. Geen lid van de groep: `NOT_MEMBER`.
 
+**Groepjes, alleen voor de oprichter (besluit 9, 10; A4 Groepjes):**
+- `faces.clusters({ groupId })`: `[{ clusterId: string, faces: [{ _id, photoId, box }] }]`. Per open groepje zijn deel (A4 Groepjes 4); een groepje zonder gezichten in zijn deel staat er niet in. Grootste groepje eerst.
+- `faces.assignCluster({ groupId, clusterId, userId })`: zijn deel toewijzen (A4 Groepjes 5). Geeft `{ assigned: number }`.
+- `faces.markNotMember({ groupId, clusterId })`: zijn deel markeren als "geen lid" (A4 Groepjes 6). Geeft `{ marked: number }`.
+
+Weigeringen, zoals WP28 (`requireFounder`):
+- Geen lid van de groep, of een onbekende groep: `NOT_MEMBER`.
+- Wel lid, geen oprichter (ook een admin): `NOT_ALLOWED`.
+- `assignCluster` aan een lid zonder toestemming of buiten de groep, of een onbekend lid: `NOT_MEMBER`.
+- Een onbekend, verlopen of ander groepje (of een groepje zonder gezichten in zijn deel): `assigned` of `marked` is 0, geen weigering. Zo verraadt een sleutel niets.
+
+**"Geen lid" met de hand weg:** wijst iemand een gemarkeerd gezicht met `faces.assign` (met `faceId`) toe, dan gaat de markering weg.
+
 **Voor alle functies:**
 - Een return-validator zonder `any` (WP23).
 - Nergens kenmerken, score, tijden of `photoPeople`-details.
@@ -315,6 +338,7 @@ Weigeringen:
 Intern, dus alleen met `npx convex run` (Wouter, dashboard-rechten):
 - `faces.status({})`: tellingen. Foto's, te verwerken, verwerkt, mislukt, gezichten, toegewezen, leden met toestemming, en de laatste run (begin, einde, aantallen).
 - `faces.inspect({ userId })`: de foto's van dat lid. Per foto het id, de albums, `takenAt`, hoe toegewezen en de score.
+- In `status` ook: het aantal open groepjes, gezichten met kenmerken zonder lid (en de oudste), en gezichten met "geen lid".
 
 Geen van beide geeft kenmerken (invariant 12).
 
@@ -325,9 +349,11 @@ Voor de steekproef (gate-stap 1) een script in `scripts/`. Het schrijft *groot* 
 - **P12** (foto weg, elke route via `internalRemovePhoto`): `faces`, `faceScans` en `photoPeople` van die foto gaan mee, in dezelfde transactie. Daarna wijst niets meer naar de foto.
 - **P8 erbij** (draaien of spiegelen): de foto moet opnieuw verwerkt worden, want de stand verandert. Beslissingen met de hand blijven. De oude gezichten blijven zichtbaar tot het nieuwe resultaat er is; hun plek is in ruwe pixels, dus die klopt nog.
 - **U19** (account weg, WP29): zijn toestemming, zijn beslissingen (ook die een oprichter over hem nam), en de koppeling en kenmerken van zijn gezichten. Zijn gezichten op andermans foto's blijven als plek zonder lid en zonder kenmerken. Beslissingen die hij als oprichter over anderen nam, blijven: er staat geen verwijzing naar hem in.
-- **FC1** (nieuw, toestemming uit): als U19, maar het account blijft. Meteen onzichtbaar. Weg in dezelfde transactie, of in stappen die direct gepland worden. Zet hij later weer aan, dan begint hij zonder referenties.
+- **FC1** (nieuw, toestemming uit): als U19, maar het account blijft. Meteen onzichtbaar. Weg in dezelfde transactie, of in stappen die direct gepland worden. Zet hij later weer aan, dan begint hij zonder referenties. Zijn vroegere gezichten komen niet in een groepje (geen eerste verwerking).
+- **FC2** (nieuw, cron elk uur `"faces forget"` → `internal.faces.forgetExpired`): wist de kenmerken van elk gezicht zonder lid waarvan de 30 dagen voorbij zijn; het kader blijft, zonder groepje. Ruimt ook runs ouder dan 14 dagen op. Een gezicht met een lid raakt hij niet.
+- **Kring (A4.4):** een foto in een album van een nieuwe groep (`albums.addPhoto`, upload in een album) of een nieuw lid in een groep (uitnodiging aanvaard) zet een nieuwe beoordeling in gang voor die groep.
 - **Bewust niets:**
-  - een lid gaat uit een groep (M), een groep gaat weg (G), een foto gaat uit een album (AP): de beslissingen blijven. Wie wat ziet, volgt uit de toegang van dat moment (A8);
+  - een lid gaat uit een groep (M), een groep gaat weg (G), een foto gaat uit een album (AP): de beslissingen met de hand blijven. Een automatische toewijzing telt dan niet meer als de foto niet meer in een groep van het lid staat (A4.3). Wie wat ziet, volgt uit de toegang van dat moment (A8);
   - vertrekt een lid uit de enige groep met die foto, dan ziet hij de foto niet meer en kan hij zichzelf er niet meer afhalen. Toestemming uitzetten wist wel alles.
 
 ### A11. Bewaking (MON1, WP10)
@@ -335,6 +361,9 @@ Voor de steekproef (gate-stap 1) een script in `scripts/`. Het schrijft *groot* 
 Alleen als `FACES_SECRET` op de deployment staat:
 - **Geen geslaagde run in 48 uur** (ook: nog nooit): één regel met `gezichtsherkenning` en het tijdstip van de laatste geslaagde run. Een run is geslaagd als hij zich afmeldde, en niet elke aangeboden foto erin mislukte. Dit dekt "draait niet" en "elke run mislukt" (invariant 20).
 - **Per foto die drie keer mislukte** voor zijn huidige stand: een regel met het foto-id en `gezichten mislukt`. Hij verdwijnt als de foto weg is, gedraaid is, of alsnog lukt.
+
+Altijd, ook zonder geheim:
+- **Kenmerken te lang bewaard:** één regel met `gezichtskenmerken` en het aantal, als er een gezicht zonder lid is met kenmerken van meer dan 31 dagen oud (de cron van FC2 loopt niet). Besluit 9 is dan geschonden; dat mag niet stil blijven.
 - **FK's in `MONITORED_FKS`:** `faceConsents.userId`, `faceScans.photoId`, `faces.photoId`, `faces.userId` (optioneel), `photoPeople.photoId` en `photoPeople.userId`. De import vult deze tabellen niet (`NOT_LOADED_BY_IMPORT`). Een reset op dev leegt ze; daarna doet de service de backfill opnieuw, en zijn beslissingen met de hand weg.
 
 ### A12. De service (de image)
@@ -371,7 +400,9 @@ Alleen als `FACES_SECRET` op de deployment staat:
 | Drempel | cosinus ≥ 0,363 | de drempel van OpenCV voor SFace; bijstellen na de steekproef in de gate |
 | Overlap van een plek met de hand | minstens 0,5 (doorsnede gedeeld door vereniging) | |
 | Referenties per lid | de nieuwste 50 | houdt het vergelijken klein, ook bij elke nieuwe foto |
-| Bewaren van gezichten zonder toewijzing | zie A15 | Wouter |
+| Kenmerken van een gezicht zonder lid | hooguit 30 dagen na de eerste verwerking | besluit 9 |
+| Cron die ze wist (FC2) | elk uur | zo is "hooguit 30 dagen" ook echt hooguit 30 dagen plus een uur |
+| Melding "te lang bewaard" (A11) | ouder dan 31 dagen | een dag marge boven de cron |
 
 ### A14. Backfill: aantal en duur (pre-flight)
 
@@ -382,32 +413,14 @@ Alleen als `FACES_SECRET` op de deployment staat:
 - **Kosten:** dataverkeer ±0,5 GB per volledige ronde (±$0,20). Function calls ±5.000 per ronde. Opslag ±1,2 KB per gezicht met kenmerken. Geen merkbare kosten.
 - **Op prod pas na de gate**, via de normale release. Daarvoor eerst `FACES_SECRET` op prod en de LaunchAgent met de prod-waarden.
 
-### A15. Open vraag 1: gezichten zonder toewijzing (opties voor Wouter)
+### A15. Gezichten zonder toewijzing (besloten: optie B)
 
-Elke optie verwerkt het gezicht van een niet-lid even. Dat is onder de AVG ook verwerking. Het verschil zit in wat er daarna bewaard blijft. Een plek (een vak in de foto) is geen biometrisch gegeven; kenmerken wel (art. 9). Wat in alle drie hetzelfde is:
-- kenmerken van een gezicht dat aan een lid met toestemming is toegewezen, blijven zolang die toestemming er is;
-- toestemming uit of account weg wist ze meteen.
+Wouter koos optie B (besluit 9–11): kenmerken van een gezicht zonder lid blijven hooguit 30 dagen, in groepjes, alleen na de eerste verwerking van de foto. De werking staat in A4 (Groepjes), A8 en A10 (FC2).
 
-**Optie A: alleen de plek.**
-Van een gezicht zonder toewijzing bewaart Convex alleen de plek, geen kenmerken. De kenmerken bestaan alleen even, in de service en in de transactie die het resultaat verwerkt.
-- Privacy: geen opgeslagen kenmerken van niet-leden, of van leden zonder toestemming. Het kleinst mogelijke.
-- Voor de oprichter: geen groepjes onbekende gezichten. Hij of het lid wijst een gezicht per foto aan. Na een paar referenties vindt de service de rest.
-- Een nieuwe referentie of een nieuwe toestemming laat alle foto's opnieuw door de service gaan: een ronde van 15–45 minuten, ±$0,20. Het resultaat komt dus pas na de volgende run(s), niet meteen.
-- Aanwijzen van een gezicht zonder kenmerken: de foto gaat opnieuw door de service, en het gezicht op die plek krijgt zijn kenmerken bij het lid.
-
-**Optie B: tijdelijk, voor groepjes.**
-Kenmerken van een gezicht zonder toewijzing blijven hooguit **30 dagen** na de verwerking (voorstel). Convex deelt ze in groepjes van gelijkende gezichten in. Een oprichter ziet de groepjes uit de foto's van zijn groep, en wijst een groepje in één keer toe aan een lid met toestemming. Na de termijn blijft alleen de plek, zoals bij A.
-- Privacy: kenmerken van niet-leden staan tot 30 dagen opgeslagen, zonder hun toestemming. Uitdrukkelijke toestemming (art. 9 lid 2 a) kan een niet-lid niet geven. De optie leunt dan op de uitzondering voor huishoudelijk gebruik (art. 2 lid 2 c), en die is voor een app met 19 leden niet zeker. Elke backfill en elke nieuwe run begint een nieuwe periode.
-- Voor de oprichter: de snelste start. Na de backfill wijst hij per lid één groepje aan. Een nieuwe referentie werkt meteen in Convex, zonder nieuwe ronde.
-- Een groepje kan twee personen bevatten. Dan moet hij nalopen.
-- Er komen twee functies bij voor de oprichter: de groepjes van zijn groep, en een groepje toewijzen.
-
-**Optie C: zolang de foto bestaat.**
-De kenmerken van elk gezicht blijven bij de foto.
-- Privacy: de zwaarste. Een bestand met kenmerken van iedereen die ooit op een foto stond, ook van wie toestemming weigerde. Trekt een lid de toestemming in, dan komen zijn kenmerken bij de volgende run van die foto (na draaien, of een nieuw model) terug als "onbekend". Dat botst met de bedoeling van invariant 13.
-- Voor de oprichter: het meest. Een nieuwe toestemming of referentie vindt meteen alle foto's, zonder service.
-
-De tests van A zijn voor alle drie geschreven: ze laten de nep-service draaien tot er niets meer te doen is. Na de keuze komen er tests bij voor wat er bewaard blijft (A18).
+Wat blijft staan uit de afweging:
+- Een plek is geen biometrisch gegeven; kenmerken wel (AVG art. 9). Niet-leden kunnen geen uitdrukkelijke toestemming geven. Optie B leunt voor die 30 dagen op de uitzondering voor huishoudelijk gebruik (art. 2 lid 2 c), en die is voor een app met 19 leden niet zeker. Dat risico is met het besluit aanvaard.
+- Een nieuwe ronde begint geen nieuwe termijn (besluit 11). Zo is 30 dagen na de eerste verwerking echt het maximum per gezicht.
+- Een groepje kan twee personen bevatten. Toewijzen per groepje vraagt dan nalopen; een fout is per foto te herstellen (A8).
 
 ### A16. Toegangsdefinitie (work-package-specs §Toegangsdefinities)
 
@@ -419,24 +432,27 @@ Toestemmingslijst:
 - **Lezen.** De caller heeft toegang tot P (WP23). En X is de caller zelf, of een lid met wie hij nu een groep deelt, met toestemming.
 - **Schrijven.** Zie A8.
 - **Kenmerken.** Niemand: ze verlaten de backend niet.
+- **Groepjes.** Alleen de oprichter van een groep, en alleen de gezichten op foto's in een album van die groep.
 
 **Waar ids zichtbaar worden.**
 - `faces.onPhoto` geeft gezicht-id's en lid-id's.
 - `faces.photosOf` geeft foto-id's.
 - `faces.consentingMembers` geeft lid-id's.
+- `faces.clusters` geeft gezicht-id's, foto-id's en groepjes, alleen aan de oprichter en alleen voor foto's in zijn groep.
 - De routes van A7 geven foto-id's alleen aan de service.
 
 **Publieke paden.**
 - Met een `photoId`: `onPhoto`, `assign`, `unassign`.
 - Met een `userId`: `photosOf`, `assign`, `unassign`.
 - Met een `faceId`: `assign`.
-- Met een `groupId`: `consentingMembers`.
+- Met een `groupId`: `consentingMembers`, `clusters`, `assignCluster`, `markNotMember`.
+- Met een `clusterId` (geen id, een ondoorzichtige sleutel): `assignCluster`, `markNotMember`. Alleen de oprichter, en alleen zijn deel.
 - Toestemming schrijven: alleen `setConsent`, voor de caller.
 - Geen publieke action in `faces`.
 
 **Waar de toegang op leunt:** lidmaatschap, publicaties (`albumPhotos`) en `faceConsents`. Alleen het lid zelf schrijft `faceConsents`.
 
-**Inventaristest:** `tests/faces/inventory.test.ts`, en `tests/readWhitelist/inventory.test.ts` kent de vier queries.
+**Inventaristest:** `tests/faces/inventory.test.ts`, en `tests/readWhitelist/inventory.test.ts` kent de vijf queries.
 
 ### A17. Wat B bouwt (namen; het hoe is aan B)
 
@@ -446,9 +462,10 @@ Toestemmingslijst:
   - de publieke functies van A8;
   - de interne functies van A9;
   - de interne mutations achter de routes;
-  - het indelen (A4).
+  - het indelen en de groepjes (A4);
+  - `forgetExpired` (FC2), met de cron `"faces forget"` elk uur in `convex/crons.ts`.
 - `convex/http.ts`: de vijf routes van A7. Het geheim vergeleken met `lib/constantTime.ts`.
-- `internalRemovePhoto` (P12), `photos.rotate` (P8), `accountDeletion` (U19), `MONITORED_FKS` en `collectDriftLines` (A11).
+- `internalRemovePhoto` (P12), `photos.rotate` (P8), `accountDeletion` (U19), de kring bij `albums.addPhoto` en een nieuw lid (A10), `MONITORED_FKS` en `collectDriftLines` (A11).
 
 **Service, in `services/faces/`:**
 - `Containerfile`, met de modellen op hash (A2);
@@ -469,7 +486,7 @@ Toestemmingslijst:
   - stoppen;
   - verhuizen naar laptop, AWS of Cloudflare.
 - Een sectie in `external-services.md`: `FACES_SECRET` (64 hex-tekens, per deployment een eigen waarde) en de geteste versie van Apple `container`.
-- De rijen P12, P8, U19, FC1 in `cascade-matrix.md`.
+- De rijen P12, P8, U19, FC1, FC2 in `cascade-matrix.md`.
 
 ### A18. Waar de RED tests staan
 
@@ -480,14 +497,15 @@ Toestemmingslijst:
 - `tests/faces/results.test.ts`: A7, de vorm, een foto die weg of gedraaid is, mislukte pogingen.
 - `tests/faces/consent.test.ts`: A8, invariant 13 en FC1.
 - `tests/faces/assign.test.ts`: A4, A8, besluit 7 en 8: wie mag wat, het laatste woord, een correctie die een run overleeft.
-- `tests/faces/recognize.test.ts`: A4, automatisch toewijzen.
+- `tests/faces/recognize.test.ts`: A4, automatisch toewijzen, en de kring (besluit 13).
+- `tests/faces/clusters.test.ts`: A4 Groepjes, A8: groepjes alleen voor de oprichter en zijn deel, toewijzen per groepje, "geen lid" (besluit 10).
+- `tests/faces/retention.test.ts`: besluit 9 en 11, FC2: kenmerken hooguit 30 dagen, alleen de eerste verwerking, geen nieuwe termijn bij een nieuwe ronde, toewijzen na de termijn, de cron en de melding in MON1.
 - `tests/faces/reads.test.ts`: A8, A16, invariant 14.
 - `tests/faces/cascade.test.ts`: A10.
 - `tests/faces/monitoring.test.ts`: A11.
 - `tests/faces/inventory.test.ts`: A16 en de interne testfunctie zonder kenmerken.
-- Aangepast: `tests/readWhitelist/inventory.test.ts` (vier queries) en `tests/migration/fkOracle.ts` (zes FK's, vier tabellen). Daardoor zijn ook `tests/readWhitelist/inventory.test.ts`, `tests/migration/sharedLists.test.ts` en `tests/migration/migrationFunctions.test.ts` rood, tot B ze toevoegt.
+- Aangepast: `tests/readWhitelist/inventory.test.ts` (vijf queries) en `tests/migration/fkOracle.ts` (zes FK's, vier tabellen). Daardoor zijn ook `tests/readWhitelist/inventory.test.ts`, `tests/migration/sharedLists.test.ts` en `tests/migration/migrationFunctions.test.ts` rood, tot B ze toevoegt.
 - `services/faces/tests/`: pytest voor A12 (`test_config.py`, `test_orientation.py`, `test_recognize.py`), met de drie testfoto's.
-- Na het besluit over open vraag 1 komen er tests bij voor wat er van een gezicht zonder toewijzing bewaard blijft, en hoe lang.
 
 ### A-invarianten (aanvulling op de draft)
 
@@ -500,6 +518,9 @@ Toestemmingslijst:
 7. Een lid staat op een foto hooguit één keer.
 8. Een automatisch toegewezen gezicht wordt nooit een referentie.
 9. Lezen toont alleen leden met toestemming die de caller zelf is of met wie hij nu een groep deelt, en alleen foto's waar hij nu toegang toe heeft.
+10. Kenmerken van een gezicht zonder lid bestaan hooguit 30 dagen na de eerste verwerking van zijn foto, en nooit na een nieuwe ronde of na "geen lid".
+11. Automatisch staat een lid alleen op een foto in een groep waar hij nu lid van is.
+12. Een groepje splitst of voegt nooit samen; de oprichter ziet en raakt alleen zijn deel.
 
 ### A-keuzes
 
@@ -508,15 +529,18 @@ Toestemmingslijst:
 3. Indelen in Convex, tegen referenties met de hand (A4).
 4. *Groot* met de stand uit de DB (A5).
 5. De getallen van A13.
-6. Alle leden met toestemming zijn kandidaat, niet alleen de groepen van de foto (A4.3).
+6. ~~Alle leden met toestemming zijn kandidaat~~: omgedraaid door besluit 13. Een automatische toewijzing telt alleen zolang de foto in een groep van het lid staat (A4.3).
 7. Een oprichter kan een beslissing van het lid zelf niet wijzigen, in beide richtingen (`MEMBER_DECIDED`). Besluit 8 noemt alleen weghalen. Het "laatste woord" lees ik ook voor "ik sta hierop".
 8. Tussen twee oprichters geldt de laatste beslissing.
-9. Uit een groep gaan, een groep weg of uit een album halen wist geen toewijzing (A10).
+9. Uit een groep gaan, een groep weg of uit een album halen wist geen beslissing met de hand (A10); een automatische toewijzing telt dan niet meer als de foto niet meer in een groep van het lid staat (besluit 13).
 10. De controle in MON1 alleen met `FACES_SECRET` op de deployment (A1.7).
 11. `photosOf` geeft `[]` voor elk lid dat de caller niet mag zien, zonder toestemming of onbekend. Geen weigering, zodat er geen verschil te zien is.
+12. Een groepje is open zolang een gezicht erin kenmerken heeft. Een nieuw gezicht gaat naar het groepje met het meest gelijkende gezicht boven de drempel (A4 Groepjes 1).
+13. Een nieuwe ronde (ook draaien binnen de 30 dagen) haalt een gezicht zonder lid uit zijn groepje; alleen "geen lid" en beslissingen met de hand gaan mee naar dezelfde plek. Dat volgt besluit 11 letterlijk ("alleen bij de eerste verwerking").
+14. Toewijzen per groepje slaat een foto over waar het lid zelf al over besliste, of waar het lid al op een ander gezicht staat; dat is geen weigering.
+15. Een onbekend of verlopen groepje geeft 0, geen weigering (A8).
+16. FC2 draait elk uur; MON1 meldt kenmerken zonder lid die ouder zijn dan 31 dagen, ook zonder `FACES_SECRET`.
 
 ### Vragen voor Wouter (vóór B)
 
-1. ~~Open vraag 1~~: besloten, optie B met 30 dagen en "geen lid" (besluit 9 en 10).
-2. ~~A-keuze 7~~ (besluit 12): mag een oprichter een lid van een foto afhalen als het lid zichzelf erop zette? Besluit 8 noemt alleen het omgekeerde. Nu: nee, het lid beslist in beide richtingen.
-3. ~~A-keuze 6~~ (besluit 13, omgedraaid): herkent de service een lid met toestemming op elke foto, of alleen op foto's in groepen waar hij lid van is? Nu: elke foto. Wie het ziet, volgt uit de toegang.
+Geen. Open vraag 1 en A-keuze 6 en 7 zijn beslist (besluit 9–13).
