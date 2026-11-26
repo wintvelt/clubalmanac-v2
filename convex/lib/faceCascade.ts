@@ -134,6 +134,20 @@ export async function wipeFacesOfUser(ctx: MutationCtx, userId: Id<"users">, lim
       open: undefined,
     });
   }
+  // De planning van het lid (A6 "Planning apart"): wat er nog voor hem gepland
+  // stond, gaat niet meer door.
+  const jobs = await ctx.db
+    .query("faceJobs")
+    .withIndex("by_user", (q) => q.eq("userId", userId))
+    .collect();
+  for (const j of jobs) {
+    for (const id of [j.reassessJob, j.roundJob]) {
+      if (!id) continue;
+      const job = await ctx.db.system.get(id);
+      if (job && job.state.kind === "pending") await ctx.scheduler.cancel(id);
+    }
+    await ctx.db.delete(j._id);
+  }
   return decisions.length === limit || faces.length === limit;
 }
 
@@ -152,6 +166,10 @@ export async function removeFacesOfAccount(ctx: MutationCtx, userId: Id<"users">
     .query("faces")
     .withIndex("by_user", (q) => q.eq("userId", userId))
     .first();
-  if (decisions || faces) await wipeFacesOfUser(ctx, userId, limit);
-  return consents.length > 0 || decisions !== null || faces !== null;
+  const jobs = await ctx.db
+    .query("faceJobs")
+    .withIndex("by_user", (q) => q.eq("userId", userId))
+    .first();
+  if (decisions || faces || jobs) await wipeFacesOfUser(ctx, userId, limit);
+  return consents.length > 0 || decisions !== null || faces !== null || jobs !== null;
 }

@@ -478,14 +478,22 @@ export default defineSchema({
   // Eén rij per lid met toestemming. Geen rij = geen toestemming (invariant 13).
   // `wiping`: de toestemming is uit en het wissen (FC1) loopt nog, sinds
   // `wipingSince`; dan telt de rij niet als toestemming en weigert aanzetten
-  // (A-keuze 17). Als het wissen klaar is, gaat de rij weg. `reassessJob` en
-  // `roundJob`: de geplande beoordeling en de uitgestelde ronde van dit lid
-  // (A4.4 ontdubbelen: hooguit één van elk).
+  // (A-keuze 17). Als het wissen klaar is, gaat de rij weg. Verandert alleen
+  // bij aan- en uitzetten: de planning staat in `faceJobs`.
   faceConsents: defineTable({
     userId: v.id("users"),
     since: v.number(),
     wiping: v.optional(v.boolean()),
     wipingSince: v.optional(v.number()),
+  }).index("by_user", ["userId"]),
+
+  // Wat er voor een lid gepland staat (A6 "Planning apart"), één rij per lid:
+  // de beoordeling die nog moet lopen (`reassessJob`, en of die een ronde mag
+  // geven) en de uitgestelde ronde (`roundJob`). A4.4 ontdubbelen: hooguit één
+  // van elk. Apart van `faceConsents`, zodat een planning geen live query laat
+  // herdraaien. Toestemming uit en account weg ruimen de rij op.
+  faceJobs: defineTable({
+    userId: v.id("users"),
     reassessJob: v.optional(v.id("_scheduled_functions")),
     reassessRescan: v.optional(v.boolean()),
     roundJob: v.optional(v.id("_scheduled_functions")),

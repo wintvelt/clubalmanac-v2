@@ -109,6 +109,9 @@ export const MONITORED_FKS: Array<{
   { table: "photoPeople", field: "userId", required: true },
   // WP43 fix-cyclus 1: de kenmerken staan apart, met een verwijzing naar hun gezicht.
   { table: "faceEmbeddings", field: "faceId", required: true },
+  // WP43 A6 "Planning apart": de planning per lid; toestemming uit en account
+  // weg ruimen de rij op.
+  { table: "faceJobs", field: "userId", required: true },
   // Bewust niet hier (WP38 fix-cyclus 2, cascade-matrix U17 en U18):
   // `videoUploadRequests` en `originalRequests`, dus ook niet in de reset van
   // de migratie-tooling. Het zijn tellers voor een daggrens: een tijdstip per

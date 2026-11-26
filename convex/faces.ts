@@ -471,10 +471,7 @@ async function scheduleReferenceChanges(
 ): Promise<void> {
   for (const [userId, kind] of changes) {
     const rescan = kind === "added";
-    const row = await ctx.db
-      .query("faceConsents")
-      .withIndex("by_user", (q) => q.eq("userId", userId))
-      .first();
+    const row = await jobsOf(ctx, userId);
     const replacing = row !== null && (await isPending(ctx, row.reassessJob));
     if (replacing) {
       if (row.reassessRescan === true || !rescan) continue;
@@ -486,8 +483,26 @@ async function scheduleReferenceChanges(
       // Vervangt hij een eerdere, dan telt geen enkele foto als "al gedaan".
       ...(except && rescan && !replacing ? { except } : {}),
     });
-    if (row) await ctx.db.patch(row._id, { reassessJob: jobId, reassessRescan: rescan });
+    await setJobs(ctx, userId, row, { reassessJob: jobId, reassessRescan: rescan });
   }
+}
+
+/** De planning van een lid (A6 "Planning apart"), of null. */
+async function jobsOf(ctx: QueryCtx, userId: Id<"users">): Promise<Doc<"faceJobs"> | null> {
+  return await ctx.db
+    .query("faceJobs")
+    .withIndex("by_user", (q) => q.eq("userId", userId))
+    .first();
+}
+
+async function setJobs(
+  ctx: MutationCtx,
+  userId: Id<"users">,
+  row: Doc<"faceJobs"> | null,
+  patch: Partial<Pick<Doc<"faceJobs">, "reassessJob" | "reassessRescan" | "roundJob">>,
+): Promise<void> {
+  if (row) await ctx.db.patch(row._id, patch);
+  else await ctx.db.insert("faceJobs", { userId, ...patch });
 }
 
 async function afterReferenceChange(
@@ -625,10 +640,7 @@ export const reassessUser = internalMutation({
     // Nu alleen in Convex; de ronde zelf na de 24 uur (hij gaat niet verloren).
     if (slot === undefined) await scheduleReassess(ctx, [...photoIds], false);
     // Hooguit één uitgestelde ronde per lid (heraudit N1).
-    const row = await ctx.db
-      .query("faceConsents")
-      .withIndex("by_user", (q) => q.eq("userId", userId))
-      .first();
+    const row = await jobsOf(ctx, userId);
     if (row && (await isPending(ctx, row.roundJob))) return null;
     const next = lastRound + ROUND_GAP_MS;
     const jobId = await ctx.scheduler.runAt(next, internal.faces.reassessUser, {
@@ -637,7 +649,7 @@ export const reassessUser = internalMutation({
       ...(except ? { except } : {}),
       slot: next,
     });
-    if (row) await ctx.db.patch(row._id, { roundJob: jobId });
+    await setJobs(ctx, userId, row, { roundJob: jobId });
     return null;
   },
 });
