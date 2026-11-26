@@ -231,6 +231,8 @@ Zes nieuwe tabellen. De velden die naar een andere tabel wijzen, liggen vast (WP
 | `photoPeople` | beslissing met de hand over (foto, lid) | `photoId`, `userId` (beide verplicht) | staat erop of niet, door het lid zelf of door een oprichter, wanneer, en eventueel de plek |
 | `faceRuns` | run | geen | begin, laatste teken van leven, einde, aantallen |
 
+**Planning apart (heraudit fix-cyclus 2).** Wat er voor een lid gepland staat (de beoordeling die nog moet lopen en of die een ronde mag geven, de uitgestelde ronde), staat in een eigen tabel `faceJobs`, één rij per lid (`userId`, verplicht; een FK voor WP10). Niet op `faceConsents`: die rij lezen de toestemmingscheck, het indelen en de reads, dus elke planning zou live queries opnieuw laten draaien en botsende transacties geven. `faceConsents` verandert alleen bij aan- en uitzetten (en gaat weg als het wissen klaar is); `wiping` en het begin van het wissen worden geschreven bij het uitzetten. Account weg en toestemming uit ruimen de rij in `faceJobs` mee op.
+
 Kenmerken staan apart (audit WP43a), zodat lezen voor de app, `clusters`, `status` en MON1 nooit kenmerken laadt. `clusters` leest alleen gezichten van foto's in de eigen groep (via een index of een bijgehouden groep op het gezicht), niet alle gezichten.
 
 De markering "geen lid" staat op het gezicht en gaat bij een nieuwe ronde mee naar het gezicht op dezelfde plek. Op `faceScans` staat of de foto al eens een resultaat had (de eerste verwerking, A4).
@@ -524,6 +526,7 @@ Toestemmingslijst:
   - `tests/faces/embeddings.test.ts`: kenmerken in `faceEmbeddings`, met cascades;
   - `tests/faces/results.test.ts`: drie keer mislukt blijft uit, ook na een nieuwe ronde en terugdraaien;
   - `services/faces/tests/test_run.py`: `run_once`, met het fout-resultaat.
+- Heraudit fix-cyclus 2: `tests/faces/rounds.test.ts` (N1 met tussendoor laten lopen, een ronde die niet verloren gaat) en `tests/faces/jobs.test.ts` (planning in `faceJobs`, `faceConsents` blijft gelijk); `tests/migration/fkOracle.ts` kent `faceJobs.userId`.
 - Heraudit (mini-cyclus): `tests/faces/rounds.test.ts` (N1, N2), `tests/faces/monitoring.test.ts` (N3), `tests/faces/embeddings.test.ts` (N4: index op het groepje).
 - `tests/faces/reads.test.ts`: A8, A16, invariant 14.
 - `tests/faces/cascade.test.ts`: A10.
