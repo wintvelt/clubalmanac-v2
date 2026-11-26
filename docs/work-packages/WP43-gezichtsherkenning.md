@@ -20,6 +20,10 @@ Dit WP levert de service en de backend. De schermen (toestemming in het profiel,
 8. Een toewijzing of weghaling met de hand blijft staan; een volgende run zet hem niet terug. Over zichzelf heeft het lid het laatste woord: wat het lid weghaalt, kan de oprichter niet terugzetten.
 9. Open vraag 1: **optie B** (A15). Kenmerken van een gezicht zonder toewijzing blijven hooguit 30 dagen na de verwerking, in groepjes. De oprichter loopt de groepjes van zijn groep af en wijst een groepje in één keer toe aan een lid met toestemming (2026-11-26).
 10. De oprichter kan een groepje ook markeren als **"geen lid"**. Dan verdwijnen de kenmerken van dat groepje meteen, en die gezichten komen niet terug in een groepje, ook niet na een nieuwe run. Alleen de plek blijft, met die markering (2026-11-26).
+11. De flow bij optie B (2026-11-26):
+    - Een gezicht zonder toewijzing komt alleen in een groepje bij de **eerste** verwerking van zijn foto. Het wordt vergeleken met de open groepjes (de kenmerken van de laatste 30 dagen), niet met oude foto's. Lijkt het op geen groepje, dan begint het een nieuw groepje.
+    - Na 30 dagen verdwijnen de kenmerken; het kader blijft. Het gezicht kan daarna nog altijd aan een lid worden toegewezen: met de hand (tik op het kader) of automatisch als een lid nieuwe referenties krijgt. De foto gaat dan opnieuw door de service.
+    - Bij zo'n nieuwe ronde wordt een gezicht dat op geen lid lijkt meteen weer vergeten. Het komt niet opnieuw in een groepje en er begint geen nieuwe termijn van 30 dagen. Dat vervangt "elke nieuwe run begint een nieuwe periode" in A15.
 
 ## Invarianten
 
