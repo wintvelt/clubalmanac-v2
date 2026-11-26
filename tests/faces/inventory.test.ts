@@ -125,7 +125,7 @@ describe("A16: de publieke paden", () => {
   it("geen publiek pad buiten faces neemt een id van de tabellen van WP43 aan", () => {
     const found = [...allFunctions()]
       .filter(([n, fn]) => !n.startsWith("faces:") && fn.isPublic === true)
-      .filter(([, fn]) => /"tableName":"(faces|faceScans|faceConsents|photoPeople|faceRuns)"/.test(fn.exportArgs?.() ?? ""))
+      .filter(([, fn]) => /"tableName":"(faces|faceScans|faceConsents|photoPeople|faceRuns|faceEmbeddings)"/.test(fn.exportArgs?.() ?? ""))
       .map(([n]) => n);
     expect(found).toEqual([]);
   });

@@ -605,3 +605,45 @@ export function shapeOf(clusters: Cluster[]): string[][] {
 export async function forget(t: T): Promise<void> {
   await t.mutation(facesInternal.forgetExpired, {});
 }
+
+// --- fix-cyclus 1 (audit WP43a) ----------------------------------------------------
+
+/**
+ * Alleen wat nu gepland staat laten lopen, niet wat voor later gepland is
+ * (bv. een ronde die op de volgende dag wacht, besluit 15).
+ */
+export async function drainSoon(t: T): Promise<void> {
+  for (let i = 0; i < 8; i++) {
+    vi.advanceTimersByTime(1000);
+    await t.finishInProgressScheduledFunctions();
+  }
+}
+
+/** Het aantal geplande functies dat nog moet lopen. */
+export async function pendingScheduled(t: T): Promise<number> {
+  return await t.run(async (ctx) => {
+    const all = await ctx.db.system.query("_scheduled_functions").collect();
+    return all.filter((f) => f.state.kind === "pending" || f.state.kind === "inProgress").length;
+  });
+}
+
+/** Een upload-reservering die al klaar is, voor een bestaande foto (zoals na een eerdere upload). */
+export async function completedUpload(
+  t: T,
+  ownerId: Id<"users">,
+  clientUploadId: string,
+  photoId: Id<"photos">,
+  videoKey?: string,
+): Promise<void> {
+  await t.run(async (ctx) => {
+    await ctx.db.insert("uploadIdempotency", {
+      ownerId,
+      clientUploadId,
+      status: "completed",
+      photoId,
+      createdAt: Date.now(),
+      completedAt: Date.now(),
+      ...(videoKey ? { videoKey } : {}),
+    });
+  });
+}
