@@ -86,6 +86,8 @@ export const MONITORED_FK_ORACLE: FkOracleEntry[] = [
   { table: "photoPeople", field: "userId", target: "users", required: true },
   // WP43 fix-cyclus 1 (audit WP43a): de kenmerken in een eigen tabel.
   { table: "faceEmbeddings", field: "faceId", target: "faces", required: true },
+  // WP43 heraudit fix-cyclus 2: de planning per lid, los van faceConsents.
+  { table: "faceJobs", field: "userId", target: "users", required: true },
 ];
 
 /**
@@ -116,6 +118,7 @@ export const MONITORED_TABLE_ORACLE: string[] = [
   "faces",
   "photoPeople",
   "faceEmbeddings",
+  "faceJobs",
 ];
 
 /**
@@ -136,6 +139,8 @@ export const NOT_LOADED_BY_IMPORT = [
   "faces",
   "photoPeople",
   "faceEmbeddings",
+  "faceJobs",
+  "faceJobs",
 ];
 
 /** De FK's op tabellen die de import wél vult. */

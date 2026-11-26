@@ -337,3 +337,68 @@ describe("N2: de poort van 24 uur hangt niet aan een foto", () => {
     expect(claimedIds(await service.run(t))).toContain(old3.photoId);
   });
 });
+
+describe("N1 (heraudit fix-cyclus 2): ook met tussendoor laten lopen", () => {
+  it("vier toewijzingen met drainSoon ertussen: hooguit één uitgestelde ronde voor carol", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    const service = new FakeService();
+    await oldPhotos(t, w, service);
+    await freshReference(t, w, service, "alice", sameAs(31));
+    await drainSoon(t);
+    await service.run(t);
+    at(31 * DAY + HOUR);
+    const own = [];
+    for (let i = 0; i < 4; i++) {
+      const p = await seedPhoto(t, w.users.carol, { albums: inClub(w) });
+      service.set(p.photoId, [face(LEFT, sameAs(30))]);
+      own.push(p.photoId);
+    }
+    await service.run(t);
+    for (const photoId of own) {
+      const faceId = await faceAt(t, "carol", photoId, LEFT);
+      await as.carol(t).mutation(facesApi.assign, { photoId, userId: w.users.carol, faceId });
+      await drainSoon(t);
+    }
+    const later = (await jobs(t)).filter(
+      (j) => pending(j) && j.name.endsWith("reassessUser") && forUser(j, w.users.carol) && j.scheduledTime > Date.now(),
+    );
+    expect(later.length, "uitgestelde rondes voor carol").toBeLessThanOrEqual(1);
+    // En die ene komt na de 24 uur.
+    vi.advanceTimersByTime(24 * HOUR);
+    await drainSoon(t);
+    expect((await service.run(t)).claimed.length).toBeGreaterThan(0);
+  });
+
+  it("een openstaande beoordeling zonder ronde, dan een nieuwe referentie: de ronde gaat niet verloren", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    const service = new FakeService();
+    await consent(t, "carol");
+    // Oude foto in de club met carol erop (persoon 30), en carols eerste referentie, op T0.
+    const old = await seedPhoto(t, w.users.bob, { albums: inClub(w) });
+    service.set(old.photoId, [face(LEFT, person(92)), face(RIGHT, person(77))]);
+    const ref1 = await seedPhoto(t, w.users.carol, { albums: inClub(w) });
+    service.set(ref1.photoId, [face(LEFT, person(30))]);
+    await settle(t, service);
+    const f1 = await faceAt(t, "carol", ref1.photoId, LEFT);
+    await as.carol(t).mutation(facesApi.assign, { photoId: ref1.photoId, userId: w.users.carol, faceId: f1 });
+    await settle(t, service);
+    // Ruim een dag later is "old" verlopen; op "old" staat (rechts) eigenlijk carol als persoon 30.
+    at(31 * DAY);
+    await forget(t);
+    service.set(old.photoId, [face(LEFT, person(92)), face(RIGHT, sameAs(30))]);
+    const ref2 = await seedPhoto(t, w.users.carol, { albums: inClub(w) });
+    service.set(ref2.photoId, [face(LEFT, sameAs(30))]);
+    expect(claimedIds(await service.run(t))).toEqual([ref2.photoId]);
+    // Een beoordeling zonder ronde: haar eerste referentie vervalt (foto weg). Niet laten lopen.
+    await as.carol(t).mutation(api.photos.remove, { photoId: ref1.photoId });
+    // Meteen daarna een nieuwe referentie, die wel een ronde mag geven.
+    const f2 = await faceAt(t, "carol", ref2.photoId, LEFT);
+    await as.carol(t).mutation(facesApi.assign, { photoId: ref2.photoId, userId: w.users.carol, faceId: f2 });
+    await drainSoon(t);
+    const round = await service.run(t);
+    expect(claimedIds(round)).toContain(old.photoId);
+    expect(await whoAt(t, "bob", old.photoId, RIGHT)).toBe(w.users.carol);
+  });
+});
