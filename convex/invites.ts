@@ -23,6 +23,7 @@ import {
 import { normalizeEmail } from "./lib/email";
 import { validName } from "./lib/names";
 import { isPublishedInGroup } from "./lib/photoAccess";
+import { afterJoin } from "./lib/faceCascade";
 import {
   inviteForAdmin,
   inviteForAdminFields,
@@ -271,6 +272,9 @@ export const accept = mutation({
         role: desiredRole,
         joinedAt: now,
       });
+      // WP43 A4.4 (besluit 13): een nieuw lid in de groep; de foto's daar
+      // opnieuw beoordelen als hij toestemming heeft.
+      await afterJoin(ctx, user._id, invite.groupId);
     } else if (existing.role !== "admin" && desiredRole === "admin") {
       // Upgrade: bestaand lid wordt admin. Geen downgrade van admin → lid.
       await ctx.db.patch(existing._id, { role: "admin" });

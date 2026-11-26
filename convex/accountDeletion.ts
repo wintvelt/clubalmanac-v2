@@ -16,6 +16,7 @@ import { INFO_SENDER, sendMailjetMessage } from "./lib/mailjet";
 import { accountDeletionClerkFailedTemplate } from "./lib/emailTemplates";
 import { clerkSubjectHash } from "./lib/accountState";
 import { detachProjectsFromAlbum, removeOriginalsOfOwner } from "./lib/filmOriginals";
+import { wipeFacesOfUser } from "./lib/faceCascade";
 
 // WP29 — account verwijderen. Spec: docs/work-packages/WP29-account-verwijderen.md
 // §Advies open vraag 2 en §A-invarianten.
@@ -189,6 +190,14 @@ const profilePhase: Phase = async (ctx, user) => {
   }
   return true;
 };
+
+/**
+ * WP43 U19 (invariant 17): zijn toestemming, alle beslissingen over hem (ook
+ * die een oprichter nam) en de koppeling en kenmerken van zijn gezichten. Zijn
+ * gezichten op andermans foto's blijven als plek zonder lid. Beslissingen die
+ * hij als oprichter nam, blijven: er staat geen verwijzing naar hem in.
+ */
+const facesPhase: Phase = async (ctx, user) => await wipeFacesOfUser(ctx, user._id, ROWS_PER_STEP);
 
 /**
  * U7: zijn foto's, met P3, P5 en P7 en hun beelden (internalRemovePhoto). Vóór
@@ -439,6 +448,7 @@ const visitsPhase: Phase = async (ctx, user) => {
 
 const PHASES: Phase[] = [
   profilePhase,
+  facesPhase,
   photosPhase,
   reservationsPhase,
   originalsPhase,

@@ -101,4 +101,14 @@ crons.daily(
   {},
 );
 
+// WP43 FC2 (besluit 9): elk uur de kenmerken van gezichten zonder lid waarvan
+// de 30 dagen voorbij zijn, en runs ouder dan 14 dagen. MON1 meldt het als
+// er kenmerken van meer dan 31 dagen blijven staan.
+crons.hourly(
+  "faces forget",
+  { minuteUTC: 40 },
+  internal.faces.forgetExpired,
+  {},
+);
+
 export default crons;

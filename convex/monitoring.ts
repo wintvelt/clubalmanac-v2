@@ -6,6 +6,7 @@ import { internal } from "./_generated/api";
 import { getWebmasterEmails } from "./lib/auth";
 import { INFO_SENDER, sendMailjetMessage } from "./lib/mailjet";
 import { ACCOUNT_DELETION_REPORT_AFTER_MS } from "./lib/constants";
+import { faceDriftLines } from "./faces";
 import {
   monitorDriftAlertTemplate,
   monitorHeartbeatTemplate,
@@ -95,6 +96,17 @@ export const MONITORED_FKS: Array<{
   // een losse verwijzing is drift. De import vult de tabel niet; een reset
   // leegt hem (daarna stuurt het clubboek ze opnieuw).
   { table: "settlements", field: "groupId", required: true },
+  // WP43 §A11: gezichtsherkenning. Foto weg (P12) en account weg (U19) halen
+  // ze mee, dus een losse verwijzing is drift. `faces.userId` is optioneel:
+  // een gezicht zonder lid is een plek zonder toewijzing. De import vult deze
+  // tabellen niet; een reset leegt ze (daarna doet de service de backfill
+  // opnieuw). `faceRuns` heeft geen verwijzing en staat er niet in.
+  { table: "faceConsents", field: "userId", required: true },
+  { table: "faceScans", field: "photoId", required: true },
+  { table: "faces", field: "photoId", required: true },
+  { table: "faces", field: "userId", required: false },
+  { table: "photoPeople", field: "photoId", required: true },
+  { table: "photoPeople", field: "userId", required: true },
   // Bewust niet hier (WP38 fix-cyclus 2, cascade-matrix U17 en U18):
   // `videoUploadRequests` en `originalRequests`, dus ook niet in de reset van
   // de migratie-tooling. Het zijn tellers voor een daggrens: een tijdstip per
@@ -296,7 +308,12 @@ export async function collectDriftLines(ctx: {
     }
   }
 
-  return driftRows.map((r) => `${r.table}/${r.id}: ${r.detail}`).sort();
+  // ── WP43 §A11: gezichtsherkenning ──────────────────────────────────
+  // Met FACES_SECRET: geen geslaagde run in 48 uur, foto's die drie keer
+  // mislukten. Altijd: kenmerken zonder lid van meer dan 31 dagen (FC2).
+  const faceLines = await faceDriftLines(ctx);
+
+  return [...driftRows.map((r) => `${r.table}/${r.id}: ${r.detail}`), ...faceLines].sort();
 }
 
 export const integrityCheck = internalMutation({

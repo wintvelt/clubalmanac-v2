@@ -465,4 +465,111 @@ export default defineSchema({
     emailSent: v.boolean(),
     lastHeartbeatAt: v.number(),
   }).index("by_runAt", ["runAt"]),
+
+  // ──────────────────────────────────────────────────────────────────
+  // Gezichtsherkenning (WP43, convex/faces.ts)
+  // ──────────────────────────────────────────────────────────────────
+  // Spec: docs/work-packages/WP43-gezichtsherkenning.md §A6. Een plek is
+  // `{ x, y, w, h }` tussen 0 en 1, als deel van de ruwe pixels van *groot*
+  // (A1.2): draaien maakt hem niet ongeldig. Kenmerken (128 getallen) verlaten
+  // de backend nooit (invariant 12). Geen verwijzing naar een run of naar de
+  // oprichter die besliste (A6).
+
+  // Eén rij per lid met toestemming. Geen rij = geen toestemming (invariant 13).
+  faceConsents: defineTable({
+    userId: v.id("users"),
+    since: v.number(),
+  }).index("by_user", ["userId"]),
+
+  // Eén rij per foto die de service (nog) moet zien of al zag. `photoCreatedAt`
+  // is de `_creationTime` van de foto: de nieuwste rij is de grens tot waar
+  // foto's een rij hebben (de rest komt erbij bij de volgende claim). `todo`:
+  // de foto moet (misschien) door de service (nieuw, gedraaid, nieuwe ronde,
+  // mislukt); `claim` beslist met de foto erbij. `orientation` en `model`
+  // horen bij het laatste bewaarde resultaat, `firstResultAt` bij het eerste
+  // (de eerste verwerking, A4). `failures` telt de mislukte pogingen voor
+  // `failedOrientation` (A13). `claim.run` is de sleutel van de run (geen
+  // id): hij telt alleen zolang die run loopt en de stand niet veranderde.
+  // `claim.closed`: de run meldde een fout voor deze foto; hij krijgt hem niet
+  // nog eens, de volgende run wel.
+  faceScans: defineTable({
+    photoId: v.id("photos"),
+    photoCreatedAt: v.number(),
+    todo: v.boolean(),
+    orientation: v.optional(v.number()),
+    model: v.optional(v.string()),
+    firstResultAt: v.optional(v.number()),
+    failures: v.number(),
+    failedOrientation: v.optional(v.number()),
+    claim: v.optional(v.object({ run: v.string(), orientation: v.number(), closed: v.optional(v.boolean()) })),
+  })
+    .index("by_photo", ["photoId"])
+    .index("by_photoCreated", ["photoCreatedAt"])
+    .index("by_todo", ["todo"])
+    .index("by_model", ["model"])
+    .index("by_failures", ["failures"]),
+
+  // Eén rij per gevonden gezicht. `userId`/`how`: het lid van dit gezicht en
+  // hoe (automatisch, of met de hand door het lid zelf of een oprichter).
+  // `embedding` alleen bij een lid met toestemming, of hooguit 30 dagen in een
+  // groepje (`cluster`, een ondoorzichtige sleutel, tot `expiresAt`). `open`
+  // is de filter van de vector-index: alleen gezichten in een open groepje.
+  // `notMember`: de oprichter markeerde het als "geen lid" (besluit 10).
+  faces: defineTable({
+    photoId: v.id("photos"),
+    box: v.object({ x: v.number(), y: v.number(), w: v.number(), h: v.number() }),
+    score: v.number(),
+    embedding: v.optional(v.array(v.float64())),
+    userId: v.optional(v.id("users")),
+    how: v.optional(v.union(v.literal("auto"), v.literal("member"), v.literal("founder"))),
+    cluster: v.optional(v.string()),
+    expiresAt: v.optional(v.number()),
+    open: v.optional(v.boolean()),
+    notMember: v.optional(v.boolean()),
+  })
+    .index("by_photo", ["photoId"])
+    .index("by_user", ["userId"])
+    .index("by_user_how", ["userId", "how"])
+    .index("by_cluster", ["cluster"])
+    .index("by_expires", ["expiresAt"])
+    .vectorIndex("by_open_embedding", {
+      vectorField: "embedding",
+      dimensions: 128,
+      filterFields: ["open"],
+    }),
+
+  // Beslissingen met de hand over (foto, lid): staat erop (`on`) of niet, door
+  // het lid zelf of door een oprichter (wie niet: de laatste oprichter wint).
+  // Hooguit één rij per (foto, lid, door). `box`: het aangewezen gezicht.
+  photoPeople: defineTable({
+    photoId: v.id("photos"),
+    userId: v.id("users"),
+    on: v.boolean(),
+    by: v.union(v.literal("member"), v.literal("founder")),
+    at: v.number(),
+    box: v.optional(v.object({ x: v.number(), y: v.number(), w: v.number(), h: v.number() })),
+  })
+    .index("by_photo", ["photoId"])
+    .index("by_user", ["userId"])
+    .index("by_photo_user", ["photoId", "userId"]),
+
+  // Eén rij per run van de service. Geen verwijzing; ouder dan 14 dagen gaat
+  // weg (behalve de laatste geslaagde, voor MON1). `key` is het `runId` dat de
+  // service krijgt. `succeededAt`: afgemeld en niet elke foto mislukt (A11).
+  faceRuns: defineTable({
+    key: v.string(),
+    seq: v.number(),
+    startedAt: v.number(),
+    lastSeenAt: v.number(),
+    endedAt: v.optional(v.number()),
+    finished: v.boolean(),
+    succeededAt: v.optional(v.number()),
+    claimed: v.number(),
+    stored: v.number(),
+    failed: v.number(),
+    skipped: v.number(),
+  })
+    .index("by_key", ["key"])
+    .index("by_started", ["startedAt"])
+    .index("by_succeeded", ["succeededAt"]),
 });

@@ -28,6 +28,7 @@ import {
 } from "./lib/shapes";
 import { avatarFieldsOf } from "./lib/profilePhoto";
 import { removeOriginalsOfPhoto } from "./lib/filmOriginals";
+import { removeFacesOfPhoto, scanAfterRotate } from "./lib/faceCascade";
 import { hasCompleteFormats, photoView, videoView } from "./lib/formatSet";
 import {
   applyOrientation,
@@ -582,6 +583,11 @@ export async function internalRemovePhoto(
     await removeOriginalsOfPhoto(ctx, photoId);
   }
 
+  // WP43 P12 (invariant 16): de gezichten, de verwerking en de beslissingen
+  // van deze foto. Was een gezicht een referentie, dan worden de foto's van
+  // dat lid opnieuw beoordeeld (A4.4).
+  await removeFacesOfPhoto(ctx, photoId);
+
   await ctx.db.delete(photoId);
 }
 
@@ -665,6 +671,8 @@ export const rotate = mutation({
       patch.height = photo.width;
     }
     await ctx.db.patch(photoId, patch);
+    // WP43 P8 (invariant 16): een andere stand, dus opnieuw door de service.
+    await scanAfterRotate(ctx, photoId, patch.exifOrientation);
   },
 });
 
