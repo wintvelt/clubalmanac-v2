@@ -37,6 +37,7 @@ type TableJson = {
   tableName: string;
   documentType: { type: string; value: Record<string, FieldJson> };
   vectorIndexes?: unknown[];
+  indexes?: { indexDescriptor: string; fields: string[] }[];
 };
 
 function table(name: string): TableJson | undefined {
@@ -45,6 +46,13 @@ function table(name: string): TableJson | undefined {
 }
 
 describe("het schema", () => {
+  it("N4 (heraudit): faces heeft een index die met het groepje begint, voor assignCluster en markNotMember", () => {
+    const faces = table("faces");
+    expect(faces, "tabel faces").toBeDefined();
+    const byCluster = (faces!.indexes ?? []).filter((i) => i.fields[0] === "cluster");
+    expect(byCluster.map((i) => i.indexDescriptor)).not.toEqual([]);
+  });
+
   it("faces heeft geen veld met een lijst getallen, en geen vectorindex", () => {
     const faces = table("faces");
     expect(faces, "tabel faces").toBeDefined();

@@ -16,6 +16,7 @@ import {
   forget,
   HOUR,
   inClub,
+  inOther,
   LEFT,
   newT,
   pendingScheduled,
@@ -254,5 +255,85 @@ describe("drie keer mislukt blijft uit", () => {
     await as.bob(t).mutation(api.photos.rotate, { photoId: bad, rotation: 270, flipY: false });
     await drainSoon(t);
     expect((await service.run(t)).claimed).toEqual([]);
+  });
+});
+
+// --- heraudit (mini-cyclus) ----------------------------------------------------------
+
+type Job = { name: string; args: unknown[]; scheduledTime: number; state: { kind: string } };
+
+async function jobs(t: T): Promise<Job[]> {
+  return await t.run(async (ctx) => (await ctx.db.system.query("_scheduled_functions").collect()) as unknown as Job[]);
+}
+
+const forUser = (j: Job, userId: string) => JSON.stringify(j.args).includes(userId);
+const pending = (j: Job) => j.state.kind === "pending" || j.state.kind === "inProgress";
+
+describe("N1: uitgestelde rondes en beoordelingen worden ontdubbeld", () => {
+  it("vier toewijzingen voor hetzelfde lid binnen 24 uur: hooguit één geplande ronde en één beoordeling", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    const service = new FakeService();
+    await oldPhotos(t, w, service);
+    // Ronde 1, door alice.
+    await freshReference(t, w, service, "alice", sameAs(31));
+    await drainSoon(t);
+    await service.run(t);
+    // Een uur later: carol wijst vier keer een verse referentie aan, zonder dat er iets tussendoor loopt.
+    at(31 * DAY + HOUR);
+    const own = [];
+    for (let i = 0; i < 4; i++) {
+      const p = await seedPhoto(t, w.users.carol, { albums: inClub(w) });
+      service.set(p.photoId, [face(LEFT, sameAs(30))]);
+      own.push(p.photoId);
+    }
+    await service.run(t);
+    const before = new Set((await jobs(t)).map((j) => JSON.stringify(j)));
+    for (const photoId of own) {
+      const faceId = await faceAt(t, "carol", photoId, LEFT);
+      await as.carol(t).mutation(facesApi.assign, { photoId, userId: w.users.carol, faceId });
+    }
+    const pendingUser = (await jobs(t)).filter(
+      (j) => pending(j) && j.name.endsWith("reassessUser") && forUser(j, w.users.carol),
+    );
+    expect(pendingUser.length, "beoordelingen van carol die nog moeten lopen").toBeLessThanOrEqual(1);
+    await drainSoon(t);
+    const all = await jobs(t);
+    const later = all.filter(
+      (j) => pending(j) && j.name.endsWith("reassessUser") && forUser(j, w.users.carol) && j.scheduledTime > Date.now(),
+    );
+    expect(later.length, "uitgestelde rondes voor carol").toBeLessThanOrEqual(1);
+    const newPhotoJobs = all.filter((j) => j.name.endsWith("reassessPhotos") && !before.has(JSON.stringify(j)));
+    expect(newPhotoJobs.length, "beoordelingen in Convex gepland voor de vier toewijzingen").toBeLessThanOrEqual(1);
+  });
+});
+
+describe("N2: de poort van 24 uur hangt niet aan een foto", () => {
+  it("de foto's van de vorige ronde weg: de volgende ronde wacht toch tot de 24 uur om zijn", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    const service = new FakeService();
+    // Een oude foto in Ander, met carol erop; carol zit ook in Ander.
+    await seedMember(t, { groupId: w.groups.other, userId: w.users.carol });
+    const old3 = await seedPhoto(t, w.users.dave, { albums: inOther(w) });
+    service.set(old3.photoId, [face(LEFT, person(92)), face(RIGHT, person(30))]);
+    const { old1, old2 } = await oldPhotos(t, w, service);
+    // Ronde 1 door alice (alleen de club): old1 en old2.
+    await freshReference(t, w, service, "alice", sameAs(31));
+    await drainSoon(t);
+    const round1 = await service.run(t);
+    expect(claimedIds(round1)).toEqual([old1, old2].sort());
+    // De foto's van ronde 1 gaan weg.
+    await as.bob(t).mutation(api.photos.remove, { photoId: old1 });
+    await as.bob(t).mutation(api.photos.remove, { photoId: old2 });
+    // Een uur later: carol wijst een referentie aan. Geen ronde nu.
+    at(31 * DAY + HOUR);
+    await freshReference(t, w, service, "carol", sameAs(30));
+    await drainSoon(t);
+    expect((await service.run(t)).claimed).toEqual([]);
+    // Na de 24 uur wel.
+    vi.advanceTimersByTime(24 * HOUR);
+    await drainSoon(t);
+    expect(claimedIds(await service.run(t))).toContain(old3.photoId);
   });
 });

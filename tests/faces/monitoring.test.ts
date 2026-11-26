@@ -2,6 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import { api, internal } from "../../convex/_generated/api";
 import {
   as,
+  consent,
+  expectCode,
+  facesApi,
   claimOk,
   FakeService,
   finish,
@@ -151,4 +154,51 @@ describe("foto's die blijven mislukken", () => {
     const lines = (await t.query(internal.migration.integrityReport, {})) as string[];
     expect(lines.filter((l) => /^(face|photoPeople)/.test(l))).toEqual([]);
   });
+});
+
+describe("N3: wissen dat blijft hangen", () => {
+  async function wipeStarted(t: T) {
+    const w = await seedWorld(t);
+    const photoIds = await t.run(async (ctx) => {
+      const ids = [];
+      for (let i = 0; i < 520; i++) {
+        const storageId = await ctx.storage.store(new Blob([new Uint8Array([0xff, 0xd8, 0xff, i % 256])]));
+        const photoId = await ctx.db.insert("photos", { ownerId: w.users.alice, storageId, createdAt: Date.now() });
+        await ctx.db.insert("albumPhotos", {
+          albumId: w.albums.club,
+          photoId,
+          groupId: w.groups.club,
+          addedAt: Date.now(),
+          addedBy: w.users.alice,
+        });
+        ids.push(photoId);
+      }
+      return ids;
+    });
+    await consent(t, "carol");
+    for (const photoId of photoIds) await as.carol(t).mutation(facesApi.assign, { photoId, userId: w.users.carol });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    await consent(t, "carol", false);
+    return w;
+  }
+
+  const wipeLines = async (t: T) =>
+    ((await t.query(internal.migration.integrityReport, {})) as string[]).filter(
+      (l) => /toestemming/i.test(l) && /wissen/i.test(l),
+    );
+
+  it("na meer dan een uur op wissen: een regel met het lid; daarvoor en na het wissen niet", async () => {
+    const t = newT();
+    const w = await wipeStarted(t);
+    // De klok verzetten zonder de geplande stappen te laten lopen.
+    vi.setSystemTime(Date.now() + 50 * 60_000);
+    expect(await wipeLines(t)).toEqual([]);
+    vi.setSystemTime(Date.now() + 20 * 60_000);
+    await expectCode(as.carol(t).mutation(facesApi.setConsent, { on: true }), "CONSENT_WIPING");
+    const lines = await wipeLines(t);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(w.users.carol);
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(await wipeLines(t)).toEqual([]);
+  }, 120_000);
 });
