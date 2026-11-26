@@ -24,6 +24,9 @@ Dit WP levert de service en de backend. De schermen (toestemming in het profiel,
     - Een gezicht zonder toewijzing komt alleen in een groepje bij de **eerste** verwerking van zijn foto. Het wordt vergeleken met de open groepjes (de kenmerken van de laatste 30 dagen), niet met oude foto's. Lijkt het op geen groepje, dan begint het een nieuw groepje.
     - Na 30 dagen verdwijnen de kenmerken; het kader blijft. Het gezicht kan daarna nog altijd aan een lid worden toegewezen: met de hand (tik op het kader) of automatisch als een lid nieuwe referenties krijgt. De foto gaat dan opnieuw door de service.
     - Bij zo'n nieuwe ronde wordt een gezicht dat op geen lid lijkt meteen weer vergeten. Het komt niet opnieuw in een groepje en er begint geen nieuwe termijn van 30 dagen. Dat vervangt "elke nieuwe run begint een nieuwe periode" in A15.
+12. A-keuze 7 akkoord: over zichzelf heeft het lid het laatste woord, in beide richtingen. Een oprichter wijzigt een beslissing van het lid niet (2026-11-26).
+13. A-keuze 6 **omgedraaid**: de service herkent een lid alleen op foto's in groepen waar hij lid van is, niet op elke foto. Een oprichter wijst alleen toe aan een lid van zijn groep (invariant 15) (2026-11-26).
+14. Regie: de namen uit A6-A8 en A17 liggen vast. De service-tests draaien bij elke build van de image, niet in de GitHub-CI.
 
 ## Invarianten
 
@@ -515,5 +518,5 @@ Toestemmingslijst:
 ### Vragen voor Wouter (vóór B)
 
 1. ~~Open vraag 1~~: besloten, optie B met 30 dagen en "geen lid" (besluit 9 en 10).
-2. **A-keuze 7:** mag een oprichter een lid van een foto afhalen als het lid zichzelf erop zette? Besluit 8 noemt alleen het omgekeerde. Nu: nee, het lid beslist in beide richtingen.
-3. **A-keuze 6:** herkent de service een lid met toestemming op elke foto, of alleen op foto's in groepen waar hij lid van is? Nu: elke foto. Wie het ziet, volgt uit de toegang.
+2. ~~A-keuze 7~~ (besluit 12): mag een oprichter een lid van een foto afhalen als het lid zichzelf erop zette? Besluit 8 noemt alleen het omgekeerde. Nu: nee, het lid beslist in beide richtingen.
+3. ~~A-keuze 6~~ (besluit 13, omgedraaid): herkent de service een lid met toestemming op elke foto, of alleen op foto's in groepen waar hij lid van is? Nu: elke foto. Wie het ziet, volgt uit de toegang.
