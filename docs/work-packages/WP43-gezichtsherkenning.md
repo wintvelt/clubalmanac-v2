@@ -27,6 +27,7 @@ Dit WP levert de service en de backend. De schermen (toestemming in het profiel,
 12. A-keuze 7 akkoord: over zichzelf heeft het lid het laatste woord, in beide richtingen. Een oprichter wijzigt een beslissing van het lid niet (2026-11-26).
 13. A-keuze 6 **omgedraaid**: de service herkent een lid alleen op foto's in groepen waar hij lid van is, niet op elke foto. Een oprichter wijst alleen toe aan een lid van zijn groep (invariant 15) (2026-11-26).
 14. Regie: de namen uit A6-A8 en A17 liggen vast. De service-tests draaien bij elke build van de image, niet in de GitHub-CI.
+15. Kosten van nieuwe rondes (uit de audit van deel a, 2026-11-26): een run zonder nieuwe foto's en zonder nieuwe toewijzing doet niets. Nieuwe foto's worden alleen zelf verwerkt. Oude foto's gaan alleen opnieuw door de service na een nieuwe toewijzing met de hand, en dan hooguit één ronde per dag, voor alle leden samen. Foto's komen in golven na een evenement; daarbuiten kost de service niets.
 
 ## Invarianten
 
