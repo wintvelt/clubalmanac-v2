@@ -28,6 +28,11 @@ Dit WP levert de service en de backend. De schermen (toestemming in het profiel,
 13. A-keuze 6 **omgedraaid**: de service herkent een lid alleen op foto's in groepen waar hij lid van is, niet op elke foto. Een oprichter wijst alleen toe aan een lid van zijn groep (invariant 15) (2026-11-26).
 14. Regie: de namen uit A6-A8 en A17 liggen vast. De service-tests draaien bij elke build van de image, niet in de GitHub-CI.
 15. Kosten van nieuwe rondes (uit de audit van deel a, 2026-11-26): een run zonder nieuwe foto's en zonder nieuwe toewijzing doet niets. Nieuwe foto's worden alleen zelf verwerkt. Oude foto's gaan alleen opnieuw door de service na een nieuwe toewijzing met de hand, en dan hooguit één ronde per dag, voor alle leden samen. Foto's komen in golven na een evenement; daarbuiten kost de service niets.
+16. Uit de red-team (2026-11-26), akkoord Wouter:
+    - Een nieuw voorbeeld (referentie) van een lid dat niet lijkt op zijn bestaande voorbeelden, telt niet mee als voorbeeld zodra het lid er een paar heeft. De toewijzing aan die ene foto blijft staan (HOOG 1).
+    - Een gezicht dat een lid zelf als het zijne aanwees, kan een ander lid niet overnemen. Alleen dat lid zelf of de oprichter haalt het weg (HOOG 2).
+    - Een toewijzing door een oprichter telt alleen als voorbeeld voor foto's in zijn eigen groep. Een toewijzing door het lid zelf telt in al zijn groepen (MEDIUM 3).
+17. Regie, uit de red-team en de audit van deel b: een run die niets claimde terwijl er werk openstond, telt niet als geslaagd; kenmerken van een automatisch toegewezen gezicht dat buiten de kring van het lid valt, worden gewist; `faces:sample` geeft geen vaste storage-links; pip-pakketten op hash en de base-image op digest; het runbook laat de map van de steekproef daarna weggooien. Geaccepteerd zonder fix: wat het service-geheim kan (het staat alleen op de server) en dat een oprichter kan afleiden dat een lid over een foto besliste.
 
 ## Invarianten
 
