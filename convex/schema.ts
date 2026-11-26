@@ -476,9 +476,13 @@ export default defineSchema({
   // oprichter die besliste (A6).
 
   // Eén rij per lid met toestemming. Geen rij = geen toestemming (invariant 13).
+  // `wiping`: de toestemming is uit en het wissen (FC1) loopt nog; dan telt
+  // de rij niet als toestemming en weigert aanzetten (A-keuze 17). Als het
+  // wissen klaar is, gaat de rij weg.
   faceConsents: defineTable({
     userId: v.id("users"),
     since: v.number(),
+    wiping: v.optional(v.boolean()),
   }).index("by_user", ["userId"]),
 
   // Eén rij per foto die de service (nog) moet zien of al zag. `photoCreatedAt`
@@ -502,24 +506,32 @@ export default defineSchema({
     failures: v.number(),
     failedOrientation: v.optional(v.number()),
     claim: v.optional(v.object({ run: v.string(), orientation: v.number(), closed: v.optional(v.boolean()) })),
+    // Besluit 15: de foto moet opnieuw door de service, los van de stand (een
+    // ronde na een nieuwe referentie, of een aangewezen gezicht zonder
+    // kenmerken). `roundAt`: wanneer een ronde hem openzette; de nieuwste is
+    // het begin van de vorige ronde (hooguit één per 24 uur).
+    again: v.optional(v.boolean()),
+    roundAt: v.optional(v.number()),
   })
     .index("by_photo", ["photoId"])
     .index("by_photoCreated", ["photoCreatedAt"])
     .index("by_todo", ["todo"])
     .index("by_model", ["model"])
-    .index("by_failures", ["failures"]),
+    .index("by_failures", ["failures"])
+    .index("by_round", ["roundAt"]),
 
-  // Eén rij per gevonden gezicht. `userId`/`how`: het lid van dit gezicht en
-  // hoe (automatisch, of met de hand door het lid zelf of een oprichter).
-  // `embedding` alleen bij een lid met toestemming, of hooguit 30 dagen in een
-  // groepje (`cluster`, een ondoorzichtige sleutel, tot `expiresAt`). `open`
-  // is de filter van de vector-index: alleen gezichten in een open groepje.
-  // `notMember`: de oprichter markeerde het als "geen lid" (besluit 10).
+  // Eén rij per gevonden gezicht, zonder kenmerken (die staan in
+  // `faceEmbeddings`, zodat lezen ze nooit laadt). `userId`/`how`: het lid van
+  // dit gezicht en hoe (automatisch, of met de hand door het lid zelf of een
+  // oprichter). `hasEmbedding`: er is een rij in `faceEmbeddings`; alleen bij
+  // een lid met toestemming, of hooguit 30 dagen in een groepje (`cluster`,
+  // een ondoorzichtige sleutel, tot `expiresAt`; `open`). `notMember`: de
+  // oprichter markeerde het als "geen lid" (besluit 10).
   faces: defineTable({
     photoId: v.id("photos"),
     box: v.object({ x: v.number(), y: v.number(), w: v.number(), h: v.number() }),
     score: v.number(),
-    embedding: v.optional(v.array(v.float64())),
+    hasEmbedding: v.optional(v.boolean()),
     userId: v.optional(v.id("users")),
     how: v.optional(v.union(v.literal("auto"), v.literal("member"), v.literal("founder"))),
     cluster: v.optional(v.string()),
@@ -530,8 +542,17 @@ export default defineSchema({
     .index("by_photo", ["photoId"])
     .index("by_user", ["userId"])
     .index("by_user_how", ["userId", "how"])
-    .index("by_cluster", ["cluster"])
-    .index("by_expires", ["expiresAt"])
+    .index("by_expires", ["expiresAt"]),
+
+  // De kenmerken (128 getallen) van één gezicht. Verlaten de backend nooit
+  // (invariant 12). `open` volgt `faces.open`: de vector-index zoekt alleen in
+  // open groepjes (A4 Groepjes 1).
+  faceEmbeddings: defineTable({
+    faceId: v.id("faces"),
+    embedding: v.array(v.float64()),
+    open: v.optional(v.boolean()),
+  })
+    .index("by_face", ["faceId"])
     .vectorIndex("by_open_embedding", {
       vectorField: "embedding",
       dimensions: 128,

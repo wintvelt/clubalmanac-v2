@@ -16,8 +16,17 @@ export function faceOrientation(exifOrientation: number | undefined): number {
 }
 
 /** Een gezicht dat met de hand aan een lid is gegeven en kenmerken heeft: een referentie (A4.1). */
-function isReference(face: { userId?: Id<"users">; how?: string; embedding?: number[] }): boolean {
-  return face.userId !== undefined && (face.how === "member" || face.how === "founder") && face.embedding !== undefined;
+function isReference(face: { userId?: Id<"users">; how?: string; hasEmbedding?: boolean }): boolean {
+  return face.userId !== undefined && (face.how === "member" || face.how === "founder") && face.hasEmbedding === true;
+}
+
+/** De kenmerken van een gezicht weg (faceEmbeddings), als ze er zijn. */
+export async function dropEmbedding(ctx: MutationCtx, faceId: Id<"faces">): Promise<void> {
+  const rows = await ctx.db
+    .query("faceEmbeddings")
+    .withIndex("by_face", (q) => q.eq("faceId", faceId))
+    .collect();
+  for (const r of rows) await ctx.db.delete(r._id);
 }
 
 /**
@@ -33,6 +42,7 @@ export async function removeFacesOfPhoto(ctx: MutationCtx, photoId: Id<"photos">
   const lostReferences = new Set<Id<"users">>();
   for (const f of faces) {
     if (isReference(f)) lostReferences.add(f.userId!);
+    await dropEmbedding(ctx, f._id);
     await ctx.db.delete(f._id);
   }
   const scans = await ctx.db
@@ -54,7 +64,7 @@ export async function removeFacesOfPhoto(ctx: MutationCtx, photoId: Id<"photos">
  * P8: draaien of spiegelen verandert de stand, dus de foto moet opnieuw door
  * de service (A5). De oude gezichten blijven tot het nieuwe resultaat er is;
  * hun plek is in ruwe pixels. Terug naar de stand van het laatste resultaat:
- * dan hoeft er niets.
+ * dan valt alleen de reden "gedraaid" weg; een ronde (`again`) blijft staan.
  */
 export async function scanAfterRotate(
   ctx: MutationCtx,
@@ -68,67 +78,80 @@ export async function scanAfterRotate(
     .first();
   if (!scan) return;
   const done = scan.firstResultAt !== undefined && scan.orientation === orientation;
-  if (scan.todo !== !done) await ctx.db.patch(scan._id, { todo: !done });
+  const todo = !done || scan.again === true;
+  if (scan.todo !== todo) await ctx.db.patch(scan._id, { todo });
 }
 
-/** A4.4: een foto in een album van een (nieuwe) groep wordt opnieuw beoordeeld. */
+/**
+ * A4.4: een foto in een album van een (nieuwe) groep wordt opnieuw beoordeeld,
+ * in Convex met de bewaarde kenmerken; geen ronde langs de service (besluit 15).
+ * Elk pad dat een publicatie maakt (albums.addPhoto, uploads.placeInAlbum).
+ */
 export async function afterPublish(ctx: MutationCtx, photoId: Id<"photos">): Promise<void> {
   const scan = await ctx.db
     .query("faceScans")
     .withIndex("by_photo", (q) => q.eq("photoId", photoId))
     .first();
   if (scan?.firstResultAt === undefined) return; // nog niet verwerkt: de eerste ronde ziet het album
-  await ctx.scheduler.runAfter(0, internal.faces.reassessPhotos, { photoIds: [photoId], rescan: true });
+  await ctx.scheduler.runAfter(0, internal.faces.reassessPhotos, { photoIds: [photoId], rescan: false });
 }
 
-/** A4.4: een nieuw lid met toestemming in een groep: de foto's van die groep opnieuw. */
+/** A4.4: een nieuw lid met toestemming in een groep: de foto's van die groep opnieuw, in Convex (besluit 15). */
 export async function afterJoin(ctx: MutationCtx, userId: Id<"users">, groupId: Id<"groups">): Promise<void> {
   const consent = await ctx.db
     .query("faceConsents")
     .withIndex("by_user", (q) => q.eq("userId", userId))
     .first();
-  if (!consent) return;
+  if (!consent || consent.wiping) return;
   await ctx.scheduler.runAfter(0, internal.faces.reassessGroup, { groupId });
 }
 
 /**
- * FC1 en U19: de toestemming, alle beslissingen over het lid (ook die van een
- * oprichter) en de koppeling en kenmerken van zijn gezichten. De gezichten
- * blijven als plek zonder lid. Hooguit `limit` rijen per soort; geeft terug
- * of er iets weg is gehaald (dan nog eens aanroepen).
+ * FC1 en U19: alle beslissingen over het lid (ook die van een oprichter) en
+ * de koppeling en kenmerken van zijn gezichten. De gezichten blijven als plek
+ * zonder lid. De toestemmingsrij zelf regelt de aanroeper (FC1: hij staat op
+ * `wiping` tot dit klaar is). Hooguit `limit` rijen per soort; geeft terug of
+ * er nog meer kan zijn (dan nog eens aanroepen).
  */
 export async function wipeFacesOfUser(ctx: MutationCtx, userId: Id<"users">, limit: number): Promise<boolean> {
-  let touched = false;
-  const consents = await ctx.db
-    .query("faceConsents")
-    .withIndex("by_user", (q) => q.eq("userId", userId))
-    .take(limit);
-  for (const c of consents) {
-    await ctx.db.delete(c._id);
-    touched = true;
-  }
   const decisions = await ctx.db
     .query("photoPeople")
     .withIndex("by_user", (q) => q.eq("userId", userId))
     .take(limit);
-  for (const d of decisions) {
-    await ctx.db.delete(d._id);
-    touched = true;
-  }
+  for (const d of decisions) await ctx.db.delete(d._id);
   const faces = await ctx.db
     .query("faces")
     .withIndex("by_user", (q) => q.eq("userId", userId))
     .take(limit);
   for (const f of faces) {
+    await dropEmbedding(ctx, f._id);
     await ctx.db.patch(f._id, {
       userId: undefined,
       how: undefined,
-      embedding: undefined,
+      hasEmbedding: undefined,
       cluster: undefined,
       expiresAt: undefined,
       open: undefined,
     });
-    touched = true;
   }
-  return touched;
+  return decisions.length === limit || faces.length === limit;
+}
+
+/** U19: de toestemmingsrij(en) en alles van FC1. Geeft terug of er iets weg is gehaald. */
+export async function removeFacesOfAccount(ctx: MutationCtx, userId: Id<"users">, limit: number): Promise<boolean> {
+  const consents = await ctx.db
+    .query("faceConsents")
+    .withIndex("by_user", (q) => q.eq("userId", userId))
+    .take(limit);
+  for (const c of consents) await ctx.db.delete(c._id);
+  const decisions = await ctx.db
+    .query("photoPeople")
+    .withIndex("by_user", (q) => q.eq("userId", userId))
+    .first();
+  const faces = await ctx.db
+    .query("faces")
+    .withIndex("by_user", (q) => q.eq("userId", userId))
+    .first();
+  if (decisions || faces) await wipeFacesOfUser(ctx, userId, limit);
+  return consents.length > 0 || decisions !== null || faces !== null;
 }
