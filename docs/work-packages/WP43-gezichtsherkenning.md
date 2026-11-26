@@ -6,7 +6,7 @@
 
 Alle foto's krijgen automatisch een indeling op gezicht. Daarna is met een naam (bv. "Kleiterp") op te vragen in welke foto's die persoon staat. Wie geen toestemming geeft, wordt niet herkend.
 
-Dit WP levert de service en de backend. De schermen (koppelen door de oprichter, toestemming en correctie door het lid, filteren) komen in een volgend WP. Tot dan is het resultaat te zien op dev, met een testfunctie.
+Dit WP levert de service en de backend. De schermen (toestemming in het profiel, toewijzen en weghalen door het lid en de oprichter, filteren) komen in een volgend WP. Tot dan is het resultaat te zien op dev, met een testfunctie.
 
 ## Besluiten (Wouter, 2026-11-25/26)
 
@@ -14,10 +14,10 @@ Dit WP levert de service en de backend. De schermen (koppelen door de oprichter,
 2. De service draait op de Macserver. Valt die uit, dan blijft de app werken. Alleen nieuwe foto's worden dan (nog) niet herkend.
 3. De service start na een herstart van de server vanzelf weer.
 4. De service is portable: verhuizen naar een laptop, AWS of Cloudflare kost hooguit een middag. Er gaan geen gegevens mee.
-5. Alleen leden van de app die toestemming gaven, worden herkend. Niet-leden worden nooit herkend.
-6. De oprichter van een groep koppelt een groep gezichten aan een lid van die groep. Een naam is altijd een lid, nooit vrije tekst.
-7. Dat lid ziet de koppeling en beslist zelf: toestemming geven of weigeren. Pas na toestemming is het lid in het filter te vinden.
-8. Een lid met toestemming corrigeert zelf per foto: "ik sta op deze foto" of "ik sta niet op deze foto". De oprichter kan de indeling ook corrigeren. Over zichzelf heeft het lid het laatste woord. Een correctie blijft staan; een volgende run zet hem niet terug.
+5. Alleen leden met toestemming worden herkend. Niet-leden nooit.
+6. Toestemming is één algemene instelling per lid, niet per foto of per groep. Het lid zet hem zelf aan of uit. Wouter regelt dat bij de huidige leden.
+7. Foto's worden op drie manieren aan een lid met toestemming toegewezen of bij hem weggehaald: automatisch door de service, door het lid zelf ("ik sta hierop" / "ik sta hier niet op"), en door de oprichter van de groep.
+8. Een toewijzing of weghaling met de hand blijft staan; een volgende run zet hem niet terug. Over zichzelf heeft het lid het laatste woord: wat het lid weghaalt, kan de oprichter niet terugzetten.
 
 ## Invarianten
 
@@ -41,9 +41,9 @@ Dit WP levert de service en de backend. De schermen (koppelen door de oprichter,
 10. De service heeft geen deploy-sleutel van Convex. Hij praat met Convex via HTTP-routes achter één eigen geheim, zoals het clubboek in WP41. Met dat geheim kan hij alleen foto's ophalen die verwerkt moeten worden, en de resultaten wegschrijven. Hij kan niets anders lezen of wijzigen.
 11. Het geheim wordt vergeleken in constante tijd. Er is één weigering voor elke oorzaak. Het geheim komt nooit in een antwoord, een fout of een log.
 12. Het beeld verlaat Convex alleen naar de service. Gezichtskenmerken (embeddings) verlaten de backend nooit naar de app, ook niet in de testfunctie.
-13. Toestemming is per lid en staat standaard uit. Een koppeling zonder toestemming ziet alleen de oprichter en het lid zelf. Weigert het lid, of reageert het niet binnen een vaste termijn (A stelt die voor), dan verdwijnen de koppeling en de gezichtskenmerken. Trekt een lid de toestemming later in, dan verdwijnen zijn gekoppelde gezichtskenmerken en zijn koppelingen meteen.
+13. Toestemming staat standaard uit. Zonder toestemming wordt een lid niet herkend en kan niemand foto's aan hem toewijzen. Zet een lid de toestemming uit, dan verdwijnen meteen zijn gezichtskenmerken en al zijn toewijzingen, ook die met de hand.
 14. Een filter op een naam geeft alleen foto's waar de vrager nu toegang toe heeft (dezelfde regel als de albums). Een naam of een gezicht verraadt niets over een groep waar de vrager geen lid van is.
-15. Koppelen kan alleen de oprichter van de groep, en alleen aan een lid van die groep. Toestemming geven en "ik sta (niet) op deze foto" kan alleen het lid zelf. Elke andere vrager krijgt een weigering die niets verraadt.
+15. Toestemming aan- of uitzetten kan alleen het lid zelf. Met de hand toewijzen of weghalen kan alleen het lid zelf, of de oprichter van een groep waarin de foto staat, en alleen aan een lid van die groep met toestemming. Elke andere vrager krijgt een weigering die niets verraadt.
 
 ### Cascades
 
@@ -74,7 +74,7 @@ Dit WP levert de service en de backend. De schermen (koppelen door de oprichter,
 
 ## Open vragen voor Wouter
 
-1. **Gezichten zonder koppeling.** Om een gezicht in te delen, moet de service het eerst verwerken, ook als het van een niet-lid is. A werkt uit wat er bewaard mag worden van een groep gezichten die (nog) niet gekoppeld is, en hoe lang. Bijvoorbeeld: alleen tot de oprichter een keuze maakt, en hooguit een vaste termijn. Wouter kiest.
+1. **Gezichten zonder toewijzing.** Om een gezicht in te delen, moet de service het eerst verwerken, ook als het van een niet-lid is. A werkt uit wat er bewaard mag worden van gezichten die (nog) niet aan een lid zijn toegewezen, en hoe lang. Bijvoorbeeld: alleen zolang de oprichter ze nog kan toewijzen, en hooguit een vaste termijn. Wouter kiest.
 
 ## Risico-assessment
 
@@ -95,7 +95,7 @@ Dit WP levert de service en de backend. De schermen (koppelen door de oprichter,
 
 ## Acceptance
 
-- Tests: de HTTP-routes (geheim, weigeringen, alleen te verwerken foto's), de cascades (foto weg, gedraaid, account weg, toestemming ingetrokken), resultaat voor een verwijderde foto, toegangsregel van het filter, koppelen alleen door de oprichter, toestemming en correctie alleen door het lid zelf, het laatste woord van het lid, een koppeling die verloopt zonder toestemming, een correctie die een volgende run overleeft, de melding in WP10.
+- Tests: de HTTP-routes (geheim, weigeringen, alleen te verwerken foto's), de cascades (foto weg, gedraaid, account weg, toestemming ingetrokken), resultaat voor een verwijderde foto, toegangsregel van het filter, toestemming alleen door het lid zelf, toewijzen en weghalen door het lid en de oprichter (anderen geweigerd), geen toewijzing zonder toestemming, het laatste woord van het lid, toestemming uit wist alles, een correctie die een volgende run overleeft, de melding in WP10.
 - Service: een test op een paar vaste testfoto's (geen foto's van leden in de repo) dat dezelfde persoon in dezelfde groep valt.
 - Empirische gate op dev, door Wouter:
   1. Backfill op dev; met de testfunctie de foto's van één persoon opvragen en steekproefsgewijs nalopen.
