@@ -37,6 +37,7 @@ export const DIM = 128;
 export const FIXED_NOW = new Date("2026-12-01T12:00:00.000Z").getTime();
 export const MINUTE = 60_000;
 export const HOUR = 60 * MINUTE;
+export const DAY = 24 * HOUR;
 
 // --- forward-declared refs (convex/faces.ts bestaat nog niet) ---------------
 
@@ -46,6 +47,8 @@ export type OnPhoto = {
   faces: { _id: string; box: Box; userId: Id<"users"> | null }[];
   people: { _id: Id<"users">; name?: string }[];
 };
+
+export type Cluster = { clusterId: string; faces: { _id: string; photoId: Id<"photos">; box: Box }[] };
 
 export const facesApi = (
   api as unknown as {
@@ -67,6 +70,19 @@ export const facesApi = (
         { groupId: Id<"groups"> },
         { _id: Id<"users">; name?: string }[]
       >;
+      clusters: FunctionReference<"query", "public", { groupId: Id<"groups"> }, Cluster[]>;
+      assignCluster: FunctionReference<
+        "mutation",
+        "public",
+        { groupId: Id<"groups">; clusterId: string; userId: Id<"users"> },
+        { assigned: number }
+      >;
+      markNotMember: FunctionReference<
+        "mutation",
+        "public",
+        { groupId: Id<"groups">; clusterId: string },
+        { marked: number }
+      >;
     };
   }
 ).faces;
@@ -76,6 +92,7 @@ export const facesInternal = (
     faces: {
       status: FunctionReference<"query", "internal", Record<string, never>, R>;
       inspect: FunctionReference<"query", "internal", { userId: Id<"users"> }, R>;
+      forgetExpired: FunctionReference<"mutation", "internal", Record<string, never>, unknown>;
     };
   }
 ).faces;
@@ -569,4 +586,22 @@ export function numberArrays(value: unknown): string[] {
     if (Array.isArray(v) && v.length >= 16 && v.every((x) => typeof x === "number")) found.push(path);
   });
   return found;
+}
+
+// --- groepjes (besluit 9-11) ------------------------------------------------------
+
+export async function clustersOf(t: T, who: Who, groupId: Id<"groups">): Promise<Cluster[]> {
+  return await as[who](t).query(facesApi.clusters, { groupId });
+}
+
+/** Per groepje de foto-id's, gesorteerd; de groepjes op grootte en daarna op inhoud. */
+export function shapeOf(clusters: Cluster[]): string[][] {
+  return clusters
+    .map((c) => c.faces.map((f) => f.photoId as string).sort())
+    .sort((a, b) => b.length - a.length || a.join().localeCompare(b.join()));
+}
+
+/** De wisronde van FC2 (de cron roept hem elk uur aan). */
+export async function forget(t: T): Promise<void> {
+  await t.mutation(facesInternal.forgetExpired, {});
 }

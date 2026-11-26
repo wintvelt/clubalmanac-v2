@@ -70,13 +70,25 @@ describe("A16: de publieke paden", () => {
     expect(Object.keys(convexModules)).toContain("../../convex/faces.ts");
   });
 
-  it("precies vier queries en drie mutations; geen publieke action", () => {
+  it("precies vijf queries en vijf mutations; geen publieke action", () => {
     const pub = [...allFunctions()].filter(([n, fn]) => n.startsWith("faces:") && fn.isPublic === true);
     const queries = pub.filter(([, fn]) => fn.isQuery).map(([n]) => n).sort();
     const mutations = pub.filter(([, fn]) => fn.isMutation).map(([n]) => n).sort();
     const actions = pub.filter(([, fn]) => fn.isAction).map(([n]) => n);
-    expect(queries).toEqual(["faces:consentingMembers", "faces:myConsent", "faces:onPhoto", "faces:photosOf"]);
-    expect(mutations).toEqual(["faces:assign", "faces:setConsent", "faces:unassign"]);
+    expect(queries).toEqual([
+      "faces:clusters",
+      "faces:consentingMembers",
+      "faces:myConsent",
+      "faces:onPhoto",
+      "faces:photosOf",
+    ]);
+    expect(mutations).toEqual([
+      "faces:assign",
+      "faces:assignCluster",
+      "faces:markNotMember",
+      "faces:setConsent",
+      "faces:unassign",
+    ]);
     expect(actions).toEqual([]);
   });
 
@@ -95,6 +107,17 @@ describe("A16: de publieke paden", () => {
     expect(args.value!.faceId!.optional).toBe(true);
   });
 
+  it("de functies voor groepjes nemen een groupId (id), een clusterId (tekst) en bij toewijzen een userId", () => {
+    const c = argsOf("faces:clusters");
+    expect(Object.keys(c.value ?? {})).toEqual(["groupId"]);
+    expect(c.value!.groupId!.fieldType).toEqual({ type: "id", tableName: "groups" });
+    const a = argsOf("faces:assignCluster");
+    expect(Object.keys(a.value ?? {}).sort()).toEqual(["clusterId", "groupId", "userId"]);
+    expect(a.value!.clusterId!.fieldType.type).toBe("string");
+    expect(a.value!.userId!.fieldType).toEqual({ type: "id", tableName: "users" });
+    expect(Object.keys(argsOf("faces:markNotMember").value ?? {}).sort()).toEqual(["clusterId", "groupId"]);
+  });
+
   it("unassign neemt precies { photoId, userId }", () => {
     expect(Object.keys(argsOf("faces:unassign").value ?? {}).sort()).toEqual(["photoId", "userId"]);
   });
@@ -109,7 +132,7 @@ describe("A16: de publieke paden", () => {
 
   it("de testfuncties zijn intern", () => {
     const fns = allFunctions();
-    for (const name of ["faces:status", "faces:inspect"]) {
+    for (const name of ["faces:status", "faces:inspect", "faces:forgetExpired"]) {
       expect(fns.get(name), `${name} ontbreekt`).toBeDefined();
       expect(fns.get(name)!.isInternal, name).toBe(true);
     }

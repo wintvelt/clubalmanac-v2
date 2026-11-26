@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { api } from "../../convex/_generated/api";
+import { seedMember } from "../_helpers/membership";
 import {
   consent,
+  facesInternal,
   face,
   faceAt,
   facesApi,
@@ -100,7 +103,41 @@ describe("automatisch toewijzen", () => {
     expect(await photosOf(t, "bob", w.users.carol)).toHaveLength(2); // de referentie en deze
   });
 
-  it("A-keuze 6: een lid wordt ook herkend op een foto buiten zijn groepen; wie het ziet, volgt de toegang", async () => {
+});
+
+describe("besluit 13: de kring is de eigen groepen", () => {
+  it("geen herkenning op een foto die alleen in een groep staat waar het lid geen lid van is", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    const service = new FakeService();
+    await withReference(t, w, service, "carol", 7);
+    // dave en erin (Ander) zien de foto; carol is geen lid van Ander.
+    await seedMember(t, { groupId: w.groups.other, userId: w.users.frank });
+    const { photoId } = await seedPhoto(t, w.users.dave, { albums: inOther(w) });
+    service.set(photoId, [face(LEFT, sameAs(7))]);
+    await settle(t, service);
+    // frank deelt de club met carol en mag de foto zien (via Ander): toch niets.
+    expect(await whoAt(t, "frank", photoId, LEFT)).toBeNull();
+    expect(await photosOf(t, "frank", w.users.carol)).not.toContain(photoId);
+    expect(JSON.stringify(await t.query(facesInternal.inspect, { userId: w.users.carol }))).not.toContain(photoId);
+  });
+
+  it("komt de foto in een album van haar groep, dan wel", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    const service = new FakeService();
+    await withReference(t, w, service, "carol", 7);
+    await seedMember(t, { groupId: w.groups.other, userId: w.users.alice });
+    const { photoId } = await seedPhoto(t, w.users.alice, { albums: inOther(w) });
+    service.set(photoId, [face(LEFT, sameAs(7))]);
+    await settle(t, service);
+    expect(await whoAt(t, "alice", photoId, LEFT)).toBeNull();
+    await as.alice(t).mutation(api.albums.addPhoto, { albumId: w.albums.club, photoId });
+    await settle(t, service);
+    expect(await whoAt(t, "bob", photoId, LEFT)).toBe(w.users.carol);
+  });
+
+  it("wordt het lid lid van die groep, dan ook", async () => {
     const t = newT();
     const w = await seedWorld(t);
     const service = new FakeService();
@@ -108,11 +145,37 @@ describe("automatisch toewijzen", () => {
     const { photoId } = await seedPhoto(t, w.users.dave, { albums: inOther(w) });
     service.set(photoId, [face(LEFT, sameAs(7))]);
     await settle(t, service);
-    // dave deelt geen groep met carol: hij ziet niets (invariant 14).
-    expect(await whoAt(t, "dave", photoId, LEFT)).toBeNull();
-    expect(await peopleOn(t, "dave", photoId)).toEqual([]);
-    // carol heeft geen toegang tot de foto: niet in haar lijst.
-    expect(await photosOf(t, "carol", w.users.carol)).not.toContain(photoId);
+    // Een uitnodiging aanvaarden is het gewone pad; hier via de mutation.
+    const inviteId = await t.run(async (ctx) =>
+      ctx.db.insert("invites", {
+        email: "carol@x.com",
+        invitedBy: w.users.dave,
+        groupId: w.groups.other,
+        role: "member",
+        token: "t-carol",
+        status: "pending",
+        expiresAt: Date.now() + 7 * 24 * 3600 * 1000,
+        createdAt: Date.now(),
+      }),
+    );
+    await as.carol(t).mutation(api.invites.accept, { inviteId });
+    await settle(t, service);
+    expect(await whoAt(t, "dave", photoId, LEFT)).toBe(w.users.carol);
+  });
+
+  it("gaat het lid uit de groep, dan telt de automatische toewijzing niet meer", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    const service = new FakeService();
+    await withReference(t, w, service, "carol", 7);
+    await seedMember(t, { groupId: w.groups.other, userId: w.users.carol });
+    const { photoId } = await seedPhoto(t, w.users.bob, { albums: inClub(w) });
+    service.set(photoId, [face(LEFT, sameAs(7))]);
+    await settle(t, service);
+    expect(JSON.stringify(await t.query(facesInternal.inspect, { userId: w.users.carol }))).toContain(photoId);
+    await as.carol(t).mutation(api.groups.removeMember, { groupId: w.groups.club, userId: w.users.carol });
+    await settle(t, service);
+    expect(JSON.stringify(await t.query(facesInternal.inspect, { userId: w.users.carol }))).not.toContain(photoId);
   });
 });
 

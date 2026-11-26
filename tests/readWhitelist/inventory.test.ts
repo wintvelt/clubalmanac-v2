@@ -39,8 +39,10 @@ const EXPECTED_PUBLIC_QUERIES = [
   "albums:listLocations",
   "albums:listPhotos",
   // WP43 §A8, §A16: toestemming van de caller, de gezichten en leden op een
-  // foto, de foto's van een lid (alleen met toegang en gedeelde groep), en de
-  // leden met toestemming van een groep. Nooit kenmerken (tests/faces/).
+  // foto, de foto's van een lid (alleen met toegang en gedeelde groep), de
+  // leden met toestemming van een groep, en de groepjes (alleen de oprichter,
+  // besluit 9). Nooit kenmerken (tests/faces/).
+  "faces:clusters",
   "faces:consentingMembers",
   "faces:myConsent",
   "faces:onPhoto",
