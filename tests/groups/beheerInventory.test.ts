@@ -36,6 +36,13 @@ const EXPECTED = [
   "albums:remove",
   "albums:removePhoto",
   "albums:update",
+  // WP43 §A8, §A16: met de hand toewijzen en weghalen (lid zelf of oprichter),
+  // en de groepjes (alleen de oprichter); anders NOT_MEMBER of NOT_ALLOWED
+  // (tests/faces/assign.test.ts, tests/faces/clusters.test.ts).
+  "faces:assign",
+  "faces:assignCluster",
+  "faces:markNotMember",
+  "faces:unassign",
   // WP38 A-invariant 1: een filmproject openen neemt een groep-id (besluit 27:
   // geen album meer); gate = oprichter (NOT_ALLOWED voor admin en lid,
   // NOT_MEMBER voor wie geen lid is) (tests/filmProject/projects.test.ts).

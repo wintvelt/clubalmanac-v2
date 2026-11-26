@@ -90,6 +90,13 @@ describe("routes (inventaris http-paden)", () => {
         // hem weg, met het geheim; geen preflight (tests/settlements/).
         "DELETE /settlements",
         "POST /settlements",
+        // WP43 §A7: de vijf routes van de gezichtsherkenning, met het geheim;
+        // geen preflight (tests/faces/).
+        "POST /faces/runs",
+        "POST /faces/claim",
+        "GET /faces/image",
+        "POST /faces/result",
+        "POST /faces/finish",
       ].sort(),
     );
     expect(http.lookup(photoPath("abc"), "GET")).not.toBeNull();
