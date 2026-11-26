@@ -19,9 +19,10 @@ Alles als gebruiker `macserver`, in een terminal (SSH of Scherm delen). Eerst de
    container --version
    ```
    Zet de versie in external-services.md (§Gezichtsherkenning, "geteste versie").
-2. Bouw de image vanuit de repo (duurt een paar minuten; de tests draaien mee):
+2. Zorg dat de checkout op `main` staat: de plist draait `run-faces.sh` uit `~/Code/clubalmanac-v2`, en de image bouw je uit dezelfde checkout. Bouw de image vanuit de repo (duurt een paar minuten; de tests draaien mee):
    ```sh
    cd ~/Code/clubalmanac-v2
+   git switch main && git pull
    container build -t clubalmanac-faces:latest -f services/faces/Containerfile services/faces
    ```
 3. Maak het geheim en zet het op de deployment:
@@ -55,7 +56,7 @@ Alles als gebruiker `macserver`, in een terminal (SSH of Scherm delen). Eerst de
 
 ## Bijwerken
 
-Na een wijziging in `services/faces/`: `git pull`, dan stap 2 opnieuw. De volgende run gebruikt de nieuwe image.
+Na een wijziging in `services/faces/`: `git switch main && git pull` in `~/Code/clubalmanac-v2`, dan de build van stap 2 opnieuw. De volgende run gebruikt de nieuwe image. Laat die checkout altijd op `main` staan: de LaunchAgent draait `run-faces.sh` uit die map, dus een andere branch daar is een andere service.
 
 ## Geheim roteren
 
@@ -72,8 +73,12 @@ Daarna `FACES_SECRET` van de deployment halen, anders meldt MON1 na 48 uur dat e
 
 Alleen op dev; het script weigert met een prod-sleutel. Het schrijft *groot* van de nieuwste foto's van één lid, rechtop met het vak van zijn gezicht, naar `scripts/.data/wp43/<lid-id>/`.
 ```sh
-cd ~/Code/clubalmanac-v2/services/faces && python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+cd ~/Code/clubalmanac-v2/services/faces && python3 -m venv .venv && .venv/bin/pip install --require-hashes -r requirements-dev.txt
 cd ~/Code/clubalmanac-v2 && services/faces/.venv/bin/python scripts/wp43/steekproef.py <lid-id> 10
+```
+Het script haalt de bytes via de interne action `faces:sample`; er is geen storage-link. Gooi de map weg zodra je hebt nagelopen, het zijn foto's van een lid:
+```sh
+rm -rf ~/Code/clubalmanac-v2/scripts/.data/wp43
 ```
 
 ## Verhuizen

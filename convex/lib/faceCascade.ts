@@ -16,8 +16,13 @@ export function faceOrientation(exifOrientation: number | undefined): number {
 }
 
 /** Een gezicht dat met de hand aan een lid is gegeven en kenmerken heeft: een referentie (A4.1). */
-function isReference(face: { userId?: Id<"users">; how?: string; hasEmbedding?: boolean }): boolean {
-  return face.userId !== undefined && (face.how === "member" || face.how === "founder") && face.hasEmbedding === true;
+function isReference(face: { userId?: Id<"users">; how?: string; hasEmbedding?: boolean; ref?: boolean }): boolean {
+  return (
+    face.userId !== undefined &&
+    (face.how === "member" || face.how === "founder") &&
+    face.ref === true &&
+    face.hasEmbedding === true
+  );
 }
 
 /** De kenmerken van een gezicht weg (faceEmbeddings), als ze er zijn. */
@@ -94,6 +99,30 @@ export async function afterPublish(ctx: MutationCtx, photoId: Id<"photos">): Pro
     .first();
   if (scan?.firstResultAt === undefined) return; // nog niet verwerkt: de eerste ronde ziet het album
   await ctx.scheduler.runAfter(0, internal.faces.reassessPhotos, { photoIds: [photoId], rescan: false });
+}
+
+/**
+ * Besluit 17: foto's uit een album (removePhoto, album of groep weg, lid weg).
+ * Een automatisch gezicht buiten de kring van zijn lid verliest zijn lid en
+ * zijn kenmerken; in Convex, zonder ronde langs de service.
+ */
+export async function afterUnpublishFaces(ctx: MutationCtx, photoIds: Iterable<Id<"photos">>): Promise<void> {
+  await scheduleReassessPhotos(ctx, [...new Set(photoIds)]);
+}
+
+/** Besluit 17: een lid gaat uit een groep; zijn automatische gezichten opnieuw beoordelen. */
+export async function afterLeave(ctx: MutationCtx, userId: Id<"users">): Promise<void> {
+  const autos = await ctx.db
+    .query("faces")
+    .withIndex("by_user_how", (q) => q.eq("userId", userId).eq("how", "auto"))
+    .collect();
+  await scheduleReassessPhotos(ctx, [...new Set(autos.map((f) => f.photoId))]);
+}
+
+async function scheduleReassessPhotos(ctx: MutationCtx, photoIds: Id<"photos">[]): Promise<void> {
+  for (let i = 0; i < photoIds.length; i += 25) {
+    await ctx.scheduler.runAfter(0, internal.faces.reassessPhotos, { photoIds: photoIds.slice(i, i + 25), rescan: false });
+  }
 }
 
 /** A4.4: een nieuw lid met toestemming in een groep: de foto's van die groep opnieuw, in Convex (besluit 15). */

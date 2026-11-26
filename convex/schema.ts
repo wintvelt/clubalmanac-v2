@@ -549,6 +549,13 @@ export default defineSchema({
     expiresAt: v.optional(v.number()),
     open: v.optional(v.boolean()),
     notMember: v.optional(v.boolean()),
+    // Besluit 16: `ref` = dit met de hand aangewezen gezicht telt als
+    // referentie (een vreemd gezicht na 3 referenties, "geen lid" of andermans
+    // gezicht niet). `refScope`: een referentie van een oprichter telt alleen
+    // in zijn groep (het group-id als tekst, geen verwijzing: is de groep weg,
+    // dan telt hij nergens meer).
+    ref: v.optional(v.boolean()),
+    refScope: v.optional(v.string()),
   })
     .index("by_photo", ["photoId"])
     .index("by_user", ["userId"])
@@ -581,6 +588,11 @@ export default defineSchema({
     by: v.union(v.literal("member"), v.literal("founder")),
     at: v.number(),
     box: v.optional(v.object({ x: v.number(), y: v.number(), w: v.number(), h: v.number() })),
+    // Besluit 16: of het aangewezen gezicht een referentie is (één keer
+    // beslist, zodat een nieuwe ronde het niet opnieuw beoordeelt), en bij een
+    // oprichter de groep waarin hij telt (het group-id als tekst).
+    ref: v.optional(v.boolean()),
+    scope: v.optional(v.string()),
   })
     .index("by_photo", ["photoId"])
     .index("by_user", ["userId"])
@@ -604,6 +616,9 @@ export default defineSchema({
     lastSeenAt: v.number(),
     endedAt: v.optional(v.number()),
     finished: v.boolean(),
+    // Besluit 17: stond er bij het begin werk open? Dan telt hij alleen als
+    // geslaagd als hij iets claimde.
+    workAtStart: v.optional(v.boolean()),
     succeededAt: v.optional(v.number()),
     claimed: v.number(),
     stored: v.number(),

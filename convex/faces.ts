@@ -1,5 +1,6 @@
 import { ConvexError, v, type Infer } from "convex/values";
 import {
+  internalAction,
   internalMutation,
   internalQuery,
   mutation,
@@ -186,7 +187,7 @@ async function decisionOf(
 function referencesOn(faces: Doc<"faces">[]): Map<Id<"users">, Set<Id<"faces">>> {
   const out = new Map<Id<"users">, Set<Id<"faces">>>();
   for (const f of faces) {
-    if (f.userId === undefined || !isManual(f.how) || f.hasEmbedding !== true) continue;
+    if (f.userId === undefined || !isManual(f.how) || f.ref !== true || f.hasEmbedding !== true) continue;
     const set = out.get(f.userId) ?? new Set<Id<"faces">>();
     set.add(f._id);
     out.set(f.userId, set);
@@ -212,10 +213,16 @@ async function embeddingOf(ctx: QueryCtx, faceId: Id<"faces">): Promise<Doc<"fac
 // --- indelen (A4) ---------------------------------------------------------------
 
 type Mode = "first" | "again" | "reassess";
-type ReferenceCache = Map<Id<"users">, number[][]>;
+type ReferenceCache = Map<Id<"users">, Reference[]>;
 
-/** De nieuwste 50 referenties met kenmerken van een lid. */
-async function referencesOf(ctx: QueryCtx, userId: Id<"users">, cache: ReferenceCache): Promise<number[][]> {
+type Reference = { faceId: Id<"faces">; photoId: Id<"photos">; embedding: number[]; scope?: string };
+
+/**
+ * De nieuwste 50 referenties met kenmerken van een lid (A4.1). `scope`: een
+ * referentie van de oprichter van groep G telt alleen bij foto's in G
+ * (besluit 16c); zonder scope telt hij in alle groepen van het lid.
+ */
+async function referencesOf(ctx: QueryCtx, userId: Id<"users">, cache: ReferenceCache): Promise<Reference[]> {
   const cached = cache.get(userId);
   if (cached) return cached;
   const rows: Doc<"faces">[] = [];
@@ -228,13 +235,13 @@ async function referencesOf(ctx: QueryCtx, userId: Id<"users">, cache: Reference
         .take(REFERENCES_PER_MEMBER * 2)),
     );
   }
-  const refs: number[][] = [];
+  const refs: Reference[] = [];
   for (const f of rows
-    .filter((f) => f.hasEmbedding === true)
+    .filter((f) => f.hasEmbedding === true && f.ref === true)
     .sort((a, b) => b._creationTime - a._creationTime)
     .slice(0, REFERENCES_PER_MEMBER)) {
     const e = await embeddingOf(ctx, f._id);
-    if (e) refs.push(e.embedding);
+    if (e) refs.push({ faceId: f._id, photoId: f.photoId, embedding: e.embedding, scope: f.refScope });
   }
   cache.set(userId, refs);
   return refs;
@@ -268,9 +275,50 @@ async function openNeighbours(
   return out;
 }
 
-type FaceState = Pick<Doc<"faces">, "userId" | "how" | "hasEmbedding" | "cluster" | "expiresAt" | "open" | "notMember">;
+type FaceState = Pick<
+  Doc<"faces">,
+  "userId" | "how" | "hasEmbedding" | "cluster" | "expiresAt" | "open" | "notMember" | "ref" | "refScope"
+>;
 
-const STATE_KEYS = ["userId", "how", "hasEmbedding", "cluster", "expiresAt", "open", "notMember"] as const;
+const STATE_KEYS = [
+  "userId",
+  "how",
+  "hasEmbedding",
+  "cluster",
+  "expiresAt",
+  "open",
+  "notMember",
+  "ref",
+  "refScope",
+] as const;
+
+/** Besluit 16a: vanaf zoveel referenties moet een nieuwe op een bestaande lijken. */
+const REFERENCES_BEFORE_CHECK = 3;
+
+/**
+ * Of een met de hand aangewezen gezicht een referentie is (A4.1, besluit 16a).
+ * Eén keer beslist en op de beslissing bewaard, zodat een nieuwe ronde hem
+ * niet opnieuw beoordeelt. Nooit bij "geen lid"; met al 3 referenties alleen
+ * als het op een daarvan lijkt. Zonder kenmerken (nog) niet te beslissen.
+ */
+async function referenceVerdict(
+  ctx: MutationCtx,
+  d: Doc<"photoPeople">,
+  f: Doc<"faces">,
+  embedding: number[] | undefined,
+  cache: ReferenceCache,
+): Promise<boolean | undefined> {
+  if (d.ref !== undefined) return d.ref;
+  let verdict: boolean | undefined;
+  if (f.notMember === true) verdict = false;
+  else if (embedding !== undefined) {
+    const others = (await referencesOf(ctx, d.userId, cache)).filter((r) => r.photoId !== f.photoId);
+    verdict =
+      others.length < REFERENCES_BEFORE_CHECK || others.some((r) => cosine(embedding, r.embedding) >= THRESHOLD);
+  }
+  if (verdict !== undefined) await ctx.db.patch(d._id, { ref: verdict });
+  return verdict;
+}
 
 /**
  * Deelt de gezichten van één foto in (A4) en schrijft het resultaat. Geeft de
@@ -301,7 +349,7 @@ async function classify(
     if (await hasConsent(ctx, userId)) decisions.set(userId, d);
   }
 
-  const assigned = new Map<Id<"faces">, { userId: Id<"users">; how: How }>();
+  const assigned = new Map<Id<"faces">, { userId: Id<"users">; how: How; ref?: boolean; scope?: string }>();
   const taken = new Set<Id<"users">>();
 
   // 1. Met de hand, met een plek: het lid zelf vóór een oprichter, nieuwste eerst.
@@ -320,7 +368,8 @@ async function classify(
       }
     }
     if (best) {
-      assigned.set(best._id, { userId: d.userId, how: d.by });
+      const ref = await referenceVerdict(ctx, d, best, embeddings.get(best._id), cache);
+      assigned.set(best._id, { userId: d.userId, how: d.by, ref, ...(d.scope ? { scope: d.scope } : {}) });
       taken.add(d.userId);
     }
   }
@@ -342,13 +391,16 @@ async function classify(
   }
   const eligible = faces.filter((f) => !assigned.has(f._id) && embeddings.has(f._id) && f.notMember !== true);
   const pairs: { face: Id<"faces">; userId: Id<"users">; score: number }[] = [];
+  const photoGroups = (await groupsOfPhoto(ctx, photoId)) as string[];
   if (eligible.length > 0) {
     for (const userId of candidates) {
-      const refs = await referencesOf(ctx, userId, cache);
+      const refs = (await referencesOf(ctx, userId, cache)).filter(
+        (r) => r.photoId !== photoId && (r.scope === undefined || photoGroups.includes(r.scope)),
+      );
       if (refs.length === 0) continue;
       for (const f of eligible) {
         let score = -1;
-        for (const r of refs) score = Math.max(score, cosine(embeddings.get(f._id)!, r));
+        for (const r of refs) score = Math.max(score, cosine(embeddings.get(f._id)!, r.embedding));
         if (score >= THRESHOLD) pairs.push({ face: f._id, userId, score });
       }
     }
@@ -377,8 +429,16 @@ async function classify(
     const has = embedding !== undefined ? true : undefined;
     let next: FaceState;
     if (a) {
-      next = { userId: a.userId, how: a.how, hasEmbedding: has, notMember: undefined };
-      if (isManual(a.how) && embedding !== undefined) {
+      const ref = isManual(a.how) && a.ref === true ? true : undefined;
+      next = {
+        userId: a.userId,
+        how: a.how,
+        hasEmbedding: has,
+        notMember: undefined,
+        ref,
+        refScope: ref ? a.scope : undefined,
+      };
+      if (ref && embedding !== undefined) {
         const set = refsAfter.get(a.userId) ?? new Set<Id<"faces">>();
         set.add(f._id);
         refsAfter.set(a.userId, set);
@@ -458,7 +518,6 @@ function referenceChanges(
   return into;
 }
 
-/** Eén geplande beoordeling per lid; een nieuwe referentie mag een ronde geven (besluit 15). */
 /**
  * Per lid hooguit één beoordeling die nog niet liep (heraudit N1): staat er
  * al een, dan doet een nieuwe niets, of vervangt hem als de nieuwe ook een
@@ -741,7 +800,7 @@ async function requireDecider(
   ctx: MutationCtx,
   photoId: Id<"photos">,
   userId: Id<"users">,
-): Promise<{ by: "member" | "founder"; photo: Doc<"photos"> }> {
+): Promise<{ by: "member" | "founder"; photo: Doc<"photos">; groupId?: Id<"groups"> }> {
   const caller = await requireCurrentUser(ctx);
   const photo = await ctx.db.get(photoId);
   if (!photo) throw new ConvexError(NOT_MEMBER);
@@ -756,7 +815,7 @@ async function requireDecider(
     if (!(await getMembership(ctx, caller._id, groupId))) continue;
     if (!(await getMembership(ctx, userId, groupId))) continue;
     if (!(await hasConsent(ctx, userId))) continue;
-    return { by: "founder", photo };
+    return { by: "founder", photo, groupId };
   }
   throw new ConvexError(NOT_MEMBER);
 }
@@ -769,10 +828,20 @@ async function writeDecision(
   by: "member" | "founder",
   on: boolean,
   box: Box | undefined,
+  extra: { ref?: boolean; scope?: string } = {},
 ): Promise<void> {
   const { member, founder } = await decisionOf(ctx, photoId, userId);
   const existing = by === "member" ? member : founder;
-  const doc = { photoId, userId, on, by, at: Date.now(), ...(box ? { box } : {}) };
+  const doc = {
+    photoId,
+    userId,
+    on,
+    by,
+    at: Date.now(),
+    ...(box ? { box } : {}),
+    ...(extra.ref !== undefined ? { ref: extra.ref } : {}),
+    ...(by === "founder" && extra.scope ? { scope: extra.scope } : {}),
+  };
   if (existing) await ctx.db.replace(existing._id, doc);
   else await ctx.db.insert("photoPeople", doc);
 }
@@ -784,17 +853,28 @@ async function decide(
   on: boolean,
   faceId: Id<"faces"> | undefined,
 ): Promise<void> {
-  const { by } = await requireDecider(ctx, photoId, userId);
+  const { by, groupId } = await requireDecider(ctx, photoId, userId);
   let face: Doc<"faces"> | null = null;
   if (faceId !== undefined) {
     face = await ctx.db.get(faceId);
     if (!face || face.photoId !== photoId) throw new ConvexError(NOT_MEMBER);
+    // Besluit 16b (en 12): een gezicht dat een ander lid zelf als het zijne
+    // aanwees, neemt niemand anders over.
+    if (face.userId !== undefined && face.userId !== userId && face.how === "member") {
+      throw new ConvexError({ code: "MEMBER_DECIDED" });
+    }
   }
   if (by === "founder" && (await decisionOf(ctx, photoId, userId)).member) {
     throw new ConvexError({ code: "MEMBER_DECIDED" });
   }
   const before = referencesOn(await facesOfPhoto(ctx, photoId));
-  await writeDecision(ctx, photoId, userId, by, on, face?.box);
+  // Besluit 16b: een gezicht dat nu (automatisch of door een oprichter) van een
+  // ander lid is, wordt geen referentie: het lijkt op dat lid.
+  const notRef = face !== null && face.userId !== undefined && face.userId !== userId;
+  await writeDecision(ctx, photoId, userId, by, on, face?.box, {
+    ...(notRef ? { ref: false } : {}),
+    ...(groupId ? { scope: groupId } : {}),
+  });
   // Het aangewezen gezicht heeft geen kenmerken meer (termijn voorbij, "geen
   // lid", eerder lid kwijt): de foto gaat opnieuw door de service, zodat het
   // een referentie wordt (besluit 11).
@@ -1086,7 +1166,7 @@ export const assignCluster = mutation({
       const faces = await facesOfPhoto(ctx, photoId);
       if (faces.some((f) => f.userId === userId && f._id !== face._id)) continue;
       const before = referencesOn(faces);
-      await writeDecision(ctx, photoId, userId, "founder", true, face.box);
+      await writeDecision(ctx, photoId, userId, "founder", true, face.box, { scope: groupId });
       if (face.hasEmbedding !== true) await markForService(ctx, photoId);
       const after = await classify(ctx, photoId, "reassess", [], cache);
       if ((await ctx.db.get(face._id))?.userId === userId) assigned++;
@@ -1213,12 +1293,16 @@ export const startRun = internalMutation({
     }
     const seq = (latest?.seq ?? 0) + 1;
     const key = `r${seq.toString(36)}${now.toString(36)}${Math.random().toString(36).slice(2, 12)}`;
+    // Besluit 17: stond er bij het begin werk open? Dan telt de run alleen als
+    // geslaagd als hij iets claimde.
+    const workAtStart = (await hasNewPhotoToScan(ctx)) || (await collectClaimable(ctx, 1, null)).length > 0;
     await ctx.db.insert("faceRuns", {
       key,
       seq,
       startedAt: now,
       lastSeenAt: now,
       finished: false,
+      workAtStart,
       claimed: 0,
       stored: 0,
       failed: 0,
@@ -1227,6 +1311,25 @@ export const startRun = internalMutation({
     return { runId: key };
   },
 });
+
+/** Of er een nieuwe foto (nog zonder rij in `faceScans`) te verwerken is; schrijft niets. */
+async function hasNewPhotoToScan(ctx: MutationCtx): Promise<boolean> {
+  const last = await ctx.db.query("faceScans").withIndex("by_photoCreated").order("desc").first();
+  const after = last?.photoCreatedAt ?? -1;
+  const fresh = await ctx.db
+    .query("photos")
+    .withIndex("by_creation_time", (q) => q.gt("_creationTime", after))
+    .take(REGISTER_BATCH);
+  for (const p of fresh) {
+    if (p.video !== undefined || !(await hasCompleteFormats(ctx, p))) continue;
+    const existing = await ctx.db
+      .query("faceScans")
+      .withIndex("by_photo", (q) => q.eq("photoId", p._id))
+      .first();
+    if (!existing) return true;
+  }
+  return false;
+}
 
 /** Foto's die nog geen rij in `faceScans` hebben (nieuw sinds de vorige keer), met een rij. */
 async function registerNewPhotos(ctx: MutationCtx): Promise<boolean> {
@@ -1289,40 +1392,56 @@ export const claimPhotos = internalMutation({
   handler: async (ctx, { run: key, limit }) => {
     const run = await liveRun(ctx, key, true);
     if (!run) return null;
+    const out = await collectClaimable(ctx, limit, key);
+    if (out.length > 0) await ctx.db.patch(run._id, { claimed: run.claimed + out.length });
+    return out;
+  },
+});
+
+/**
+ * De foto's die nu te verwerken zijn, hooguit `limit`. Met een run-sleutel
+ * komen ze op naam van die run; met `null` wordt er alleen gekeken (besluit 17).
+ */
+async function collectClaimable(
+  ctx: MutationCtx,
+  limit: number,
+  key: string | null,
+): Promise<{ photoId: Id<"photos">; orientation: number }[]> {
+  {
     const out: { photoId: Id<"photos">; orientation: number }[] = [];
     const live = new Map<string, boolean>();
     for (let round = 0; round < 20 && out.length < limit; round++) {
-      const more = await registerNewPhotos(ctx);
+      // Alleen kijken (key null): niets schrijven, ook geen nieuwe rijen.
+      const more = key !== null ? await registerNewPhotos(ctx) : false;
       for (const scan of await candidateScans(ctx)) {
         if (out.length >= limit) break;
         if (out.some((x) => x.photoId === scan.photoId)) continue;
         const photo = await ctx.db.get(scan.photoId);
         if (!photo) continue;
         if (photo.video) {
-          if (scan.todo) await ctx.db.patch(scan._id, { todo: false });
+          if (scan.todo && key !== null) await ctx.db.patch(scan._id, { todo: false });
           continue;
         }
         if (!(await hasCompleteFormats(ctx, photo))) continue;
         const orientation = orientationOf(photo);
         const done = scan.firstResultAt !== undefined && scan.orientation === orientation && scan.model === FACES_MODEL;
         if (done && scan.again !== true) {
-          if (scan.todo) await ctx.db.patch(scan._id, { todo: false });
+          if (scan.todo && key !== null) await ctx.db.patch(scan._id, { todo: false });
           continue;
         }
         if (scan.failedOrientation === orientation && scan.failures >= MAX_ATTEMPTS) {
-          if (scan.todo) await ctx.db.patch(scan._id, { todo: false });
+          if (scan.todo && key !== null) await ctx.db.patch(scan._id, { todo: false });
           continue;
         }
         if (scan.claim && scan.claim.orientation === orientation && (await isLive(ctx, scan.claim.run, live))) continue;
-        await ctx.db.patch(scan._id, { claim: { run: key, orientation }, todo: true });
+        if (key !== null) await ctx.db.patch(scan._id, { claim: { run: key, orientation }, todo: true });
         out.push({ photoId: photo._id, orientation });
       }
       if (!more) break;
     }
-    if (out.length > 0) await ctx.db.patch(run._id, { claimed: run.claimed + out.length });
     return out;
-  },
-});
+  }
+}
 
 /** Op naam van deze lopende run en nog dezelfde stand: de scan-rij en de foto. */
 async function claimedBy(
@@ -1435,7 +1554,10 @@ export const storeResult = internalMutation({
   },
 });
 
-/** `finish` (A7): geslaagd als niet elke aangeboden foto mislukte (A11). */
+/**
+ * `finish` (A7): geslaagd als niet elke aangeboden foto mislukte, en hij iets
+ * claimde als er bij het begin werk openstond (A11, besluit 17).
+ */
 export const finishRun = internalMutation({
   args: { run: v.string() },
   returns: v.null(),
@@ -1443,7 +1565,7 @@ export const finishRun = internalMutation({
     const run = await liveRun(ctx, key, false);
     if (!run) return null;
     const now = Date.now();
-    const succeeded = run.stored > 0 || run.failed === 0;
+    const succeeded = (run.stored > 0 || run.failed === 0) && (run.workAtStart !== true || run.claimed > 0);
     await ctx.db.patch(run._id, {
       endedAt: now,
       lastSeenAt: now,
@@ -1806,27 +1928,21 @@ export const inspect = internalQuery({
   },
 });
 
-/**
- * Voor het steekproef-script (A9, gate-stap 1; scripts/wp43/steekproef.py):
- * van de nieuwste `limit` foto's van een lid een tijdelijke link naar *groot*,
- * de stand en de plek van zijn gezicht (in ruwe pixels), als dat er is. Intern,
- * dus alleen met `npx convex run` (dashboard-rechten). Geen kenmerken.
- */
-export const sample = internalQuery({
-  args: { userId: v.id("users"), limit: v.optional(v.number()) },
+/** De foto's voor de steekproef (zie `sample`), met het storage-id van *groot*. */
+export const sampleItems = internalQuery({
+  args: { userId: v.id("users"), limit: v.number() },
   returns: v.array(
     v.object({
       photoId: v.id("photos"),
-      url: v.union(v.string(), v.null()),
+      groot: v.union(v.id("_storage"), v.null()),
       orientation: v.number(),
       box: v.union(boxValidator, v.null()),
       how: v.union(v.literal("auto"), v.literal("member"), v.literal("founder")),
     }),
   ),
   handler: async (ctx, { userId, limit }) => {
-    const n = Math.max(1, Math.min(50, Math.floor(limit ?? 10)));
     const out = [];
-    for (const { photo, how } of (await photosWith(ctx, userId)).slice(0, n)) {
+    for (const { photo, how } of (await photosWith(ctx, userId)).slice(0, limit)) {
       const decisions = await decisionsOf(ctx, photo._id);
       let box: Box | null = null;
       for (const f of await facesOfPhoto(ctx, photo._id)) {
@@ -1835,9 +1951,53 @@ export const sample = internalQuery({
           break;
         }
       }
-      const url = photo.formats ? await ctx.storage.getUrl(photo.formats.groot) : null;
-      out.push({ photoId: photo._id, url, orientation: orientationOf(photo), box, how });
+      out.push({ photoId: photo._id, groot: photo.formats?.groot ?? null, orientation: orientationOf(photo), box, how });
     }
     return out;
   },
 });
+
+/**
+ * Voor het steekproef-script (A9, gate-stap 1; scripts/wp43/steekproef.py):
+ * van de nieuwste `limit` foto's van een lid de bytes van *groot* (base64), de
+ * stand en de plek van zijn gezicht (in ruwe pixels). Intern, dus alleen met
+ * `npx convex run` (dashboard-rechten). Geen kenmerken en geen storage-link
+ * (besluit 17): deze action leest de bytes zelf.
+ */
+const sampleOut = v.object({
+  photoId: v.id("photos"),
+  image: v.union(v.string(), v.null()),
+  orientation: v.number(),
+  box: v.union(boxValidator, v.null()),
+  how: v.union(v.literal("auto"), v.literal("member"), v.literal("founder")),
+});
+type SampleItem = {
+  photoId: Id<"photos">;
+  groot: Id<"_storage"> | null;
+  orientation: number;
+  box: Box | null;
+  how: How;
+};
+
+export const sample = internalAction({
+  args: { userId: v.id("users"), limit: v.optional(v.number()) },
+  returns: v.array(sampleOut),
+  handler: async (ctx, { userId, limit }): Promise<Infer<typeof sampleOut>[]> => {
+    const n = Math.max(1, Math.min(20, Math.floor(limit ?? 10)));
+    const items: SampleItem[] = await ctx.runQuery(internal.faces.sampleItems, { userId, limit: n });
+    const out: Infer<typeof sampleOut>[] = [];
+    for (const { groot, ...rest } of items) {
+      const blob = groot ? await ctx.storage.get(groot) : null;
+      out.push({ ...rest, image: blob ? base64(new Uint8Array(await blob.arrayBuffer())) : null });
+    }
+    return out;
+  },
+});
+
+function base64(bytes: Uint8Array): string {
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(text);
+}

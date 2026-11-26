@@ -32,6 +32,7 @@ import { afterUnpublish } from "./lib/unpublish";
 import { wipeIfLost } from "./lib/profilePhoto";
 import { removeOriginalsOfMemberInGroup, removeProjectsOfGroup } from "./lib/filmOriginals";
 import { deleteSettlementImage } from "./lib/settlementImage";
+import { afterLeave } from "./lib/faceCascade";
 
 const ROLE = v.union(v.literal("admin"), v.literal("member"));
 
@@ -483,6 +484,10 @@ export async function internalRemoveMember(
   await deleteAlbumLastSeenForUserInGroup(ctx, userId, groupId);
 
   await ctx.db.delete(target._id);
+
+  // WP43 besluit 17: zijn automatische gezichten buiten zijn kring verliezen
+  // hun kenmerken.
+  await afterLeave(ctx, userId);
 
   // WP38 besluit 12: zijn originelen in de projecten van deze groep gaan
   // mee, ook in R2 (zoals zijn filmpjes uit de albums gaan; er zit GPS in).

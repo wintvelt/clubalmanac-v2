@@ -14,12 +14,18 @@ TIMEOUT_S = 60
 
 
 def _send(method, url, headers, body):
+    """De enige weg naar buiten. Een redirect wordt niet gevolgd: het 3xx-antwoord is het antwoord (A12)."""
     import urllib.error
     import urllib.request
 
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+
+    opener = urllib.request.build_opener(NoRedirect)
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT_S) as res:
+        with opener.open(req, timeout=TIMEOUT_S) as res:
             return res.status, res.read()
     except urllib.error.HTTPError as err:
         return err.code, err.read()

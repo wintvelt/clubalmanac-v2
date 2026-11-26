@@ -29,6 +29,18 @@ fetch() { # pad, bestand, hash
 
 fetch face_detection_yunet face_detection_yunet_2023mar.onnx 8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4
 fetch face_recognition_sface face_recognition_sface_2021dec.onnx 0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79
-curl -sSfL --retry 3 -o "$DEST/LICENSE-yunet" "$RAW/face_detection_yunet/LICENSE"
-curl -sSfL --retry 3 -o "$DEST/LICENSE-sface" "$RAW/face_recognition_sface/LICENSE"
+# De licenties ook op hash: wat er in de image staat, is wat er gecontroleerd is.
+fetch_raw() { # pad, doelnaam, hash
+  out="$DEST/$2"
+  curl -sSfL --retry 3 -o "$out.part" "$RAW/$1"
+  mv "$out.part" "$out"
+  if [ "$(sha256 "$out")" != "$3" ]; then
+    echo "fetch_models: verkeerde hash voor $2" >&2
+    rm -f "$out"
+    exit 1
+  fi
+}
+
+fetch_raw face_detection_yunet/LICENSE LICENSE-yunet c83b8120c50ccbd4c4f96edf53141bdd566ebb8f8e9227e415326aa1b1aba958
+fetch_raw face_recognition_sface/LICENSE LICENSE-sface cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
 echo "fetch_models: klaar in $DEST"

@@ -3,8 +3,9 @@
 
 Schrijft *groot* van de nieuwste foto's van één lid, rechtop en met het vak
 van zijn gezicht erop, naar scripts/.data/wp43/<lid-id>/ (in .gitignore).
-Leest via `npx convex run faces:sample` (intern, dashboard-rechten); geen
-kenmerken.
+Leest via `npx convex run faces:sample` (een interne action, dashboard-rechten):
+de bytes komen mee in het antwoord, er is geen storage-link (besluit 17). Geen
+kenmerken. Gooi de map daarna weg.
 
     services/faces/.venv/bin/python scripts/wp43/steekproef.py <lid-id> [aantal]
 
@@ -12,11 +13,11 @@ Weigert met een prod-sleutel of prod-deployment (CONVEX_DEPLOY_KEY of
 CONVEX_DEPLOYMENT die met `prod:` begint, of `--prod`).
 """
 
+import base64
 import json
 import os
 import subprocess
 import sys
-import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -69,12 +70,12 @@ def main(argv) -> int:
     out_dir = ROOT / "scripts" / ".data" / "wp43" / user_id
     out_dir.mkdir(parents=True, exist_ok=True)
     for item in items:
-        if not item["url"]:
+        if not item["image"]:
             print(f"{item['photoId']}: geen groot", file=sys.stderr)
             continue
-        with urllib.request.urlopen(item["url"], timeout=60) as res:
-            data = res.read()
-        raw = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
+        data = base64.b64decode(item["image"])
+        flags = cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION
+        raw = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), flags)
         if raw is None:
             print(f"{item['photoId']}: onleesbaar", file=sys.stderr)
             continue
@@ -88,6 +89,7 @@ def main(argv) -> int:
         path = out_dir / f"{item['photoId']}-{item['how']}.jpg"
         cv2.imwrite(str(path), img)
         print(path.relative_to(ROOT))
+    print(f"klaar; gooi {out_dir.relative_to(ROOT)} weg na het nalopen", file=sys.stderr)
     return 0
 
 
