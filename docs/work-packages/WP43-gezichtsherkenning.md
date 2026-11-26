@@ -184,13 +184,15 @@ Hoe het indelen werkt:
    - **Hooguit één ronde per 24 uur, voor alle leden samen.** Komt er binnen 24 uur na het begin van de vorige ronde een nieuwe toewijzing, dan wacht de ronde tot die 24 uur voorbij zijn; hij gaat niet verloren, en twee toewijzingen in die tijd geven samen één ronde.
    - De foto waarop het gezicht met de hand werd aangewezen, gaat zelf meteen door de service als dat gezicht geen kenmerken meer heeft (één foto, om de referentie te krijgen). Dat telt niet als ronde.
    - Een run zonder nieuwe foto's en zonder zo'n toewijzing doet niets: geen claim, geen beeld.
+   - **Ontdubbelen (heraudit N1).** Per lid staat er hooguit één uitgestelde ronde gepland, en hooguit één beoordeling in Convex die nog niet liep. N toewijzingen kort na elkaar geven er samen één.
+   - **De poort van 24 uur (heraudit N2)** rekent vanaf het begin van de laatste ronde, vastgelegd los van een foto. Een foto die weg gaat, verschuift de poort niet.
 
 **Groepjes (besluit 9, 10, 11).**
 1. **Alleen bij de eerste verwerking.** De eerste keer dat een foto een resultaat krijgt, komt elk gezicht zonder lid in een groepje: bij het open groepje met het meest gelijkende gezicht (cosinus boven de drempel), anders in een nieuw groepje. Open is een groepje met een gezicht dat nog kenmerken heeft. Oude foto's tellen niet mee.
 2. **30 dagen.** Vanaf die verwerking blijven de kenmerken van zo'n gezicht hooguit 30 dagen (A13). Daarna wist een ronde in Convex ze; het kader blijft, zonder groepje. Wordt het gezicht in die tijd aan een lid toegewezen, dan blijven zijn kenmerken bij dat lid (toestemming). Verliest een gezicht zijn lid (weggehaald, referentie vervallen, toestemming uit), dan gaan zijn kenmerken meteen weg en komt het niet (meer) in een groepje.
 3. **Een nieuwe ronde** (draaien, een nieuw model, een nieuwe kring of referentie): een gezicht zonder lid wordt meteen weer vergeten. Geen groepje, geen nieuwe termijn. Een gezicht dat in een open groepje zat, valt er dan uit (A-keuze 13).
 4. **Wat de oprichter ziet.** Van een groepje alleen de gezichten op foto's in een album van zijn groep, die nog kenmerken hebben, zonder lid en zonder "geen lid". Een groepje dat ook gezichten op foto's van een andere groep heeft, toont hij alleen voor zijn deel, en zijn acties raken alleen dat deel.
-5. **Toewijzen.** De oprichter wijst zijn deel van een groepje in één keer toe aan een lid van zijn groep met toestemming. Dat telt als een beslissing van de oprichter met dat gezicht, per foto (A4.1: dus referenties). Een foto waar het lid zelf al over besliste, slaat hij over, net als een foto waar het lid al op een ander gezicht staat. Een groepje van N foto's plant **één** nieuwe beoordeling, niet N.
+5. **Toewijzen.** `assignCluster` en `markNotMember` lezen alleen de gezichten van dat groepje (een index op het groepje), met per gezicht de controle of zijn foto in de groep van de oprichter staat; niet alle gezichten van de groep (heraudit N4). De oprichter wijst zijn deel van een groepje in één keer toe aan een lid van zijn groep met toestemming. Dat telt als een beslissing van de oprichter met dat gezicht, per foto (A4.1: dus referenties). Een foto waar het lid zelf al over besliste, slaat hij over, net als een foto waar het lid al op een ander gezicht staat. Een groepje van N foto's plant **één** nieuwe beoordeling, niet N.
 6. **"Geen lid" (besluit 10).** De oprichter markeert zijn deel van een groepje. De kenmerken gaan meteen weg; het kader blijft met de markering, en komt nooit meer in een groepje, ook niet na een nieuwe ronde (de markering gaat mee naar het gezicht op dezelfde plek, zoals een beslissing met de hand). Wijst iemand het gezicht later met de hand aan, dan gaat de markering weg.
 
 **Een naam bij splitsen of samenvoegen.** Een groepje splitst of voegt nooit samen: een gezicht komt er één keer in en gaat er alleen uit (toegewezen, "geen lid", termijn voorbij, nieuwe ronde). Een toewijzing hangt aan een foto en een lid (en eventueel een plek), nooit aan een groepje. Toewijzen per groepje maakt gewone beslissingen per foto; daarna doet het groepje er niet meer toe.
@@ -372,6 +374,8 @@ Alleen als `FACES_SECRET` op de deployment staat:
 - **Geen geslaagde run in 48 uur** (ook: nog nooit): één regel met `gezichtsherkenning` en het tijdstip van de laatste geslaagde run. Een run is geslaagd als hij zich afmeldde, en niet elke aangeboden foto erin mislukte. Dit dekt "draait niet" en "elke run mislukt" (invariant 20).
 - **Per foto die drie keer mislukte** voor zijn huidige stand: een regel met het foto-id en `gezichten mislukt`. Hij verdwijnt als de foto weg is, gedraaid is, of alsnog lukt.
 
+- **Wissen blijft hangen (heraudit N3):** een toestemming die langer dan een uur op "wissen" staat, geeft een regel met `toestemming` en `wissen` en het lid-id. Het lid kan dan niet aanzetten (A-keuze 17).
+
 Altijd, ook zonder geheim:
 - **Kenmerken te lang bewaard:** één regel met `gezichtskenmerken` en het aantal, als er een gezicht zonder lid is met kenmerken van meer dan 31 dagen oud (de cron van FC2 loopt niet). Besluit 9 is dan geschonden; dat mag niet stil blijven.
 - **FK's in `MONITORED_FKS`:** `faceConsents.userId`, `faceScans.photoId`, `faces.photoId`, `faces.userId` (optioneel), `photoPeople.photoId`, `photoPeople.userId` en `faceEmbeddings.faceId`. De import vult deze tabellen niet (`NOT_LOADED_BY_IMPORT`). Een reset op dev leegt ze; daarna doet de service de backfill opnieuw, en zijn beslissingen met de hand weg.
@@ -520,6 +524,7 @@ Toestemmingslijst:
   - `tests/faces/embeddings.test.ts`: kenmerken in `faceEmbeddings`, met cascades;
   - `tests/faces/results.test.ts`: drie keer mislukt blijft uit, ook na een nieuwe ronde en terugdraaien;
   - `services/faces/tests/test_run.py`: `run_once`, met het fout-resultaat.
+- Heraudit (mini-cyclus): `tests/faces/rounds.test.ts` (N1, N2), `tests/faces/monitoring.test.ts` (N3), `tests/faces/embeddings.test.ts` (N4: index op het groepje).
 - `tests/faces/reads.test.ts`: A8, A16, invariant 14.
 - `tests/faces/cascade.test.ts`: A10.
 - `tests/faces/monitoring.test.ts`: A11.
