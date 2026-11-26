@@ -476,13 +476,19 @@ export default defineSchema({
   // oprichter die besliste (A6).
 
   // Eén rij per lid met toestemming. Geen rij = geen toestemming (invariant 13).
-  // `wiping`: de toestemming is uit en het wissen (FC1) loopt nog; dan telt
-  // de rij niet als toestemming en weigert aanzetten (A-keuze 17). Als het
-  // wissen klaar is, gaat de rij weg.
+  // `wiping`: de toestemming is uit en het wissen (FC1) loopt nog, sinds
+  // `wipingSince`; dan telt de rij niet als toestemming en weigert aanzetten
+  // (A-keuze 17). Als het wissen klaar is, gaat de rij weg. `reassessJob` en
+  // `roundJob`: de geplande beoordeling en de uitgestelde ronde van dit lid
+  // (A4.4 ontdubbelen: hooguit één van elk).
   faceConsents: defineTable({
     userId: v.id("users"),
     since: v.number(),
     wiping: v.optional(v.boolean()),
+    wipingSince: v.optional(v.number()),
+    reassessJob: v.optional(v.id("_scheduled_functions")),
+    reassessRescan: v.optional(v.boolean()),
+    roundJob: v.optional(v.id("_scheduled_functions")),
   }).index("by_user", ["userId"]),
 
   // Eén rij per foto die de service (nog) moet zien of al zag. `photoCreatedAt`
@@ -508,17 +514,14 @@ export default defineSchema({
     claim: v.optional(v.object({ run: v.string(), orientation: v.number(), closed: v.optional(v.boolean()) })),
     // Besluit 15: de foto moet opnieuw door de service, los van de stand (een
     // ronde na een nieuwe referentie, of een aangewezen gezicht zonder
-    // kenmerken). `roundAt`: wanneer een ronde hem openzette; de nieuwste is
-    // het begin van de vorige ronde (hooguit één per 24 uur).
+    // kenmerken).
     again: v.optional(v.boolean()),
-    roundAt: v.optional(v.number()),
   })
     .index("by_photo", ["photoId"])
     .index("by_photoCreated", ["photoCreatedAt"])
     .index("by_todo", ["todo"])
     .index("by_model", ["model"])
-    .index("by_failures", ["failures"])
-    .index("by_round", ["roundAt"]),
+    .index("by_failures", ["failures"]),
 
   // Eén rij per gevonden gezicht, zonder kenmerken (die staan in
   // `faceEmbeddings`, zodat lezen ze nooit laadt). `userId`/`how`: het lid van
@@ -542,7 +545,8 @@ export default defineSchema({
     .index("by_photo", ["photoId"])
     .index("by_user", ["userId"])
     .index("by_user_how", ["userId", "how"])
-    .index("by_expires", ["expiresAt"]),
+    .index("by_expires", ["expiresAt"])
+    .index("by_cluster", ["cluster"]),
 
   // De kenmerken (128 getallen) van één gezicht. Verlaten de backend nooit
   // (invariant 12). `open` volgt `faces.open`: de vector-index zoekt alleen in
@@ -573,6 +577,14 @@ export default defineSchema({
     .index("by_photo", ["photoId"])
     .index("by_user", ["userId"])
     .index("by_photo_user", ["photoId", "userId"]),
+
+  // Besluit 15: één rij per ronde over oude foto's (het begin), los van een
+  // foto, zodat de poort van 24 uur niet verschuift als een foto weggaat
+  // (heraudit N2). Geen verwijzing; ouder dan 14 dagen gaat weg, behalve de
+  // laatste.
+  faceRounds: defineTable({
+    startedAt: v.number(),
+  }).index("by_started", ["startedAt"]),
 
   // Eén rij per run van de service. Geen verwijzing; ouder dan 14 dagen gaat
   // weg (behalve de laatste geslaagde, voor MON1). `key` is het `runId` dat de

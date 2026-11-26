@@ -73,6 +73,8 @@ const FORGET_BATCH = 500;
 const WIPE_BATCH = 500;
 /** Besluit 15: hooguit één ronde over oude foto's per 24 uur, voor alle leden samen. */
 const ROUND_GAP_MS = 24 * 60 * 60 * 1000;
+/** A11 (heraudit N3): zo lang mag het wissen van FC1 duren voor MON1 het meldt. */
+const WIPE_STUCK_MS = 60 * 60 * 1000;
 
 const boxValidator = v.object({ x: v.number(), y: v.number(), w: v.number(), h: v.number() });
 type Box = Infer<typeof boxValidator>;
@@ -457,17 +459,34 @@ function referenceChanges(
 }
 
 /** Eén geplande beoordeling per lid; een nieuwe referentie mag een ronde geven (besluit 15). */
+/**
+ * Per lid hooguit één beoordeling die nog niet liep (heraudit N1): staat er
+ * al een, dan doet een nieuwe niets, of vervangt hem als de nieuwe ook een
+ * ronde mag geven en de oude niet.
+ */
 async function scheduleReferenceChanges(
   ctx: MutationCtx,
   changes: ReferenceChanges,
   except: Id<"photos"> | undefined,
 ): Promise<void> {
   for (const [userId, kind] of changes) {
-    await ctx.scheduler.runAfter(0, internal.faces.reassessUser, {
+    const rescan = kind === "added";
+    const row = await ctx.db
+      .query("faceConsents")
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .first();
+    const replacing = row !== null && (await isPending(ctx, row.reassessJob));
+    if (replacing) {
+      if (row.reassessRescan === true || !rescan) continue;
+      await ctx.scheduler.cancel(row.reassessJob!);
+    }
+    const jobId = await ctx.scheduler.runAfter(0, internal.faces.reassessUser, {
       userId,
-      rescan: kind === "added",
-      ...(except && kind === "added" ? { except } : {}),
+      rescan,
+      // Vervangt hij een eerdere, dan telt geen enkele foto als "al gedaan".
+      ...(except && rescan && !replacing ? { except } : {}),
     });
+    if (row) await ctx.db.patch(row._id, { reassessJob: jobId, reassessRescan: rescan });
   }
 }
 
@@ -502,9 +521,9 @@ function needsService(f: Doc<"faces">): boolean {
  * ook opnieuw door de service.
  */
 export const reassessPhotos = internalMutation({
-  args: { photoIds: v.array(v.id("photos")), rescan: v.boolean() },
+  args: { photoIds: v.array(v.id("photos")), rescan: v.boolean(), round: v.optional(v.number()) },
   returns: v.null(),
-  handler: async (ctx, { photoIds, rescan }) => {
+  handler: async (ctx, { photoIds, rescan, round }) => {
     const cache: ReferenceCache = new Map();
     for (const photoId of photoIds) {
       const scan = await ctx.db
@@ -514,7 +533,8 @@ export const reassessPhotos = internalMutation({
       if (scan?.firstResultAt === undefined) continue;
       const faces = await facesOfPhoto(ctx, photoId);
       if (rescan && faces.some(needsService)) {
-        await ctx.db.patch(scan._id, { todo: true, again: true, roundAt: Date.now() });
+        await ctx.db.patch(scan._id, { todo: true, again: true });
+        await recordRound(ctx, round ?? Date.now());
       }
       const before = referencesOn(faces);
       const after = await classify(ctx, photoId, "reassess", [], cache);
@@ -524,17 +544,39 @@ export const reassessPhotos = internalMutation({
   },
 });
 
+/** Het begin van een ronde, één rij per ronde (heraudit N2). */
+async function recordRound(ctx: MutationCtx, startedAt: number): Promise<void> {
+  const existing = await ctx.db
+    .query("faceRounds")
+    .withIndex("by_started", (q) => q.eq("startedAt", startedAt))
+    .first();
+  if (!existing) await ctx.db.insert("faceRounds", { startedAt });
+}
+
+async function lastRoundStart(ctx: QueryCtx): Promise<number | undefined> {
+  return (await ctx.db.query("faceRounds").withIndex("by_started").order("desc").first())?.startedAt;
+}
+
 async function scheduleReassess(
   ctx: MutationCtx,
   photoIds: Id<"photos">[],
   rescan: boolean,
+  round?: number,
 ): Promise<void> {
   for (let i = 0; i < photoIds.length; i += REASSESS_BATCH) {
     await ctx.scheduler.runAfter(0, internal.faces.reassessPhotos, {
       photoIds: photoIds.slice(i, i + REASSESS_BATCH),
       rescan,
+      ...(rescan && round !== undefined ? { round } : {}),
     });
   }
+}
+
+/** Of een geplande functie nog moet lopen. */
+async function isPending(ctx: QueryCtx, jobId: Id<"_scheduled_functions"> | undefined): Promise<boolean> {
+  if (!jobId) return false;
+  const job = await ctx.db.system.get(jobId);
+  return job !== null && (job.state.kind === "pending" || job.state.kind === "inProgress");
 }
 
 async function photosInGroup(ctx: QueryCtx, groupId: Id<"groups">): Promise<Id<"photos">[]> {
@@ -573,27 +615,29 @@ export const reassessUser = internalMutation({
       return null;
     }
     const now = Date.now();
-    const last = await ctx.db
-      .query("faceScans")
-      .withIndex("by_round", (q) => q.gte("roundAt", 0))
-      .order("desc")
-      .first();
-    const lastRound = last?.roundAt;
+    const lastRound = await lastRoundStart(ctx);
     const allowed =
       lastRound === undefined || now - lastRound >= ROUND_GAP_MS || (slot !== undefined && lastRound >= slot);
     if (allowed) {
-      await scheduleReassess(ctx, [...photoIds], true);
+      await scheduleReassess(ctx, [...photoIds], true, now);
       return null;
     }
     // Nu alleen in Convex; de ronde zelf na de 24 uur (hij gaat niet verloren).
     if (slot === undefined) await scheduleReassess(ctx, [...photoIds], false);
+    // Hooguit één uitgestelde ronde per lid (heraudit N1).
+    const row = await ctx.db
+      .query("faceConsents")
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .first();
+    if (row && (await isPending(ctx, row.roundJob))) return null;
     const next = lastRound + ROUND_GAP_MS;
-    await ctx.scheduler.runAt(next, internal.faces.reassessUser, {
+    const jobId = await ctx.scheduler.runAt(next, internal.faces.reassessUser, {
       userId,
       rescan: true,
       ...(except ? { except } : {}),
       slot: next,
     });
+    if (row) await ctx.db.patch(row._id, { roundJob: jobId });
     return null;
   },
 });
@@ -665,8 +709,9 @@ export const setConsent = mutation({
       if (!row) await ctx.db.insert("faceConsents", { userId: user._id, since: Date.now() });
       return null;
     }
-    if (row && !row.wiping) await ctx.db.patch(row._id, { wiping: true });
-    else if (!row) await ctx.db.insert("faceConsents", { userId: user._id, since: Date.now(), wiping: true });
+    const now = Date.now();
+    if (row && !row.wiping) await ctx.db.patch(row._id, { wiping: true, wipingSince: now });
+    else if (!row) await ctx.db.insert("faceConsents", { userId: user._id, since: now, wiping: true, wipingSince: now });
     await wipeStep(ctx, user._id);
     return null;
   },
@@ -926,15 +971,11 @@ export const consentingMembers = query({
 // --- groepjes, alleen de oprichter (besluit 9, 10; A4 Groepjes) -------------------------
 
 /**
- * De open gezichten van een groepje (of van alle groepjes) op foto's in een
- * album van de groep. Leest alleen de gezichten van de foto's van die groep
+ * De open gezichten van alle groepjes op foto's in een album van de groep
+ * (voor `clusters`). Leest alleen de gezichten van de foto's van die groep
  * (via de publicaties), en nooit kenmerken (A6).
  */
-async function openFacesInGroup(
-  ctx: QueryCtx,
-  groupId: Id<"groups">,
-  clusterId: string | null,
-): Promise<Doc<"faces">[]> {
+async function openFacesInGroup(ctx: QueryCtx, groupId: Id<"groups">): Promise<Doc<"faces">[]> {
   const now = Date.now();
   const out: Doc<"faces">[] = [];
   for (const photoId of new Set(await photosInGroup(ctx, groupId))) {
@@ -945,13 +986,40 @@ async function openFacesInGroup(
         f.notMember === true ||
         f.hasEmbedding !== true ||
         f.cluster === undefined ||
-        (clusterId !== null && f.cluster !== clusterId) ||
         (f.expiresAt ?? 0) <= now
       ) {
         continue;
       }
       out.push(f);
     }
+  }
+  return out.sort((a, b) => a._creationTime - b._creationTime);
+}
+
+/**
+ * Het deel van één groepje in de groep (A4 Groepjes 5, heraudit N4): de
+ * gezichten van dat groepje via de index, per gezicht of zijn foto in een
+ * album van de groep staat. Nooit kenmerken.
+ */
+async function openFacesInCluster(
+  ctx: QueryCtx,
+  groupId: Id<"groups">,
+  clusterId: string,
+): Promise<Doc<"faces">[]> {
+  const now = Date.now();
+  const rows = await ctx.db
+    .query("faces")
+    .withIndex("by_cluster", (q) => q.eq("cluster", clusterId))
+    .collect();
+  const published = new Map<Id<"photos">, boolean>();
+  const out: Doc<"faces">[] = [];
+  for (const f of rows) {
+    if (f.open !== true || f.userId !== undefined || f.notMember === true || f.hasEmbedding !== true) continue;
+    if ((f.expiresAt ?? 0) <= now) continue;
+    if (!published.has(f.photoId)) {
+      published.set(f.photoId, (await groupsOfPhoto(ctx, f.photoId)).includes(groupId));
+    }
+    if (published.get(f.photoId)) out.push(f);
   }
   return out.sort((a, b) => a._creationTime - b._creationTime);
 }
@@ -967,7 +1035,7 @@ export const clusters = query({
   handler: async (ctx, { groupId }) => {
     await requireFounder(ctx, groupId);
     const byCluster = new Map<string, Doc<"faces">[]>();
-    for (const f of await openFacesInGroup(ctx, groupId, null)) {
+    for (const f of await openFacesInGroup(ctx, groupId)) {
       const list = byCluster.get(f.cluster!) ?? [];
       list.push(f);
       byCluster.set(f.cluster!, list);
@@ -994,7 +1062,7 @@ export const assignCluster = mutation({
     await requireFounder(ctx, groupId);
     if (!(await getMembership(ctx, userId, groupId)) || !(await hasConsent(ctx, userId))) refuse("NOT_MEMBER");
     const perPhoto = new Map<Id<"photos">, Doc<"faces">>();
-    for (const f of await openFacesInGroup(ctx, groupId, clusterId)) {
+    for (const f of await openFacesInCluster(ctx, groupId, clusterId)) {
       if (!perPhoto.has(f.photoId)) perPhoto.set(f.photoId, f);
     }
     let assigned = 0;
@@ -1024,7 +1092,7 @@ export const markNotMember = mutation({
   handler: async (ctx, { groupId, clusterId }) => {
     await requireFounder(ctx, groupId);
     let marked = 0;
-    for (const f of await openFacesInGroup(ctx, groupId, clusterId)) {
+    for (const f of await openFacesInCluster(ctx, groupId, clusterId)) {
       await dropEmbedding(ctx, f._id);
       await ctx.db.patch(f._id, {
         notMember: true,
@@ -1079,7 +1147,13 @@ export const forgetExpired = internalMutation({
       await ctx.db.delete(run._id);
       removed++;
     }
-    if (expired.length === FORGET_BATCH || removed === FORGET_BATCH) {
+    const lastRound = await ctx.db.query("faceRounds").withIndex("by_started").order("desc").first();
+    const oldRounds = await ctx.db
+      .query("faceRounds")
+      .withIndex("by_started", (q) => q.lt("startedAt", now - RUN_KEEP_MS))
+      .take(FORGET_BATCH);
+    for (const r of oldRounds) if (r._id !== lastRound?._id) await ctx.db.delete(r._id);
+    if (expired.length === FORGET_BATCH || removed === FORGET_BATCH || oldRounds.length === FORGET_BATCH) {
       await ctx.scheduler.runAfter(0, internal.faces.forgetExpired, {});
     }
     return null;
@@ -1591,6 +1665,13 @@ export async function faceDriftLines(ctx: { db: QueryCtx["db"] }): Promise<strin
       if (!photo || scan.failedOrientation !== orientationOf(photo)) continue;
       lines.push(`photos/${photo._id}: gezichten mislukt (${scan.failures} pogingen)`);
     }
+  }
+  // Heraudit N3: een toestemming die langer dan een uur op "wissen" staat
+  // (FC1 blijft hangen); het lid kan dan niet aanzetten (A-keuze 17).
+  for (const c of await ctx.db.query("faceConsents").collect()) {
+    if (c.wiping !== true || now - (c.wipingSince ?? c.since) <= WIPE_STUCK_MS) continue;
+    const since = new Date(c.wipingSince ?? c.since).toISOString();
+    lines.push(`toestemming: wissen loopt al langer dan een uur voor lid ${c.userId} (sinds ${since})`);
   }
   const overdue = await ctx.db
     .query("faces")
