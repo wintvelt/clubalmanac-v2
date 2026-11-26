@@ -18,6 +18,8 @@ Dit WP levert de service en de backend. De schermen (toestemming in het profiel,
 6. Toestemming is één algemene instelling per lid, niet per foto of per groep. Het lid zet hem zelf aan of uit. Wouter regelt dat bij de huidige leden.
 7. Foto's worden op drie manieren aan een lid met toestemming toegewezen of bij hem weggehaald: automatisch door de service, door het lid zelf ("ik sta hierop" / "ik sta hier niet op"), en door de oprichter van de groep.
 8. Een toewijzing of weghaling met de hand blijft staan; een volgende run zet hem niet terug. Over zichzelf heeft het lid het laatste woord: wat het lid weghaalt, kan de oprichter niet terugzetten.
+9. Open vraag 1: **optie B** (A15). Kenmerken van een gezicht zonder toewijzing blijven hooguit 30 dagen na de verwerking, in groepjes. De oprichter loopt de groepjes van zijn groep af en wijst een groepje in één keer toe aan een lid met toestemming (2026-11-26).
+10. De oprichter kan een groepje ook markeren als **"geen lid"**. Dan verdwijnen de kenmerken van dat groepje meteen, en die gezichten komen niet terug in een groepje, ook niet na een nieuwe run. Alleen de plek blijft, met die markering (2026-11-26).
 
 ## Invarianten
 
@@ -74,7 +76,7 @@ Dit WP levert de service en de backend. De schermen (toestemming in het profiel,
 
 ## Open vragen voor Wouter
 
-1. **Gezichten zonder toewijzing.** Om een gezicht in te delen, moet de service het eerst verwerken, ook als het van een niet-lid is. A werkt uit wat er bewaard mag worden van gezichten die (nog) niet aan een lid zijn toegewezen, en hoe lang. Bijvoorbeeld: alleen zolang de oprichter ze nog kan toewijzen, en hooguit een vaste termijn. Wouter kiest.
+1. **Gezichten zonder toewijzing.** Om een gezicht in te delen, moet de service het eerst verwerken, ook als het van een niet-lid is. A werkt uit wat er bewaard mag worden van gezichten die (nog) niet aan een lid zijn toegewezen, en hoe lang. Bijvoorbeeld: alleen zolang de oprichter ze nog kan toewijzen, en hooguit een vaste termijn. Besloten: optie B, zie besluit 9 en 10.
 
 ## Risico-assessment
 
@@ -508,6 +510,6 @@ Toestemmingslijst:
 
 ### Vragen voor Wouter (vóór B)
 
-1. **Open vraag 1:** A, B of C (A15). Bij B: is 30 dagen goed?
+1. ~~Open vraag 1~~: besloten, optie B met 30 dagen en "geen lid" (besluit 9 en 10).
 2. **A-keuze 7:** mag een oprichter een lid van een foto afhalen als het lid zichzelf erop zette? Besluit 8 noemt alleen het omgekeerde. Nu: nee, het lid beslist in beide richtingen.
 3. **A-keuze 6:** herkent de service een lid met toestemming op elke foto, of alleen op foto's in groepen waar hij lid van is? Nu: elke foto. Wie het ziet, volgt uit de toegang.
