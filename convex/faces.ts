@@ -1793,3 +1793,39 @@ export const inspect = internalQuery({
     return { userId, consent: await hasConsent(ctx, userId), photos: out };
   },
 });
+
+/**
+ * Voor het steekproef-script (A9, gate-stap 1; scripts/wp43/steekproef.py):
+ * van de nieuwste `limit` foto's van een lid een tijdelijke link naar *groot*,
+ * de stand en de plek van zijn gezicht (in ruwe pixels), als dat er is. Intern,
+ * dus alleen met `npx convex run` (dashboard-rechten). Geen kenmerken.
+ */
+export const sample = internalQuery({
+  args: { userId: v.id("users"), limit: v.optional(v.number()) },
+  returns: v.array(
+    v.object({
+      photoId: v.id("photos"),
+      url: v.union(v.string(), v.null()),
+      orientation: v.number(),
+      box: v.union(boxValidator, v.null()),
+      how: v.union(v.literal("auto"), v.literal("member"), v.literal("founder")),
+    }),
+  ),
+  handler: async (ctx, { userId, limit }) => {
+    const n = Math.max(1, Math.min(50, Math.floor(limit ?? 10)));
+    const out = [];
+    for (const { photo, how } of (await photosWith(ctx, userId)).slice(0, n)) {
+      const decisions = await decisionsOf(ctx, photo._id);
+      let box: Box | null = null;
+      for (const f of await facesOfPhoto(ctx, photo._id)) {
+        if ((await currentUserOfFace(ctx, f, decisions)) === userId) {
+          box = { x: f.box.x, y: f.box.y, w: f.box.w, h: f.box.h };
+          break;
+        }
+      }
+      const url = photo.formats ? await ctx.storage.getUrl(photo.formats.groot) : null;
+      out.push({ photoId: photo._id, url, orientation: orientationOf(photo), box, how });
+    }
+    return out;
+  },
+});

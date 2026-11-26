@@ -431,6 +431,8 @@ Het clubboek (lokaal, alleen 127.0.0.1) zet een afrekening met **Zet in de app**
 
 De service (`services/faces/`, een container op de Macserver) haalt foto's op die verwerkt moeten worden en stuurt per foto de gezichten terug. Convex deelt in; de service bewaart niets. Routes op de Convex-site (`https://<deployment>.<region>.convex.site`): `POST /faces/runs`, `POST /faces/claim`, `GET /faces/image`, `POST /faces/result` en `POST /faces/finish`, met de header `X-Faces-Secret: <FACES_SECRET>`. Het geheim in `Authorization` telt niet (403). Geen CORS: niet voor een browser. Zie [WP43](../work-packages/WP43-gezichtsherkenning.md) §A7.
 
+Installeren, bijwerken, stoppen en verhuizen: [runbook](../runbooks/gezichtsherkenning.md). Op de Macserver met Apple `container`; **geteste versie: nog niet getest** (Wouter vult in bij de installatie, gate-stap 2).
+
 ### Env-vars per deployment (dev en prod)
 
 | Env-var | Waarde | Bij ontbreken of fout |

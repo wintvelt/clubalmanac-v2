@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  WP43 §A3: de LaunchAgent van de gebruiker macserver. Kopiëren naar
+  ~/Library/LaunchAgents/com.clubalmanac.faces.plist (zie
+  docs/runbooks/gezichtsherkenning.md). RunAtLoad: na inloggen (ook na
+  FileVault-ontgrendelen via Scherm delen) meteen een run. Daarna elke 15
+  minuten. launchd start de taak niet opnieuw zolang hij nog loopt.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.clubalmanac.faces</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/macserver/Code/clubalmanac-v2/services/faces/run-faces.sh</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StartInterval</key>
+  <integer>900</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>/Users/macserver/Library/Logs/clubalmanac-faces.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/macserver/Library/Logs/clubalmanac-faces.log</string>
+</dict>
+</plist>

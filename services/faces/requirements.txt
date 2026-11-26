@@ -1,0 +1,4 @@
+# WP43 §A2: OpenCV met YuNet en SFace ingebouwd, zonder GUI. Vastgezet; getest
+# met deze versies (pytest in de build van de image).
+numpy==2.5.5
+opencv-python-headless==5.1.0.95
