@@ -74,6 +74,16 @@ export const MONITORED_FK_ORACLE: FkOracleEntry[] = [
   // WP41 §A9: de afrekeningen uit het clubboek. Groep weg haalt ze mee (G6),
   // dus een losse verwijzing is drift.
   { table: "settlements", field: "groupId", target: "groups", required: true },
+  // WP43 §A6, §A11: gezichtsherkenning. Foto weg (P12) en account weg (U19)
+  // halen ze mee, dus een losse verwijzing is drift. `faces.userId` is
+  // optioneel: een gezicht zonder lid is een plek zonder toewijzing.
+  // `faceRuns` heeft geen verwijzing en staat er dus niet in.
+  { table: "faceConsents", field: "userId", target: "users", required: true },
+  { table: "faceScans", field: "photoId", target: "photos", required: true },
+  { table: "faces", field: "photoId", target: "photos", required: true },
+  { table: "faces", field: "userId", target: "users", required: false },
+  { table: "photoPeople", field: "photoId", target: "photos", required: true },
+  { table: "photoPeople", field: "userId", target: "users", required: true },
 ];
 
 /**
@@ -99,6 +109,10 @@ export const MONITORED_TABLE_ORACLE: string[] = [
   "filmProjects",
   "filmOriginals",
   "settlements",
+  "faceConsents",
+  "faceScans",
+  "faces",
+  "photoPeople",
 ];
 
 /**
@@ -106,8 +120,19 @@ export const MONITORED_TABLE_ORACLE: string[] = [
  * tussen "tellen en leegmaken" en "invoegen" is een besluit, geen afleiding.
  * WP38: filmprojecten en inzendingen bestonden niet in v1.
  * WP41: afrekeningen komen uit het clubboek, niet uit v1.
+ * WP43: gezichten, toestemming en beslissingen bestonden niet in v1.
  */
-export const NOT_LOADED_BY_IMPORT = ["uploadIdempotency", "filmProjects", "filmOriginals", "settlements"];
+export const NOT_LOADED_BY_IMPORT = [
+  "uploadIdempotency",
+  "filmProjects",
+  "filmOriginals",
+  "settlements",
+  // WP43: v1 had geen gezichtsherkenning; na een reset doet de service de backfill.
+  "faceConsents",
+  "faceScans",
+  "faces",
+  "photoPeople",
+];
 
 /** De FK's op tabellen die de import wél vult. */
 export const LOAD_FK_ORACLE: FkOracleEntry[] = MONITORED_FK_ORACLE.filter(
