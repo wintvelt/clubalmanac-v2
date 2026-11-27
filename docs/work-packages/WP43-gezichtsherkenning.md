@@ -33,6 +33,8 @@ Dit WP levert de service en de backend. De schermen (toestemming in het profiel,
     - Een gezicht dat een lid zelf als het zijne aanwees, kan een ander lid niet overnemen. Alleen dat lid zelf haalt het weg; de oprichter niet (besluit 12 blijft gelden) (HOOG 2).
     - Een toewijzing door een oprichter telt alleen als voorbeeld voor foto's in zijn eigen groep. Een toewijzing door het lid zelf telt in al zijn groepen (MEDIUM 3).
 17. Regie, uit de red-team en de audit van deel b: een run die niets claimde terwijl er werk openstond, telt niet als geslaagd; kenmerken van een automatisch toegewezen gezicht dat buiten de kring van het lid valt, worden gewist; `faces:sample` geeft geen vaste storage-links; pip-pakketten op hash en de base-image op digest; het runbook laat de map van de steekproef daarna weggooien. Geaccepteerd zonder fix: wat het service-geheim kan (het staat alleen op de server) en dat een oprichter kan afleiden dat een lid over een foto besliste.
+18. Uit de hercheck van de red-team (N1, 2026-11-27): een gezicht dat al bij een ander lid hoort, automatisch of met de hand, kan een lid niet claimen. Eerst zegt dat lid "dit ben ik niet"; een automatische toewijzing kan ook de oprichter weghalen.
+19. Dreigingsmodel (2026-11-27): WP43 beschermt tegen vergissingen en tegen nieuwsgierigheid (iets zien of afleiden wat je niet mag zien). Niet tegen een lid dat bewust en met moeite de herkenning saboteert (bv. toestemming uit en aan om opnieuw met 0 voorbeelden te beginnen, N2). Geaccepteerd: dat een oprichter kan afleiden dat een gezicht bij een voor hem verborgen lid hoort, zonder te zien wie (7, N5).
 
 ## Invarianten
 
