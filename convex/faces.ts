@@ -277,7 +277,7 @@ async function openNeighbours(
 
 type FaceState = Pick<
   Doc<"faces">,
-  "userId" | "how" | "hasEmbedding" | "cluster" | "expiresAt" | "open" | "notMember" | "ref" | "refScope"
+  "userId" | "how" | "hasEmbedding" | "cluster" | "expiresAt" | "open" | "notMember" | "ref" | "refScope" | "neverRef"
 >;
 
 const STATE_KEYS = [
@@ -290,6 +290,7 @@ const STATE_KEYS = [
   "notMember",
   "ref",
   "refScope",
+  "neverRef",
 ] as const;
 
 /** Besluit 16a: vanaf zoveel referenties moet een nieuwe op een bestaande lijken. */
@@ -297,27 +298,34 @@ const REFERENCES_BEFORE_CHECK = 3;
 
 /**
  * Of een met de hand aangewezen gezicht een referentie is (A4.1, besluit 16a).
- * Eén keer beslist en op de beslissing bewaard, zodat een nieuwe ronde hem
- * niet opnieuw beoordeelt. Nooit bij "geen lid"; met al 3 referenties alleen
- * als het op een daarvan lijkt. Zonder kenmerken (nog) niet te beslissen.
+ * Het oordeel hoort bij het gezicht op die plek (N6): het blijft zolang dit
+ * gezicht van dit lid is, en een nieuw gezicht (na draaien of een nieuwe
+ * ronde) wordt opnieuw beoordeeld. Nooit bij "geen lid", ook niet later
+ * (`neverRef`, N3). Met al 3 referenties die voor deze foto gelden (N4: van
+ * het lid zelf, of van een oprichter van een groep van de foto), alleen als
+ * het op een daarvan lijkt. Zonder kenmerken (nog) niet te beoordelen.
  */
 async function referenceVerdict(
   ctx: MutationCtx,
   d: Doc<"photoPeople">,
   f: Doc<"faces">,
   embedding: number[] | undefined,
+  photoGroups: string[],
   cache: ReferenceCache,
+  rejudge = false,
 ): Promise<boolean | undefined> {
-  if (d.ref !== undefined) return d.ref;
-  let verdict: boolean | undefined;
-  if (f.notMember === true) verdict = false;
-  else if (embedding !== undefined) {
-    const others = (await referencesOf(ctx, d.userId, cache)).filter((r) => r.photoId !== f.photoId);
-    verdict =
-      others.length < REFERENCES_BEFORE_CHECK || others.some((r) => cosine(embedding, r.embedding) >= THRESHOLD);
+  if (f.notMember === true || f.neverRef === true) return false;
+  if (!rejudge && f.userId === d.userId && isManual(f.how)) {
+    if (f.ref !== undefined) return f.ref;
+    // Met de hand aangewezen vóór het oordeel bestond (R4): geen voorbeeld,
+    // tot het lid of de oprichter het opnieuw aanwijst.
+    if (embedding !== undefined) return false;
   }
-  if (verdict !== undefined) await ctx.db.patch(d._id, { ref: verdict });
-  return verdict;
+  if (embedding === undefined) return undefined;
+  const others = (await referencesOf(ctx, d.userId, cache)).filter(
+    (r) => r.photoId !== f.photoId && (r.scope === undefined || photoGroups.includes(r.scope)),
+  );
+  return others.length < REFERENCES_BEFORE_CHECK || others.some((r) => cosine(embedding, r.embedding) >= THRESHOLD);
 }
 
 /**
@@ -335,6 +343,7 @@ async function classify(
   mode: Mode,
   near: Id<"faceEmbeddings">[] = [],
   cache: ReferenceCache = new Map(),
+  rejudge?: Id<"faces">,
 ): Promise<Map<Id<"users">, Set<Id<"faces">>>> {
   const now = Date.now();
   const faces = (await facesOfPhoto(ctx, photoId)).sort((a, b) => a._creationTime - b._creationTime);
@@ -348,6 +357,7 @@ async function classify(
   for (const [userId, d] of await decisionsOf(ctx, photoId)) {
     if (await hasConsent(ctx, userId)) decisions.set(userId, d);
   }
+  const photoGroups = (await groupsOfPhoto(ctx, photoId)) as string[];
 
   const assigned = new Map<Id<"faces">, { userId: Id<"users">; how: How; ref?: boolean; scope?: string }>();
   const taken = new Set<Id<"users">>();
@@ -368,7 +378,7 @@ async function classify(
       }
     }
     if (best) {
-      const ref = await referenceVerdict(ctx, d, best, embeddings.get(best._id), cache);
+      const ref = await referenceVerdict(ctx, d, best, embeddings.get(best._id), photoGroups, cache, best._id === rejudge);
       assigned.set(best._id, { userId: d.userId, how: d.by, ref, ...(d.scope ? { scope: d.scope } : {}) });
       taken.add(d.userId);
     }
@@ -391,7 +401,6 @@ async function classify(
   }
   const eligible = faces.filter((f) => !assigned.has(f._id) && embeddings.has(f._id) && f.notMember !== true);
   const pairs: { face: Id<"faces">; userId: Id<"users">; score: number }[] = [];
-  const photoGroups = (await groupsOfPhoto(ctx, photoId)) as string[];
   if (eligible.length > 0) {
     for (const userId of candidates) {
       const refs = (await referencesOf(ctx, userId, cache)).filter(
@@ -429,16 +438,18 @@ async function classify(
     const has = embedding !== undefined ? true : undefined;
     let next: FaceState;
     if (a) {
-      const ref = isManual(a.how) && a.ref === true ? true : undefined;
+      const ref = isManual(a.how) ? a.ref : undefined;
       next = {
         userId: a.userId,
         how: a.how,
         hasEmbedding: has,
         notMember: undefined,
         ref,
-        refScope: ref ? a.scope : undefined,
+        refScope: ref === true ? a.scope : undefined,
+        // "Geen lid" weg, maar dit gezicht wordt nooit een referentie (N3).
+        neverRef: f.notMember === true || f.neverRef === true ? true : undefined,
       };
-      if (ref && embedding !== undefined) {
+      if (ref === true && embedding !== undefined) {
         const set = refsAfter.get(a.userId) ?? new Set<Id<"faces">>();
         set.add(f._id);
         refsAfter.set(a.userId, set);
@@ -465,6 +476,7 @@ async function classify(
     } else {
       next = { ...forget };
     }
+    if (!a) next.neverRef = f.neverRef;
     await writeState(ctx, f, next);
   }
   return refsAfter;
@@ -828,7 +840,7 @@ async function writeDecision(
   by: "member" | "founder",
   on: boolean,
   box: Box | undefined,
-  extra: { ref?: boolean; scope?: string } = {},
+  extra: { scope?: string } = {},
 ): Promise<void> {
   const { member, founder } = await decisionOf(ctx, photoId, userId);
   const existing = by === "member" ? member : founder;
@@ -839,7 +851,6 @@ async function writeDecision(
     by,
     at: Date.now(),
     ...(box ? { box } : {}),
-    ...(extra.ref !== undefined ? { ref: extra.ref } : {}),
     ...(by === "founder" && extra.scope ? { scope: extra.scope } : {}),
   };
   if (existing) await ctx.db.replace(existing._id, doc);
@@ -858,9 +869,11 @@ async function decide(
   if (faceId !== undefined) {
     face = await ctx.db.get(faceId);
     if (!face || face.photoId !== photoId) throw new ConvexError(NOT_MEMBER);
-    // Besluit 16b (en 12): een gezicht dat een ander lid zelf als het zijne
-    // aanwees, neemt niemand anders over.
-    if (face.userId !== undefined && face.userId !== userId && face.how === "member") {
+    // Besluit 16b en 18 (en 12): een gezicht dat nu bij een ander lid hoort,
+    // automatisch of met de hand, claimt niemand. Eerst zegt dat lid "dit ben
+    // ik niet", of haalt de oprichter een automatische toewijzing weg.
+    // Besluit 19: dat verraadt alleen "dit gezicht is van iemand".
+    if (face.userId !== undefined && face.userId !== userId) {
       throw new ConvexError({ code: "MEMBER_DECIDED" });
     }
   }
@@ -868,18 +881,13 @@ async function decide(
     throw new ConvexError({ code: "MEMBER_DECIDED" });
   }
   const before = referencesOn(await facesOfPhoto(ctx, photoId));
-  // Besluit 16b: een gezicht dat nu (automatisch of door een oprichter) van een
-  // ander lid is, wordt geen referentie: het lijkt op dat lid.
-  const notRef = face !== null && face.userId !== undefined && face.userId !== userId;
-  await writeDecision(ctx, photoId, userId, by, on, face?.box, {
-    ...(notRef ? { ref: false } : {}),
-    ...(groupId ? { scope: groupId } : {}),
-  });
+  await writeDecision(ctx, photoId, userId, by, on, face?.box, groupId ? { scope: groupId } : {});
   // Het aangewezen gezicht heeft geen kenmerken meer (termijn voorbij, "geen
   // lid", eerder lid kwijt): de foto gaat opnieuw door de service, zodat het
   // een referentie wordt (besluit 11).
   if (face && face.hasEmbedding !== true) await markForService(ctx, photoId);
-  const after = await classify(ctx, photoId, "reassess");
+  // Opnieuw aanwijzen = opnieuw beoordelen (ook een aanwijzing van vóór het oordeel, R4).
+  const after = await classify(ctx, photoId, "reassess", [], new Map(), face?._id);
   await afterReferenceChange(ctx, before, after, photoId);
 }
 
@@ -1521,17 +1529,21 @@ export const storeResult = internalMutation({
     const old = await facesOfPhoto(ctx, photo._id);
     const before = new Set(referencesOn(old).keys());
     const marked = old.filter((f) => f.notMember === true).map((f) => f.box);
+    // N3: "nooit een referentie" gaat ook mee naar het gezicht op dezelfde plek.
+    const neverRef = old.filter((f) => f.neverRef === true).map((f) => f.box);
     for (const f of old) {
       await dropEmbedding(ctx, f._id);
       await ctx.db.delete(f._id);
     }
     for (const f of outcome.faces) {
       const notMember = marked.some((b) => overlap(b, f.box) >= MIN_OVERLAP);
+      const never = neverRef.some((b) => overlap(b, f.box) >= MIN_OVERLAP);
       const faceId = await ctx.db.insert("faces", {
         photoId: photo._id,
         box: f.box,
         score: f.score,
         ...(notMember ? { notMember: true } : { hasEmbedding: true }),
+        ...(never ? { neverRef: true } : {}),
       });
       // Een gezicht met "geen lid" krijgt geen kenmerken (besluit 10).
       if (!notMember) await ctx.db.insert("faceEmbeddings", { faceId, embedding: f.embedding });
@@ -1983,7 +1995,8 @@ export const sample = internalAction({
   args: { userId: v.id("users"), limit: v.optional(v.number()) },
   returns: v.array(sampleOut),
   handler: async (ctx, { userId, limit }): Promise<Infer<typeof sampleOut>[]> => {
-    const n = Math.max(1, Math.min(20, Math.floor(limit ?? 10)));
+    // R3: hooguit 10 foto's per aanroep.
+    const n = Math.max(1, Math.min(10, Math.floor(limit ?? 10)));
     const items: SampleItem[] = await ctx.runQuery(internal.faces.sampleItems, { userId, limit: n });
     const out: Infer<typeof sampleOut>[] = [];
     for (const { groot, ...rest } of items) {

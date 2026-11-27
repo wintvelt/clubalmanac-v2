@@ -3,7 +3,9 @@
 <!--
   WP43 §A3: de LaunchAgent van de gebruiker macserver. Kopiëren naar
   ~/Library/LaunchAgents/com.clubalmanac.faces.plist (zie
-  docs/runbooks/gezichtsherkenning.md). RunAtLoad: na inloggen (ook na
+  docs/runbooks/gezichtsherkenning.md). Draait het startscript van een vast
+  pad buiten de repo (~/.local/bin/clubalmanac-faces.sh, A3): een checkout op
+  een andere branch verandert de service niet. RunAtLoad: na inloggen (ook na
   FileVault-ontgrendelen via Scherm delen) meteen een run. Daarna elke 15
   minuten. launchd start de taak niet opnieuw zolang hij nog loopt.
 -->
@@ -13,7 +15,7 @@
   <string>com.clubalmanac.faces</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/Users/macserver/Code/clubalmanac-v2/services/faces/run-faces.sh</string>
+    <string>/Users/macserver/.local/bin/clubalmanac-faces.sh</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>

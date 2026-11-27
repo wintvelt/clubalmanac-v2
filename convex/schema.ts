@@ -549,13 +549,16 @@ export default defineSchema({
     expiresAt: v.optional(v.number()),
     open: v.optional(v.boolean()),
     notMember: v.optional(v.boolean()),
-    // Besluit 16: `ref` = dit met de hand aangewezen gezicht telt als
-    // referentie (een vreemd gezicht na 3 referenties, "geen lid" of andermans
-    // gezicht niet). `refScope`: een referentie van een oprichter telt alleen
+    // Besluit 16: `ref` = het oordeel over dit met de hand aangewezen gezicht
+    // (telt als referentie of niet; een vreemd gezicht na 3 referenties en
+    // "geen lid" niet), zolang het van hetzelfde lid is. `refScope`: een referentie van een oprichter telt alleen
     // in zijn groep (het group-id als tekst, geen verwijzing: is de groep weg,
     // dan telt hij nergens meer).
     ref: v.optional(v.boolean()),
     refScope: v.optional(v.string()),
+    // N3: dit gezicht had "geen lid" en wordt nooit een referentie, ook niet
+    // na "dit ben ik niet" en opnieuw aanwijzen; gaat mee naar dezelfde plek.
+    neverRef: v.optional(v.boolean()),
   })
     .index("by_photo", ["photoId"])
     .index("by_user", ["userId"])
@@ -588,10 +591,9 @@ export default defineSchema({
     by: v.union(v.literal("member"), v.literal("founder")),
     at: v.number(),
     box: v.optional(v.object({ x: v.number(), y: v.number(), w: v.number(), h: v.number() })),
-    // Besluit 16: of het aangewezen gezicht een referentie is (één keer
-    // beslist, zodat een nieuwe ronde het niet opnieuw beoordeelt), en bij een
-    // oprichter de groep waarin hij telt (het group-id als tekst).
-    ref: v.optional(v.boolean()),
+    // Besluit 16c: bij een oprichter de groep waarin zijn aanwijzing als
+    // referentie telt (het group-id als tekst). Het oordeel of het een
+    // referentie is, hoort bij het gezicht (`faces.ref`, N6).
     scope: v.optional(v.string()),
   })
     .index("by_photo", ["photoId"])

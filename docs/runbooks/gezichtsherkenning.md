@@ -5,7 +5,7 @@ De service draait als container op de Macserver, elke 15 minuten één run. Hij 
 Code in `services/faces/`:
 - `faces_service/`: het Python-pakket (`python -m faces_service`, één run).
 - `Containerfile`: de image, met de modellen op sha256. De tests draaien bij elke build; een rode test breekt de build.
-- `run-faces.sh`: het startscript voor launchd.
+- `run-faces.sh`: het startscript voor launchd. De installatie kopieert het naar `~/.local/bin/clubalmanac-faces.sh`; de LaunchAgent draait die kopie, niet de repo (A3).
 - `launchd/com.clubalmanac.faces.plist.example`: de LaunchAgent.
 - `fetch_models.sh`: de modellen lokaal ophalen (voor de tests zonder image).
 
@@ -19,12 +19,14 @@ Alles als gebruiker `macserver`, in een terminal (SSH of Scherm delen). Eerst de
    container --version
    ```
    Zet de versie in external-services.md (§Gezichtsherkenning, "geteste versie").
-2. Zorg dat de checkout op `main` staat: de plist draait `run-faces.sh` uit `~/Code/clubalmanac-v2`, en de image bouw je uit dezelfde checkout. Bouw de image vanuit de repo (duurt een paar minuten; de tests draaien mee):
+2. Bouw de image en kopieer het startscript, vanuit een checkout van `main` naar keuze. Een eigen worktree houdt dat los van het werk in `~/Code/clubalmanac-v2` (de eerste keer `git -C ~/Code/clubalmanac-v2 worktree add ~/Code/clubalmanac-main main`). De build duurt een paar minuten; de tests draaien mee:
    ```sh
-   cd ~/Code/clubalmanac-v2
-   git switch main && git pull
+   cd ~/Code/clubalmanac-main && git pull
    container build -t clubalmanac-faces:latest -f services/faces/Containerfile services/faces
+   mkdir -p ~/.local/bin
+   install -m 755 services/faces/run-faces.sh ~/.local/bin/clubalmanac-faces.sh
    ```
+   Daarna draait de service van de image en van `~/.local/bin/clubalmanac-faces.sh`; welke branch een checkout heeft, maakt niet meer uit.
 3. Maak het geheim en zet het op de deployment:
    ```sh
    openssl rand -hex 32
@@ -39,24 +41,24 @@ Alles als gebruiker `macserver`, in een terminal (SSH of Scherm delen). Eerst de
    Het adres is de *site*-URL (`.convex.site`), niet `.convex.cloud`.
 5. Eén run met de hand (de eerste doet de backfill, A14: 10 tot 30 minuten op dev):
    ```sh
-   ~/Code/clubalmanac-v2/services/faces/run-faces.sh
+   ~/.local/bin/clubalmanac-faces.sh
    npx convex run faces:status
    ```
 6. De LaunchAgent aanzetten:
    ```sh
-   cp ~/Code/clubalmanac-v2/services/faces/launchd/com.clubalmanac.faces.plist.example ~/Library/LaunchAgents/com.clubalmanac.faces.plist
+   cp ~/Code/clubalmanac-main/services/faces/launchd/com.clubalmanac.faces.plist.example ~/Library/LaunchAgents/com.clubalmanac.faces.plist
    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.clubalmanac.faces.plist
    launchctl print gui/$(id -u)/com.clubalmanac.faces | grep -E 'state|last exit'
    ```
    De log staat in `~/Library/Logs/clubalmanac-faces.log`: per run het aantal foto's, gezichten en fouten.
 
-**Na een herstart:** FileVault ontgrendelen via Scherm delen is inloggen. Dan laadt de LaunchAgent, en `RunAtLoad` start meteen een run; `run-faces.sh` start zelf de dienst van `container`. Geen tweede handeling.
+**Na een herstart:** FileVault ontgrendelen via Scherm delen is inloggen. Dan laadt de LaunchAgent, en `RunAtLoad` start meteen een run; het startscript start zelf de dienst van `container`. Geen tweede handeling.
 
 **Lukt `container` niet** (gate-stap 2): Colima als terugval. `brew install colima docker`, `brew services start colima`, de image bouwen met `docker build`, en in de plist onder `EnvironmentVariables` `FACES_RUNTIME` = `docker` toevoegen.
 
 ## Bijwerken
 
-Na een wijziging in `services/faces/`: `git switch main && git pull` in `~/Code/clubalmanac-v2`, dan de build van stap 2 opnieuw. De volgende run gebruikt de nieuwe image. Laat die checkout altijd op `main` staan: de LaunchAgent draait `run-faces.sh` uit die map, dus een andere branch daar is een andere service.
+Na een wijziging in `services/faces/` die op `main` staat: stap 2 opnieuw (pull, image bouwen, startscript kopiëren). De volgende run gebruikt de nieuwe image en het nieuwe script. Zonder die stap verandert er niets, ook niet als een checkout van branch wisselt.
 
 ## Geheim roteren
 
@@ -71,7 +73,9 @@ Daarna `FACES_SECRET` van de deployment halen, anders meldt MON1 na 48 uur dat e
 
 ## De steekproef (gate-stap 1)
 
-Alleen op dev; het script weigert met een prod-sleutel. Het schrijft *groot* van de nieuwste foto's van één lid, rechtop met het vak van zijn gezicht, naar `scripts/.data/wp43/<lid-id>/`.
+Alleen op dev; het script weigert met een prod-sleutel. Draai het in een checkout met `.env.local` voor dev en `node_modules` (bv. `~/Code/clubalmanac-v2`). Het schrijft *groot* van de nieuwste foto's van één lid (hooguit 10 per keer), rechtop met het vak van zijn gezicht, naar `scripts/.data/wp43/<lid-id>/`.
+
+Let op: gezichten die vóór deze deploy met de hand zijn aangewezen, tellen niet als voorbeeld; ze hebben geen oordeel van A4.1 (R4). Wijs ze na de deploy opnieuw aan als ze moeten meetellen.
 ```sh
 cd ~/Code/clubalmanac-v2/services/faces && python3 -m venv .venv && .venv/bin/pip install --require-hashes -r requirements-dev.txt
 cd ~/Code/clubalmanac-v2 && services/faces/.venv/bin/python scripts/wp43/steekproef.py <lid-id> 10
