@@ -31,9 +31,8 @@ import {
 //   16a: met al minstens 3 referenties telt een nieuw aangewezen gezicht alleen
 //        als referentie als het op een daarvan lijkt; de toewijzing aan die foto
 //        blijft. Een gezicht met "geen lid" wordt nooit een referentie.
-//   16b: een gezicht dat lid C zelf aanwees, kan een ander lid niet overnemen
-//        (MEMBER_DECIDED); een automatisch aan C gegeven gezicht wel, maar dat
-//        wordt dan geen referentie.
+//   16b en 18: een gezicht dat nu bij lid C hoort (met de hand of
+//        automatisch), kan een ander lid niet claimen (MEMBER_DECIDED).
 //   16c: een referentie van de oprichter van G telt alleen in G; een
 //        referentie van het lid zelf in al zijn groepen. Ook bij assignCluster.
 
@@ -170,7 +169,7 @@ describe("16b: andermans gezicht", () => {
     expect(await whoAt(t, "bob", p, LEFT)).toBeNull();
   });
 
-  it("een gezicht dat automatisch aan carol is gegeven, mag alice als het hare aanwijzen; het wordt geen referentie", async () => {
+  it("besluit 18: een gezicht dat automatisch aan carol is gegeven, kan alice niet claimen (MEMBER_DECIDED)", async () => {
     const t = newT();
     const w = await seedWorld(t);
     const service = new FakeService();
@@ -182,10 +181,12 @@ describe("16b: andermans gezicht", () => {
     await settle(t, service);
     expect(await whoAt(t, "bob", p.photoId, LEFT)).toBe(w.users.carol);
     const faceId = await faceAt(t, "alice", p.photoId, LEFT);
-    await as.alice(t).mutation(facesApi.assign, { photoId: p.photoId, userId: w.users.alice, faceId });
+    await expectCode(
+      as.alice(t).mutation(facesApi.assign, { photoId: p.photoId, userId: w.users.alice, faceId }),
+      "MEMBER_DECIDED",
+    );
     await settle(t, service);
-    expect(await whoAt(t, "bob", p.photoId, LEFT)).toBe(w.users.alice);
-    // Een nieuwe foto van "7" blijft carol, niet alice.
+    expect(await whoAt(t, "bob", p.photoId, LEFT)).toBe(w.users.carol);
     expect(await recognized(t, w, service, sameAs(7))).toBe(w.users.carol);
   });
 });
