@@ -165,7 +165,8 @@ Dit WP levert de service en de backend. De schermen (toestemming in het profiel,
 **Keuze: Apple `container`.** De server draait macOS 27.2 op een M1, dus het past. Er draait niets zolang er geen run is.
 
 - Een **LaunchAgent** van de gebruiker `macserver`, zoals het clubboek (`~/Library/LaunchAgents/`). `RunAtLoad` en een interval van 15 minuten (A13). launchd start een taak niet opnieuw zolang hij nog loopt.
-- De taak roept een klein script aan. Dat start eerst de dienst van `container` (doet niets als die al draait) en daarna de image, met de twee omgevingsvariabelen uit een bestand buiten de repo (alleen leesbaar voor de eigenaar). Log naar `~/Library/Logs/`.
+- **Niet uit een checkout (heraudit deel b R2).** De installatie kopieert het startscript naar een vast pad buiten de repo (`~/.local/bin/clubalmanac-faces.sh`) en de plist wijst daarheen. De image wordt gebouwd en getagd bij de installatie; een checkout op een andere branch verandert de service niet. Het runbook zegt nergens "houd de checkout op main"; bijwerken is: de image opnieuw bouwen en het script opnieuw kopiëren, vanuit een checkout van `main` naar keuze.
+- De taak roept dat script aan. Dat start eerst de dienst van `container` (doet niets als die al draait) en daarna de image, met de twee omgevingsvariabelen uit een bestand buiten de repo (alleen leesbaar voor de eigenaar). Log naar `~/Library/Logs/`.
 - **Na een herstart:** FileVault ontgrendelen via Scherm delen is inloggen. Dan laadt de LaunchAgent, en `RunAtLoad` start meteen een run. Geen tweede handeling (invariant 6).
 - **Terugval:** haalt Apple `container` gate-stap 2 niet, dan Colima met `brew services`. De image en het script blijven gelijk, alleen `container` wordt `docker`.
 - Apple `container` is nog versie 0.x. Het runbook noemt de geteste versie.
@@ -185,7 +186,11 @@ Hoe het indelen werkt:
 1. **Referentie.** Een gezicht dat het lid of de oprichter met de hand aanwees als dat lid ("dit gezicht ben ik"). Alleen leden met toestemming hebben referenties. Een automatisch gevonden gezicht is geen referentie: dan zou een fout zichzelf versterken. Per lid tellen de nieuwste 50.
    - **Lijkt niet op de rest (besluit 16a).** Heeft het lid al minstens 3 referenties, dan telt een nieuw aangewezen gezicht alleen als referentie als het op minstens één daarvan lijkt (cosinus ≥ de drempel, A13). Anders blijft de toewijzing aan die foto staan, maar zoekt de service er nergens anders mee.
    - **"Geen lid" (besluit 10, 16a).** Wijst een lid een gezicht aan dat de oprichter als "geen lid" markeerde, dan staat het lid op die foto en gaat de markering weg, maar wordt dat gezicht nooit een referentie.
-   - **Andermans gezicht (besluit 16b).** Een gezicht dat lid C zelf als het zijne aanwees, kan een ander lid niet overnemen: `assign` met dat `faceId` door een ander lid geeft `MEMBER_DECIDED` (de code die er al is; hij verraadt niets nieuws, want wie de foto ziet, ziet C al op dat gezicht). Een gezicht dat automatisch aan C is gegeven, mag een ander lid wel als het zijne aanwijzen; het wordt dan geen referentie (het lijkt op C).
+   - **Andermans gezicht (besluit 16b).** Een gezicht dat lid C zelf als het zijne aanwees, kan een ander lid niet overnemen: `assign` met dat `faceId` door een ander lid geeft `MEMBER_DECIDED` (de code die er al is; hij verraadt niets nieuws, want wie de foto ziet, ziet C al op dat gezicht). ~~Een gezicht dat automatisch aan C is gegeven, mag een ander lid wel als het zijne aanwijzen~~ (vervangen door besluit 18):
+     - **Besluit 18.** Een gezicht dat nu bij een ander lid hoort, automatisch of met de hand, kan een lid niet claimen: `assign` met dat `faceId` geeft `MEMBER_DECIDED`, hoe vaak ook, en er komt nooit een referentie van. Eerst zegt het andere lid "dit ben ik niet", of haalt de oprichter een automatische toewijzing weg (`unassign`); een beslissing van het lid zelf haalt de oprichter niet weg (besluit 12). Daarna is het gezicht vrij.
+     - Het lid zelf kan zijn eigen automatische gezicht wel claimen; dan wordt het een referentie volgens de regels hierboven.
+   - **Het oordeel hoort bij het gezicht (N3, N6).** Of een aangewezen gezicht een referentie is, wordt beoordeeld voor dat gezicht op die plek, niet één keer vast bij de beslissing. Komt er na draaien of een nieuwe ronde een ander gezicht op die plek, dan wordt opnieuw vergeleken. Een gezicht met de markering "geen lid" blijft "nooit een referentie", ook via `assign` → `unassign` → `assign`.
+   - **Vergelijken binnen de kring (N4).** Bij de regel "lijkt niet op de rest" telt alleen de referenties die voor die foto gelden: die van het lid zelf, en die van een oprichter van een groep waar de foto in staat. Referenties van een oprichter in een andere groep doen niet mee, niet om tegen te houden en niet om door te laten; ook het aantal (3) telt alleen die.
    - **Kring van een referentie (besluit 16c).** Een referentie die het lid zelf aanwees, telt in al zijn groepen. Een referentie die de oprichter van groep G aanwees (`assign` of `assignCluster`), telt alleen bij foto's in G.
 2. **Automatisch.** Elk nieuw gezicht wordt vergeleken met de referenties van de leden in de kring (cosinus). Het beste lid boven de drempel (A13) krijgt het gezicht. Per foto krijgt een lid hooguit één gezicht: het gezicht met de hoogste score.
 3. **Kring (besluit 13).** Een lid met toestemming is alleen kandidaat op een foto die in een album staat van een groep waar hij nu lid van is. Een foto in geen album (alleen Mijn foto's) herkent niemand automatisch; met de hand kan het lid zichzelf er wel op zetten (A8). Een automatische toewijzing telt alleen zolang de foto in een groep van het lid staat; gaat het lid uit die groep, of de foto uit die albums, dan telt hij niet meer. Een gezicht met de markering "geen lid" krijgt nooit automatisch een lid.
@@ -402,7 +407,7 @@ Altijd, ook zonder geheim:
   - begint een run; bij 409 stopt hij met exitcode 0 (er loopt al een);
   - haalt foto's op tot er niets meer is, met per foto het beeld en een resultaat;
   - meldt zich af.
-- **Een fout bij één foto** wordt een resultaat van precies `{ runId, photoId, error }`, en de run gaat door en meldt zich af. Dat zijn: een time-out of netwerkfout op `/faces/image`, een status anders dan 200 daar, een beeld dat niet te openen is (ook een `cv2.error`), een fout van de detector, en een 400 of 413 op het resultaat zelf (dan stuurt de service voor die foto alsnog het fout-resultaat). Alleen een fout op `/faces/runs`, `/faces/claim` of `/faces/finish` stopt de run (exitcode niet 0).
+- **Een fout bij één foto** wordt een resultaat van precies `{ runId, photoId, error }`, en de run gaat door en meldt zich af. Dat zijn: een time-out of netwerkfout op `/faces/image`, een status anders dan 200 daar, een beeld dat niet te openen is (ook een `cv2.error`), een fout van de detector, en een 400 of 413 op het resultaat zelf (dan stuurt de service voor die foto alsnog het fout-resultaat). Alleen een fout op `/faces/runs`, `/faces/claim` of `/faces/finish` stopt de run (exitcode niet 0), en een netwerkfout (geen antwoord) op `/faces/result` ook: dan is niet zeker wat Convex heeft (heraudit deel b R1).
 - **Wat de service stuurt** (audit deel b, S1): hooguit 100 gezichten per foto (die met de hoogste score), en elk kenmerk afgerond op float32 (de kortste notatie die dezelfde float32 geeft). Gemeten: 100 gezichten met kenmerken als float64 zijn ±290 KB, boven de grens; afgerond ±180 KB.
 - **Openen** met `IMREAD_IGNORE_ORIENTATION`: de stand komt alleen uit `claim`, nooit uit een EXIF-tag in het bestand.
 - **Exitcode:** niet-nul als de run niet kon beginnen (403, netwerk) of halverwege stopte.
@@ -512,8 +517,11 @@ Toestemmingslijst:
 - pytest (A12), met de drie testfoto's in `services/faces/tests/fixtures/` (bron en licentie in de README daar);
 - het launchd-script en een voorbeeld-plist.
 
-- `faces.sample` (A9) geeft geen storage-link (besluit 17): de bytes van *groot* komen via een interne action die ze zelf leest, of op een andere manier zonder blijvende link. In het antwoord staat geen URL.
+- `faces.sample` (A9) geeft geen storage-link (besluit 17): de bytes van *groot* komen via een interne action die ze zelf leest, of op een andere manier zonder blijvende link. In het antwoord staat geen URL. Hooguit 10 foto's per aanroep (heraudit deel b R3).
 - De HTTP-functie van de service is `faces_service.__main__._send(method, url, headers, body)`; die volgt geen redirects.
+
+- Het voorbeeld van de plist (`services/faces/launchd/`) wijst naar het vaste pad van A3, niet naar `~/Code/` (R2).
+- Het runbook zegt bij gate-stap 1: gezichten die vóór deze deploy met de hand zijn aangewezen, tellen niet als voorbeeld (zonder oordeel van A4.1); wijs ze na de deploy opnieuw aan als ze moeten meetellen (R4).
 
 **Docs** (het runbook en het steekproef-script van A9 horen bij deel b, met de service):
 - `docs/runbooks/gezichtsherkenning.md`:
@@ -541,6 +549,7 @@ Toestemmingslijst:
   - `tests/faces/kring.test.ts`: elk pad dat een publicatie maakt (A4.4, A10 Kring);
   - `tests/faces/rounds.test.ts`: besluit 15 (geen ronde zonder toewijzing met de hand, hooguit één per 24 uur, één beoordeling per groepje), P8 terugdraaien;
   - `tests/faces/consentWipe.test.ts`: A-keuze 17;
+- Fix-cyclus 4: `tests/faces/claims.test.ts` (besluit 18, N3, N4, N6, R3) en `tests/faces/launchd.test.ts` (R2); `tests/faces/references.test.ts` aangepast aan besluit 18.
 - Fix-cyclus 3 (red-team en audit deel b): `tests/faces/references.test.ts` (besluit 16), `tests/faces/fixCycle3.test.ts` (besluit 17, bodygrens), `services/faces/tests/test_run_errors.py` (A12);
   - `tests/faces/embeddings.test.ts`: kenmerken in `faceEmbeddings`, met cascades;
   - `tests/faces/results.test.ts`: drie keer mislukt blijft uit, ook na een nieuwe ronde en terugdraaien;
@@ -587,8 +596,9 @@ Toestemmingslijst:
 14. Toewijzen per groepje slaat een foto over waar het lid zelf al over besliste, of waar het lid al op een ander gezicht staat; dat is geen weigering.
 15. Een onbekend of verlopen groepje geeft 0, geen weigering (A8).
 16. FC2 draait elk uur; MON1 meldt kenmerken zonder lid die ouder zijn dan 31 dagen, ook zonder `FACES_SECRET`.
-18. Kenmerken van een automatisch toegewezen gezicht dat buiten de kring van zijn lid valt (het lid uit de groep, de foto uit het album, de groep weg) gaan weg, zoals bij een gezicht dat zijn lid verliest (besluit 17).
 17. Toestemming aanzetten terwijl het wissen van FC1 nog loopt: weigeren (`CONSENT_WIPING`), niet het wissen in de tijd begrenzen. Wissen in stappen blijft nodig bij veel rijen; een weigering is eenvoudig te testen en laat geen half gewist lid achter. Het wissen duurt hooguit enkele seconden.
+18. Kenmerken van een automatisch toegewezen gezicht dat buiten de kring van zijn lid valt (het lid uit de groep, de foto uit het album, de groep weg) gaan weg, zoals bij een gezicht dat zijn lid verliest (besluit 17).
+19. Een claim op een gezicht van een ander lid geeft `MEMBER_DECIDED`, ook als de caller dat andere lid niet mag zien (dan ziet hij het gezicht zonder lid). Dat verraadt alleen "dit gezicht is van iemand", wat besluit 19 voor de oprichter al accepteert.
 
 ### Vragen voor Wouter (vóór B)
 
