@@ -208,3 +208,7 @@ Na de audit op `b18e35a` (geen blocker, 3 should-fix). A legt vast waar het test
 Niet in deze ronde: een mutatie die offline blijft hangen (geldt voor de hele app; noemen in de gate), terug naar Geld na een deeplink of herladen op het web (backlog). Terugkerend patroon "bedrag breekt" (WP41, WP48): backlog voor een gedeelde component.
 
 **A (2026-11-28) op fix-cyclus 1:** F9 en F5 in `app/tests/claims.test.ts`. F5 loopt via de nieuwe `moneyChoice` (§A5): `shownMoneyTab` rekent zonder geheugen, dus de keuze die vervalt moet zelf `null` worden. F7: geen test pint de knoptekst van het actieblad; §A7 zegt nu "Annuleren" (en "Sluiten" bij Nieuwe declaratie). F1: geen pure logica, dus geen test (de drempel staat inline, zoals `Notice`).
+
+## Gate-besluit (Wouter, 2026-11-29)
+
+- **G1. Bedrag grijs als het niet meetelt.** Bij Ingetrokken en Afgewezen staat het bedrag in de lijst grijs (`textMuted`) en niet vet, zonder streep. Doorstrepen blijft alleen voor het gedeclareerde bedrag bij Verwerkt *. Op het scherm Declaratie hetzelfde voor het bedrag.
