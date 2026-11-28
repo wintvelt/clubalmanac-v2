@@ -49,6 +49,10 @@ Het contrast is berekend met de WCAG-formule. Norm: 4,5:1 voor tekst, 3:1 voor g
 | `gradStart` | `#A3E635` | `#A3E635` | verloop, 0% (lime-400) | — |
 | `gradEnd` | `#0EA5E9` | `#0EA5E9` | verloop, 76–100% (sky-500) | — |
 | `washStart` / `washEnd` | `#F7FEE7` / `#E0F2FE` | `#14240A` / `#082F49` | zachte tint achter Inloggen | — |
+| `pillSent` / `onPillSent` | `#E0F2FE` / `#075985` | `#0C4A6E` / `#E0F2FE` | statuspil Verzonden (WP48) | 6,6 / 8,2 |
+| `pillDone` / `onPillDone` | `#DCFCE7` / `#15803D` | `#14532D` / `#BBF7D0` | statuspil Verwerkt, Verwerkt * | 4,6 / 7,5 |
+| `pillRefused` / `onPillRefused` | `#FEE2E2` / `#B91C1C` | `#7F1D1D` / `#FECACA` | statuspil Afgewezen | 5,3 / 6,9 |
+| `pillGone` / `onPillGone` | `#E2E8F0` / `#475569` | `#1E293B` / `#CBD5E1` | statuspil Ingetrokken | 6,1 / 9,9 |
 
 Verloop: 135° voor vlakken (avatar, +, icoon), 90° voor het streepje naast een jaartal.
 

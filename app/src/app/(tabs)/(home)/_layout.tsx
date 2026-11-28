@@ -6,7 +6,8 @@ import { CloseButton, photoDetailRouteOptions, useStackScreenOptions } from "../
 // WP41: Groep → Afrekening → Alle bedragen / Deelnemer. Een deep link naar een groep
 // opent met Mijn groepen eronder, dus de terugknop-pil werkt altijd.
 // WP28b: Bewerk groep en Bewerk album boven hun scherm; Nieuwe groep en Nieuw
-// album modaal, met "Sluiten" rechtsboven (design.md §7).
+// album modaal, met "Sluiten" rechtsboven (design.md §7). WP48: Nieuwe
+// declaratie modaal zoals Nieuw album; een declaratie onder de groep.
 export const unstable_settings = { anchor: "index" };
 
 export default function Layout() {
@@ -27,6 +28,8 @@ export default function Layout() {
       <Stack.Screen name="groep/[groupId]/geld/[settlementId]/index" options={{ title: "Afrekening" }} />
       <Stack.Screen name="groep/[groupId]/geld/[settlementId]/tabel" options={{ title: "Alle bedragen" }} />
       <Stack.Screen name="groep/[groupId]/geld/[settlementId]/deelnemer/[name]" options={{ title: "Deelnemer" }} />
+      {/* WP48: één declaratie; de terugknop zegt "Geld". */}
+      <Stack.Screen name="groep/[groupId]/declaratie/[claimId]" options={{ title: "Declaratie", headerBackTitle: "Geld" }} />
       <Stack.Screen name="groep/[groupId]/bewerken" options={{ title: "Bewerk groep" }} />
       <Stack.Screen name="groep/[groupId]/album/[albumId]/bewerken" options={{ title: "Bewerk album" }} />
       <Stack.Screen
@@ -40,6 +43,10 @@ export default function Layout() {
       <Stack.Screen
         name="groep/[groupId]/nieuw-album"
         options={{ title: "Nieuw album", presentation: "modal", headerRight: () => <CloseButton /> }}
+      />
+      <Stack.Screen
+        name="groep/[groupId]/nieuwe-declaratie"
+        options={{ title: "Nieuwe declaratie", presentation: "modal", headerRight: () => <CloseButton /> }}
       />
       <Stack.Screen
         name="groep/[groupId]/nieuw-filmproject"

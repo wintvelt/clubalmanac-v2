@@ -33,6 +33,16 @@ export type ColorTokens = {
   // WP38 (feedback na besluit 27): de gele sleutel achter de tekst op een knop
   // die alleen de oprichter heeft. Goud, ≥ 3:1 op bg en surface.
   founderKey: string;
+  // WP48: de statuspillen van een declaratie (A-keuze 9). Verzonden lichtblauw,
+  // Verwerkt groen, Afgewezen rood, Ingetrokken grijs; tekst op de pil ≥ 4,5:1.
+  pillSent: string;
+  onPillSent: string;
+  pillDone: string;
+  onPillDone: string;
+  pillRefused: string;
+  onPillRefused: string;
+  pillGone: string;
+  onPillGone: string;
 };
 
 export const colors: Record<ColorScheme, ColorTokens> = {
@@ -62,6 +72,14 @@ export const colors: Record<ColorScheme, ColorTokens> = {
     washStart: "#F7FEE7",
     washEnd: "#E0F2FE",
     founderKey: "#A16207",
+    pillSent: "#E0F2FE",
+    onPillSent: "#075985",
+    pillDone: "#DCFCE7",
+    onPillDone: "#15803D",
+    pillRefused: "#FEE2E2",
+    onPillRefused: "#B91C1C",
+    pillGone: "#E2E8F0",
+    onPillGone: "#475569",
   },
   dark: {
     bg: "#020617",
@@ -89,6 +107,14 @@ export const colors: Record<ColorScheme, ColorTokens> = {
     washStart: "#14240A",
     washEnd: "#082F49",
     founderKey: "#FACC15",
+    pillSent: "#0C4A6E",
+    onPillSent: "#E0F2FE",
+    pillDone: "#14532D",
+    onPillDone: "#BBF7D0",
+    pillRefused: "#7F1D1D",
+    onPillRefused: "#FECACA",
+    pillGone: "#1E293B",
+    onPillGone: "#CBD5E1",
   },
 };
 

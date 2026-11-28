@@ -15,6 +15,7 @@ import { ListSection } from "../components/ListRow";
 import { Notice } from "../components/Notice";
 import { QueryBoundary } from "../components/QueryBoundary";
 import { Screen } from "../components/Screen";
+import { MoneySubtabs } from "../components/MoneySubtabs";
 import { SegmentedTabs } from "../components/SegmentedTabs";
 import { useWideLayout } from "../components/wideLayout";
 import { useWideMain } from "../components/wideMain";
@@ -47,6 +48,7 @@ import {
   type MemberAction,
   type Role,
 } from "../lib/groupAdmin";
+import { groupHasClaims, moneyChoice, moneyTabs, shownMoneyTab, type MoneyTabKey } from "../lib/claims";
 import { groupHasFilms } from "../lib/films";
 import { groupHasSettlements, groupTabs, type GroupTabKey } from "../lib/settlements";
 import { albumPath, editGroupPath, newAlbumPath } from "../lib/groupRoutes";
@@ -64,6 +66,7 @@ import { radius, size, space, useTheme } from "../theme";
 import { toMyGroups } from "./AlbumParts";
 import { FilmProjectBanners, StartFilmProjectButton } from "./FilmProjectParts";
 import { FilmsTab } from "./FilmsTab";
+import { ClaimsTab } from "./ClaimsTab";
 import { SettlementsTab } from "./SettlementsTab";
 import { AlbumCoverTile, backToMyGroups, CoverHeader, LoadError } from "./GroupParts";
 import { WideSide, WideSplit } from "./WideSide";
@@ -79,6 +82,9 @@ type Tab = GroupTabKey;
 // WP41: in een groep met afrekeningen staat Geld achteraan. Ook de tijdlijn
 // loopt altijd mee: hij beslist of die tab er is (invariant 8). Haalt het
 // clubboek de laatste weg, dan verdwijnt de tab.
+// WP48: Geld ook in de groep van de declaraties (isEnabled loopt altijd mee,
+// klein). Met afrekeningen én declaraties staan er subtabs onder (besluit 1,
+// 2); de keuze van het lid blijft staan zolang er beide zijn (A1.11, F5).
 // Geen lid (meer), of de groep bestaat niet: de NOT_MEMBER-fout van de
 // backend, opgevangen door de grens hieronder (invarianten 5 en 9).
 export function GroupScreen() {
@@ -117,8 +123,16 @@ function GroupContent({ groupId }: { groupId: Id<"groups"> }) {
   const hasFilms = groupHasFilms(films, groupId);
   const settlements = useLiveQuery(api.settlements.listByGroup, { groupId });
   const hasSettlements = groupHasSettlements(settlements);
-  const tabs = groupTabs({ hasFilms, hasSettlements });
+  const claimsEnabled = useLiveQuery(api.expenseClaims.isEnabled, { groupId });
+  const hasClaims = groupHasClaims(claimsEnabled);
+  const [moneyTab, setMoneyTab] = useState<MoneyTabKey | null>(null);
+  // F5: verdwijnt een subtab, dan vervalt de keuze (afgeleide state, tijdens het renderen).
+  const keptMoneyTab = moneyChoice(moneyTab, { hasSettlements, hasClaims });
+  if (keptMoneyTab !== moneyTab) setMoneyTab(keptMoneyTab);
+  const tabs = groupTabs({ hasFilms, hasSettlements, hasClaims });
   const shownTab: Tab = tabs.some((t) => t.key === tab) ? tab : "albums";
+  const subtabs = moneyTabs({ hasSettlements, hasClaims });
+  const shownMoney = shownMoneyTab({ hasSettlements, hasClaims, selected: keptMoneyTab });
   // WP38c (38c-3): de oprichter ziet "Filmproject starten" (in de app, zonder
   // open project), elk lid de balk per project.
   const isFounder = group !== undefined && group !== null && me !== undefined && me !== null && group.createdBy === me._id;
@@ -133,7 +147,16 @@ function GroupContent({ groupId }: { groupId: Id<"groups"> }) {
     ) : shownTab === "films" ? (
       <FilmsTab groupId={groupId} films={(films ?? []).filter((f) => f.groupId === groupId)} />
     ) : shownTab === "geld" ? (
-      <SettlementsTab groupId={groupId} settlements={settlements ?? []} />
+      <>
+        {subtabs.length > 0 && shownMoney !== null && (
+          <MoneySubtabs tabs={subtabs} selected={shownMoney} onSelect={setMoneyTab} underTabs={!wide} />
+        )}
+        {shownMoney === "declaraties" ? (
+          <ClaimsTab groupId={groupId} />
+        ) : (
+          <SettlementsTab groupId={groupId} settlements={settlements ?? []} />
+        )}
+      </>
     ) : group ? (
       <MembersTab groupId={groupId} groupName={group.name} founderId={group.createdBy} />
     ) : null;
