@@ -56,7 +56,7 @@ De app kan vragen of een lid in een groep kan declareren, en een declaratie in Ã
 2. De mutation heet `expenseClaims.submitNew({ groupId, title, expenseDate, amountCents })` en geeft het id.
 3. Een declaratie uit `submitNew` begint op revision 1 (A1.3). De voorbeelden in `tests/fixtures/wp45/` blijven zoals ze zijn (het conceptpad, revision 2).
 4. `DRAFT_LIMIT` geldt niet voor `submitNew` (A1.4).
-5. Geen ontdubbeling in de backend; de app blokkeert een tweede tik zolang er een verzending loopt (A1.6).
+5. Geen ontdubbeling in de backend; de app blokkeert een tweede tik zolang er een verzending loopt (WP48).
 
 ## Voor het clubboek
 
