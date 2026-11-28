@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   canWithdraw,
   claimAmountLines,
+  claimAmountMuted,
   claimAmounts,
   claimErrorMessage,
   claimFormProblem,
@@ -351,6 +352,30 @@ describe("claimAmounts: het bedrag in de lijst", () => {
     { status: "withdrawn", amountCents: 25000, processedCents: 24000 },
   ])("anders het gedeclareerde, niets doorgestreept (%o)", (claim) => {
     expect(claimAmounts(claim)).toEqual({ shown: claim.amountCents, struck: null });
+  });
+});
+
+// Gate-besluit G1: het bedrag is grijs en niet vet als het niet meetelt.
+describe("claimAmountMuted: grijs bij Ingetrokken en Afgewezen (G1)", () => {
+  it.each<[ClaimStatus, boolean]>([
+    ["submitted", false],
+    ["processed", false],
+    ["adjusted", false],
+    ["rejected", true],
+    ["withdrawn", true],
+    ["draft", false],
+  ])("%s → %s", (status, muted) => {
+    expect(claimAmountMuted(status)).toBe(muted);
+  });
+
+  it("grijs is nooit doorgestreept: doorstrepen alleen bij Verwerkt *", () => {
+    for (const claim of [
+      { status: "rejected" as const, amountCents: 2500, processedCents: null },
+      { status: "withdrawn" as const, amountCents: 25000, processedCents: 24000 },
+    ]) {
+      expect(claimAmountMuted(claim.status)).toBe(true);
+      expect(claimAmounts(claim).struck).toBeNull();
+    }
   });
 });
 
