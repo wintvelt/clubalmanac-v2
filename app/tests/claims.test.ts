@@ -33,7 +33,7 @@ import { claimPath, newClaimPath } from "../src/lib/groupRoutes";
 //   - Besluit 1, 2, 6: de tab Geld en de subtabs.
 // De datum en het bedrag tegen de backend: tests/expenseClaims/appMatchesBackend.test.ts.
 
-const NBSP = " ";
+const NBSP = "\u00A0";
 
 // --- bedrag ----------------------------------------------------------------------------
 
