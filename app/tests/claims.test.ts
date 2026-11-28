@@ -7,6 +7,7 @@ import {
   claimErrorMessage,
   claimFormProblem,
   claimsForList,
+  claimStatusSpoken,
   claimStatusView,
   dayFromIso,
   DEFAULT_MONEY_TAB,
@@ -308,6 +309,26 @@ describe("claimStatusView: label en toon", () => {
     ["draft", "Concept", "gone"],
   ])("%s → %s (%s)", (status, label, tone) => {
     expect(claimStatusView(status)).toEqual({ label, tone });
+  });
+});
+
+// Fix-cyclus 1, F6: de schermlezer leest de `*` niet voor.
+describe("claimStatusSpoken: wat de schermlezer zegt", () => {
+  it.each<[ClaimStatus, string]>([
+    ["submitted", "Verzonden"],
+    ["processed", "Verwerkt"],
+    ["adjusted", "Verwerkt, ander bedrag"],
+    ["rejected", "Afgewezen"],
+    ["withdrawn", "Ingetrokken"],
+    ["draft", "Concept"],
+  ])("%s → %s", (status, spoken) => {
+    expect(claimStatusSpoken(status)).toBe(spoken);
+  });
+
+  it("geen sterretje in wat de schermlezer zegt", () => {
+    for (const status of ["submitted", "processed", "adjusted", "rejected", "withdrawn", "draft"] as const) {
+      expect(claimStatusSpoken(status)).not.toContain("*");
+    }
   });
 });
 
