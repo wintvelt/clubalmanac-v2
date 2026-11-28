@@ -35,7 +35,7 @@ Ontwerp: [`WP48-mockup.html`](./WP48-mockup.html), goedgekeurd door Wouter op 20
 1b. **Geld → Afrekeningen**: de tijdlijn van de afrekeningen, ongewijzigd uit WP41.
 2. **Nieuwe declaratie**: Wat, Datum (staat op vandaag), Bedrag, en "Verstuur". "Sluiten" rechtsboven (besluit 7).
 3. **Declaratie**: titel, datum, status, de bedragen (bij "Verwerkt *" gedeclareerd en verwerkt), de toelichting van de penningmeester als die er is, de datum van verzenden (besluit Wouter: geen andere data), en "Intrekken" (niet bij een ingetrokken declaratie).
-4. **Intrekken**: een bevestiging met "Intrekken" en "Annuleer".
+4. **Intrekken**: een bevestiging met "Intrekken" en "Annuleren" (F7).
 
 Statussen: Verzonden, Verwerkt (groen), Verwerkt * (groen, beide bedragen), Afgewezen (rood), Ingetrokken (grijs). Een opgeruimde declaratie verdwijnt zonder uitleg.
 
