@@ -48,7 +48,7 @@ import {
   type MemberAction,
   type Role,
 } from "../lib/groupAdmin";
-import { groupHasClaims, moneyTabs, shownMoneyTab, type MoneyTabKey } from "../lib/claims";
+import { groupHasClaims, moneyChoice, moneyTabs, shownMoneyTab, type MoneyTabKey } from "../lib/claims";
 import { groupHasFilms } from "../lib/films";
 import { groupHasSettlements, groupTabs, type GroupTabKey } from "../lib/settlements";
 import { albumPath, editGroupPath, newAlbumPath } from "../lib/groupRoutes";
@@ -84,7 +84,7 @@ type Tab = GroupTabKey;
 // clubboek de laatste weg, dan verdwijnt de tab.
 // WP48: Geld ook in de groep van de declaraties (isEnabled loopt altijd mee,
 // klein). Met afrekeningen én declaraties staan er subtabs onder (besluit 1,
-// 2); de keuze van het lid blijft staan zolang die subtab er is (A1.11, A1.12).
+// 2); de keuze van het lid blijft staan zolang er beide zijn (A1.11, F5).
 // Geen lid (meer), of de groep bestaat niet: de NOT_MEMBER-fout van de
 // backend, opgevangen door de grens hieronder (invarianten 5 en 9).
 export function GroupScreen() {
@@ -126,10 +126,13 @@ function GroupContent({ groupId }: { groupId: Id<"groups"> }) {
   const claimsEnabled = useLiveQuery(api.expenseClaims.isEnabled, { groupId });
   const hasClaims = groupHasClaims(claimsEnabled);
   const [moneyTab, setMoneyTab] = useState<MoneyTabKey | null>(null);
+  // F5: verdwijnt een subtab, dan vervalt de keuze (afgeleide state, tijdens het renderen).
+  const keptMoneyTab = moneyChoice(moneyTab, { hasSettlements, hasClaims });
+  if (keptMoneyTab !== moneyTab) setMoneyTab(keptMoneyTab);
   const tabs = groupTabs({ hasFilms, hasSettlements, hasClaims });
   const shownTab: Tab = tabs.some((t) => t.key === tab) ? tab : "albums";
   const subtabs = moneyTabs({ hasSettlements, hasClaims });
-  const shownMoney = shownMoneyTab({ hasSettlements, hasClaims, selected: moneyTab });
+  const shownMoney = shownMoneyTab({ hasSettlements, hasClaims, selected: keptMoneyTab });
   // WP38c (38c-3): de oprichter ziet "Filmproject starten" (in de app, zonder
   // open project), elk lid de balk per project.
   const isFounder = group !== undefined && group !== null && me !== undefined && me !== null && group.createdBy === me._id;

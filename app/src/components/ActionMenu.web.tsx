@@ -61,7 +61,7 @@ export function ActionMenuHost() {
                 {title}
               </Text>
             ) : null}
-            <ScrollView bounces={false}>
+            <ScrollView bounces={false} accessibilityRole="menu">
               {options.map((label, index) =>
                 index === cancelButtonIndex ? null : (
                   <Pressable

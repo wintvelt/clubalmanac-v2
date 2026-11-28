@@ -28,7 +28,7 @@ export default function Layout() {
       <Stack.Screen name="groep/[groupId]/geld/[settlementId]/index" options={{ title: "Afrekening" }} />
       <Stack.Screen name="groep/[groupId]/geld/[settlementId]/tabel" options={{ title: "Alle bedragen" }} />
       <Stack.Screen name="groep/[groupId]/geld/[settlementId]/deelnemer/[name]" options={{ title: "Deelnemer" }} />
-      {/* WP48: één declaratie; de titel zet het scherm zelf, terug naar Geld. */}
+      {/* WP48: één declaratie; de terugknop zegt "Geld". */}
       <Stack.Screen name="groep/[groupId]/declaratie/[claimId]" options={{ title: "Declaratie", headerBackTitle: "Geld" }} />
       <Stack.Screen name="groep/[groupId]/bewerken" options={{ title: "Bewerk groep" }} />
       <Stack.Screen name="groep/[groupId]/album/[albumId]/bewerken" options={{ title: "Bewerk album" }} />

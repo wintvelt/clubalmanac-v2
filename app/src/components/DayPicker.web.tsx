@@ -1,7 +1,8 @@
 import type { Day } from "../lib/groupAdmin";
 import { radius, useTheme } from "../theme";
 
-// `label`: de naam van het veld voor de schermlezer (standaard "Einddatum").
+// `label`: de naam van het veld voor de schermlezer (WP48: "Datum" bij een
+// declaratie). Op het web standaard "Einddatum"; Android leest de gekozen dag voor.
 type Props = { day: Day; min: Day; max: Day; label?: string; onChange: (day: Day) => void };
 
 // WP38 (feedback webapp dev, tweede ronde): op het web is er geen wiel

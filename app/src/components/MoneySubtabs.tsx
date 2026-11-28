@@ -1,4 +1,4 @@
-import { Pressable, StyleSheet, View } from "react-native";
+import { Platform, Pressable, StyleSheet, View } from "react-native";
 import { radius, size, space, useTheme } from "../theme";
 import { Gradient } from "./Gradient";
 import { Text } from "./Text";
@@ -12,8 +12,9 @@ type Props<K extends string> = {
 };
 
 // Zichtbaar ±32 pt hoog; het aanraakvlak groeit met hitSlop tot 44 pt (design.md §4).
-const VISIBLE_HEIGHT = 32;
-const SLOP = (size.touchMin - VISIBLE_HEIGHT) / 2;
+// Op het web werkt hitSlop niet: daar is de tab zelf 44 pt hoog (F8).
+const VISIBLE_HEIGHT = Platform.OS === "web" ? size.touchMin : 32;
+const SLOP = Math.max(0, (size.touchMin - VISIBLE_HEIGHT) / 2);
 const STRIPE = 3;
 
 // WP48 besluit 1: de subtabs van Geld (Declaraties, Afrekeningen). Lichter dan

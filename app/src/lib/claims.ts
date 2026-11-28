@@ -131,7 +131,8 @@ const GENERAL: Record<"send" | "withdraw", string> = {
   withdraw: "Intrekken lukt nu niet. Controleer je internetverbinding en probeer het opnieuw.",
 };
 
-function codeOf(error: unknown): string | null {
+/** De `code` van een `ConvexError`, of `null`. Nooit uit de fouttekst. */
+export function codeOf(error: unknown): string | null {
   if (!(error instanceof ConvexError)) return null;
   const data: unknown = error.data;
   if (typeof data !== "object" || data === null) return null;
@@ -159,6 +160,11 @@ const STATUS_VIEW: Record<ClaimStatus, { label: string; tone: ClaimTone }> = {
 
 export function claimStatusView(status: ClaimStatus): { label: string; tone: ClaimTone } {
   return { ...STATUS_VIEW[status] };
+}
+
+/** F6: wat de schermlezer zegt; de `*` van Verwerkt * leest hij niet voor. */
+export function claimStatusSpoken(status: ClaimStatus): string {
+  return status === "adjusted" ? "Verwerkt, ander bedrag" : STATUS_VIEW[status].label;
 }
 
 type Amounts = { status: ClaimStatus; amountCents: number; processedCents: number | null };
@@ -215,6 +221,18 @@ export function moneyTabs(opts: { hasSettlements: boolean; hasClaims: boolean })
     { key: "declaraties", title: "Declaraties" },
     { key: "afrekeningen", title: "Afrekeningen" },
   ];
+}
+
+/**
+ * F5 (A1.11): de keuze die blijft staan. Met beide subtabs de keuze van het
+ * lid; met één of geen vervalt hij, zodat hij niet terugkomt als de subtabs
+ * terugkomen (dan weer de standaard).
+ */
+export function moneyChoice(
+  selected: MoneyTabKey | null,
+  opts: { hasSettlements: boolean; hasClaims: boolean },
+): MoneyTabKey | null {
+  return opts.hasSettlements && opts.hasClaims ? selected : null;
 }
 
 /** Wat er onder Geld staat (A1.11, A1.12). */

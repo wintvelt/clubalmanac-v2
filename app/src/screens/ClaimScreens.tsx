@@ -2,7 +2,7 @@ import { useMutation } from "convex/react";
 import { ConvexError } from "convex/values";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { showActionMenu } from "../components/ActionMenu";
 import { Button } from "../components/Button";
@@ -23,6 +23,7 @@ import {
   claimAmountLines,
   claimErrorMessage,
   claimFormProblem,
+  codeOf,
   dayFromIso,
   FIRST_EXPENSE_DAY,
   isoFromDay,
@@ -35,8 +36,8 @@ import {
 import { groupPath } from "../lib/groupRoutes";
 import { groupErrorKind } from "../lib/groups";
 import { formatEuro, formatShortDate } from "../lib/settlements";
-import { border, radius, size, space, useTheme } from "../theme";
-import { ClaimStatusPill } from "./ClaimsTab";
+import { border, LARGE_TEXT_SCALE, radius, size, space, typography, useTheme } from "../theme";
+import { ClaimStatusPill, textWidth } from "./ClaimsTab";
 import { backToMyGroups, LoadError } from "./GroupParts";
 
 // WP48: Nieuwe declaratie (modaal, "Sluiten" rechtsboven, besluit 7) en het
@@ -47,14 +48,6 @@ import { backToMyGroups, LoadError } from "./GroupParts";
 function backTo(path: string) {
   if (router.canGoBack()) router.back();
   else router.replace(path);
-}
-
-function codeOf(error: unknown): string | null {
-  if (!(error instanceof ConvexError)) return null;
-  const data: unknown = error.data;
-  if (typeof data !== "object" || data === null) return null;
-  const code: unknown = (data as { code?: unknown }).code;
-  return typeof code === "string" ? code : null;
 }
 
 // Eén aanroep tegelijk, ook bij dubbel tikken (A1.6, A-keuze 5).
@@ -143,7 +136,7 @@ export function NewClaimScreen() {
           onChangeText={edit(setTitle)}
           invalid={problem?.field === "title"}
           autoCapitalize="sentences"
-          returnKeyType="next"
+          returnKeyType="done"
         />
       </View>
       <View style={styles.field}>
@@ -267,7 +260,7 @@ function ClaimContent({ groupId, claimId }: { groupId: Id<"groups">; claimId: st
     if (busy) return;
     setError(null);
     showActionMenu(
-      { title: withdrawPrompt(claim.title), options: ["Intrekken", "Annuleer"], cancelButtonIndex: 1, destructiveButtonIndex: 0 },
+      { title: withdrawPrompt(claim.title), options: ["Intrekken", "Annuleren"], cancelButtonIndex: 1, destructiveButtonIndex: 0 },
       (index) => {
         if (index === 0) void run();
       },
@@ -334,9 +327,10 @@ function ClaimContent({ groupId, claimId }: { groupId: Id<"groups">; claimId: st
               {busy ? "Intrekken…" : "Intrekken"}
             </Text>
           </Pressable>
-          {error && <Notice kind="error" message={error} />}
         </View>
       )}
+      {/* F4: ook als de knop verdwijnt (al ingetrokken op een ander toestel, A1.13). */}
+      {error && <Notice kind="error" message={error} />}
     </Screen>
   );
 }
@@ -363,23 +357,43 @@ function Line({
   muted?: boolean;
 }) {
   const { colors } = useTheme();
+  const { fontScale } = useWindowDimensions();
+  const [width, setWidth] = useState(0);
   const color = muted ? "muted" : "text";
+  const labelVariant = sum ? "bodyStrong" : "body";
+  const valueVariant = sum || strong ? "bodyStrong" : "body";
+  // F1: naast elkaar alleen als het past; anders (grote tekst, smal venster)
+  // het bedrag onder de tekst, over de hele breedte en op één regel.
+  const needed =
+    textWidth(label, typography[labelVariant].fontSize * fontScale) +
+    space.m +
+    textWidth(value, typography[valueVariant].fontSize * fontScale);
+  const stacked = fontScale >= LARGE_TEXT_SCALE || (width > 0 && needed > width);
   return (
     <View
       accessible
       accessibilityLabel={`${label}, ${value}`}
+      onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
       style={[
         styles.line,
+        stacked && styles.lineStacked,
         !first && {
           borderTopWidth: sum ? border.total : StyleSheet.hairlineWidth,
           borderTopColor: sum ? colors.fieldLine : colors.line,
         },
       ]}
     >
-      <Text variant={sum ? "bodyStrong" : "body"} color={color} style={styles.lineText}>
+      <Text variant={labelVariant} color={color} style={styles.lineText}>
         {label}
       </Text>
-      <Text variant={sum || strong ? "bodyStrong" : "body"} color={color} style={[styles.figures, styles.value]}>
+      <Text
+        variant={valueVariant}
+        color={color}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.5}
+        style={[styles.figures, !stacked && styles.value]}
+      >
         {value}
       </Text>
     </View>
@@ -394,13 +408,13 @@ const styles = StyleSheet.create({
   block: { borderRadius: radius.listBlock, paddingHorizontal: space.l },
   line: {
     flexDirection: "row",
-    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
     columnGap: space.m,
     paddingVertical: space.s + space.xs / 2,
     minHeight: size.touchMin,
   },
+  lineStacked: { flexDirection: "column", alignItems: "flex-start", gap: space.xs / 2 },
   lineText: { flexShrink: 1 },
   value: { marginLeft: "auto", textAlign: "right" },
   noteLine: { paddingVertical: space.s + space.xs / 2 },
