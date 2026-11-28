@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { api } from "../../convex/_generated/api";
+import { withUser } from "../_helpers/auth";
 import {
   as,
   caught,
@@ -14,7 +15,7 @@ import {
   useClaimsEnv,
 } from "./_claims";
 
-// WP48 §A2 — `expenseClaims.isEnabled({ groupId })`: kan ik in deze groep
+// WP45b §A2 — `expenseClaims.isEnabled({ groupId })`: kan ik in deze groep
 // declareren? Voor de tab Geld en de sectie Declaraties.
 //   - Lid van de groep van CLAIMS_GROUP_ID: true, ook zonder één declaratie (A1.1).
 //   - Lid van een andere groep: false, geen fout (A1.2).
@@ -22,7 +23,7 @@ import {
 //     zonder declaraties gelijk (geen orakel).
 //   - Uitgelogd: een fout.
 //   - CLAIMS_GROUP_ID ontbreekt, is leeg of geen groep: false (fail-closed).
-// Spec: docs/work-packages/WP48-declaraties-app.md §A2.
+// Spec: docs/work-packages/WP45b-declaraties-app-backend.md §A2.
 
 useClaimsEnv();
 
@@ -134,6 +135,29 @@ describe("§A2: geen lid, geen orakel", () => {
     expect(await as.alice(t).query(claimsApi.isEnabled, { groupId: w.groups.club })).toBe(true);
     await as.alice(t).mutation(api.groups.removeMember, { groupId: w.groups.club, userId: w.users.alice });
     await expectCode(as.alice(t).query(claimsApi.isEnabled, { groupId: w.groups.club }), "NOT_MEMBER");
+  });
+
+  it("de groep is weg terwijl het lidmaatschap nog ligt: NOT_MEMBER, ook als CLAIMS_GROUP_ID ernaar wijst", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    // Alleen de groepsrij weg; de lidmaatschappen van alice blijven liggen (drift).
+    await t.run(async (ctx) => {
+      await ctx.db.delete(w.groups.club);
+    });
+    await expectCode(as.alice(t).query(claimsApi.isEnabled, { groupId: w.groups.club }), "NOT_MEMBER");
+    process.env.CLAIMS_GROUP_ID = w.groups.other;
+    await expectCode(as.alice(t).query(claimsApi.isEnabled, { groupId: w.groups.club }), "NOT_MEMBER");
+    configureClaims(w.groups.club);
+  });
+
+  it("ingelogd zonder users-rij: een fout, geen antwoord", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    const ghost = withUser(t, "user_ghost", "ghost@x.com");
+    const err = await caught(ghost.query(claimsApi.isEnabled, { groupId: w.groups.club }));
+    expect(String(err)).not.toMatch(MISSING_FUNCTION);
+    const other = await caught(ghost.query(claimsApi.isEnabled, { groupId: w.groups.other }));
+    expect(String(other)).not.toMatch(MISSING_FUNCTION);
   });
 
   it("uitgelogd: een fout, geen antwoord", async () => {

@@ -29,7 +29,7 @@ Lichtere variant voor werk in `app/`:
 - **A** vult de spec aan met een pariteit-checklist uit de oude app: per scherm het gedrag, geen code of layout overnemen. Tests alleen voor pure logica (rotatie, throttles, upload-ids). Geen RED UI-tests.
 - **B** bouwt tot de checklist af is en de tests groen zijn. Vóór "klaar" kijkt B zelf in de iOS-simulator of het scherm rendert.
 - **Empirische gate** door Wouter, in de simulator of op een toestel. Groene tests zijn niet het eindpunt.
-- Mist een scherm een backend-functie: stop en meld aan regie. Backend-wijzigingen lopen via een eigen A→B-cyclus.
+- Mist een scherm een backend-functie: stop en meld aan regie. Backend-wijzigingen (`convex/`) lopen via een eigen WP en branch, met een eigen A→B→audit, en worden gemerged vóór de app-WP verder gaat. Ook regie zet nooit backend in een app-WP (besluit Wouter 2026-11-28, na WP48 → WP45b).
 
 ## Spec-template
 

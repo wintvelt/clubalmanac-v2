@@ -9,7 +9,7 @@ import http from "../../convex/http";
 // WP45 §A10 (toegangsdefinitie, work-package-specs.md §Toegangsdefinities),
 // de routes (§A5–A8) en het schema (§A12).
 //   - De publieke functies van expenseClaims zijn precies de vijf van §A2,
-//     plus submitNew en isEnabled van WP48 (§A2, §A3, §A4), met precies die
+//     plus submitNew en isEnabled van WP45b (§A2, §A3, §A4), met precies die
 //     args; geen memberId, userId of status in de invoer (draft-invariant 1).
 //   - Elk publiek pad dat een expenseClaims-id aanneemt, staat hier.
 //   - Geen publieke action; schrijven vanuit het clubboek gaat alleen via de
@@ -118,7 +118,7 @@ describe("§A10: inventaris van de paden van een declaratie", () => {
     });
   }
 
-  it("WP48 §A3: submitNew neemt precies { groupId, title, expenseDate, amountCents }, alle verplicht, geen claimId", () => {
+  it("WP45b §A3: submitNew neemt precies { groupId, title, expenseDate, amountCents }, alle verplicht, geen claimId", () => {
     const args = argsOf(allFunctions().get("expenseClaims:submitNew"));
     expect(args.type).toBe("object");
     expect(Object.keys(args.value ?? {}).sort()).toEqual(["amountCents", "expenseDate", "groupId", "title"]);
@@ -129,7 +129,7 @@ describe("§A10: inventaris van de paden van een declaratie", () => {
     for (const k of ["groupId", "title", "expenseDate", "amountCents"]) expect(args.value![k]!.optional).toBe(false);
   });
 
-  it("WP48 §A2: isEnabled geeft een boolean", () => {
+  it("WP45b §A2: isEnabled geeft een boolean", () => {
     const fn = allFunctions().get("expenseClaims:isEnabled") as (Registered & { exportReturns?: () => string }) | undefined;
     expect(JSON.parse(fn?.exportReturns?.() ?? "null")).toEqual({ type: "boolean" });
   });
