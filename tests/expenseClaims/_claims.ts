@@ -82,6 +82,14 @@ export type DraftArgs = {
   amountCents: number;
 };
 
+/** WP48 §A3: maken en versturen in één stap. */
+export type NewClaimArgs = {
+  groupId: Id<"groups">;
+  title: string;
+  expenseDate: string;
+  amountCents: number;
+};
+
 export const claimsApi = (
   api as unknown as {
     expenseClaims: {
@@ -90,6 +98,9 @@ export const claimsApi = (
       submit: FunctionReference<"mutation", "public", { claimId: ClaimId }, null>;
       withdraw: FunctionReference<"mutation", "public", { claimId: ClaimId }, null>;
       listMine: FunctionReference<"query", "public", { groupId: Id<"groups"> }, MyClaim[]>;
+      // WP48 §A2, §A3 (forward-declared tot B ze bouwt).
+      isEnabled: FunctionReference<"query", "public", { groupId: Id<"groups"> }, boolean>;
+      submitNew: FunctionReference<"mutation", "public", NewClaimArgs, ClaimId>;
     };
   }
 ).expenseClaims;
@@ -216,6 +227,19 @@ export async function newSubmitted(
   const id = await newDraft(client, groupId, over);
   await client.mutation(claimsApi.submit, { claimId: id });
   return id;
+}
+
+/** WP48: een geldige declaratie, in één stap verstuurd (verzonnen). */
+export function newClaimInput(groupId: Id<"groups">, over: Partial<NewClaimArgs> = {}): NewClaimArgs {
+  return { groupId, title: "Bier borrel", expenseDate: YESTERDAY, amountCents: 4250, ...over };
+}
+
+export async function sendNew(
+  client: Client,
+  groupId: Id<"groups">,
+  over: Partial<NewClaimArgs> = {},
+): Promise<ClaimId> {
+  return await client.mutation(claimsApi.submitNew, newClaimInput(groupId, over));
 }
 
 // --- de tabel --------------------------------------------------------------------
