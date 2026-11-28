@@ -9,8 +9,8 @@ import http from "../../convex/http";
 // WP45 §A10 (toegangsdefinitie, work-package-specs.md §Toegangsdefinities),
 // de routes (§A5–A8) en het schema (§A12).
 //   - De publieke functies van expenseClaims zijn precies de vijf van §A2,
-//     met precies die args; geen memberId, userId of status in de invoer
-//     (draft-invariant 1).
+//     plus submitNew en isEnabled van WP45b (§A2, §A3, §A4), met precies die
+//     args; geen memberId, userId of status in de invoer (draft-invariant 1).
 //   - Elk publiek pad dat een expenseClaims-id aanneemt, staat hier.
 //   - Geen publieke action; schrijven vanuit het clubboek gaat alleen via de
 //     routes naar interne functies (draft-invariant 9, 12).
@@ -60,21 +60,25 @@ describe("§A10: inventaris van de paden van een declaratie", () => {
     expect(Object.keys(convexModules)).toContain("../../convex/expenseClaims.ts");
   });
 
-  it("de publieke functies zijn precies saveDraft, deleteDraft, submit, withdraw (mutations) en listMine (query)", () => {
+  it("de publieke functies zijn precies saveDraft, deleteDraft, submit, submitNew, withdraw (mutations) en listMine, isEnabled (queries)", () => {
     const pub = [...allFunctions()].filter(([n, fn]) => n.startsWith("expenseClaims:") && fn.isPublic === true);
     expect(pub.map(([n]) => n).sort()).toEqual([
       "expenseClaims:deleteDraft",
+      "expenseClaims:isEnabled",
       "expenseClaims:listMine",
       "expenseClaims:saveDraft",
       "expenseClaims:submit",
+      "expenseClaims:submitNew",
       "expenseClaims:withdraw",
     ]);
     const kind = Object.fromEntries(pub.map(([n, fn]) => [n, fn.isQuery ? "query" : fn.isMutation ? "mutation" : "action"]));
     expect(kind).toEqual({
       "expenseClaims:deleteDraft": "mutation",
+      "expenseClaims:isEnabled": "query",
       "expenseClaims:listMine": "query",
       "expenseClaims:saveDraft": "mutation",
       "expenseClaims:submit": "mutation",
+      "expenseClaims:submitNew": "mutation",
       "expenseClaims:withdraw": "mutation",
     });
   });
@@ -105,10 +109,29 @@ describe("§A10: inventaris van de paden van een declaratie", () => {
     });
   }
 
-  it("listMine neemt precies { groupId: v.id('groups') }", () => {
-    const args = argsOf(allFunctions().get("expenseClaims:listMine"));
-    expect(Object.keys(args.value ?? {})).toEqual(["groupId"]);
+  for (const name of ["listMine", "isEnabled"]) {
+    it(`${name} neemt precies { groupId: v.id('groups') }`, () => {
+      const args = argsOf(allFunctions().get(`expenseClaims:${name}`));
+      expect(Object.keys(args.value ?? {})).toEqual(["groupId"]);
+      expect(args.value!.groupId!.fieldType).toEqual(GROUP_ID);
+      expect(args.value!.groupId!.optional).toBe(false);
+    });
+  }
+
+  it("WP45b §A3: submitNew neemt precies { groupId, title, expenseDate, amountCents }, alle verplicht, geen claimId", () => {
+    const args = argsOf(allFunctions().get("expenseClaims:submitNew"));
+    expect(args.type).toBe("object");
+    expect(Object.keys(args.value ?? {}).sort()).toEqual(["amountCents", "expenseDate", "groupId", "title"]);
     expect(args.value!.groupId!.fieldType).toEqual(GROUP_ID);
+    expect(args.value!.title!.fieldType.type).toBe("string");
+    expect(args.value!.expenseDate!.fieldType.type).toBe("string");
+    expect(args.value!.amountCents!.fieldType.type).toBe("number");
+    for (const k of ["groupId", "title", "expenseDate", "amountCents"]) expect(args.value![k]!.optional).toBe(false);
+  });
+
+  it("WP45b §A2: isEnabled geeft een boolean", () => {
+    const fn = allFunctions().get("expenseClaims:isEnabled") as (Registered & { exportReturns?: () => string }) | undefined;
+    expect(JSON.parse(fn?.exportReturns?.() ?? "null")).toEqual({ type: "boolean" });
   });
 
   it("draft-invariant 1: geen publieke functie in de module neemt memberId, userId of status aan", () => {
