@@ -45,6 +45,9 @@ const EXPECTED = [
   // (tests/expenseClaims/member.test.ts). listMine is een query en valt
   // hier buiten (tests/readWhitelist/inventory.test.ts).
   "expenseClaims:saveDraft",
+  // WP48 §A3: maken en versturen in één stap neemt een groep-id; gate zoals
+  // saveDraft (NOT_MEMBER, dan CLAIMS_DISABLED) (tests/expenseClaims/submitNew.test.ts).
+  "expenseClaims:submitNew",
   "groups:markAllAlbumsSeen",
   "groups:remove",
   "groups:removeMember",

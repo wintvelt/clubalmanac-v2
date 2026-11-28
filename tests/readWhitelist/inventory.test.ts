@@ -40,6 +40,9 @@ const EXPECTED_PUBLIC_QUERIES = [
   "albums:listPhotos",
   // WP45 §A2, §A10: de eigen declaraties in een groep; alleen het lid zelf,
   // anders NOT_MEMBER of CLAIMS_DISABLED (tests/expenseClaims/member.test.ts).
+  // WP48 §A2: of de caller in deze groep kan declareren (boolean); leden,
+  // anders NOT_MEMBER (tests/expenseClaims/isEnabled.test.ts).
+  "expenseClaims:isEnabled",
   "expenseClaims:listMine",
   "features:getById",
   "features:hasUpvoted",

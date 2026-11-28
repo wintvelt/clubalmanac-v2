@@ -376,17 +376,28 @@ describe("de tab Geld (invariant 8)", () => {
   });
 
   it("Geld is de vierde tab, na Leden; Films blijft tussen Albums en Leden", () => {
-    const titles = (o: { hasFilms: boolean; hasSettlements: boolean }) => groupTabs(o).map((x: { title: string }) => x.title);
-    expect(titles({ hasFilms: true, hasSettlements: true })).toEqual(["Albums", "Films", "Leden", "Geld"]);
-    expect(titles({ hasFilms: false, hasSettlements: true })).toEqual(["Albums", "Leden", "Geld"]);
-    expect(titles({ hasFilms: true, hasSettlements: false })).toEqual(["Albums", "Films", "Leden"]);
-    expect(titles({ hasFilms: false, hasSettlements: false })).toEqual(["Albums", "Leden"]);
-    expect(groupTabs({ hasFilms: true, hasSettlements: true }).map((x: { key: string }) => x.key)).toEqual([
-      "albums",
-      "films",
-      "leden",
-      "geld",
-    ]);
+    type Opts = { hasFilms: boolean; hasSettlements: boolean; hasClaims: boolean };
+    const titles = (o: Opts) => groupTabs(o).map((x: { title: string }) => x.title);
+    expect(titles({ hasFilms: true, hasSettlements: true, hasClaims: false })).toEqual(["Albums", "Films", "Leden", "Geld"]);
+    expect(titles({ hasFilms: false, hasSettlements: true, hasClaims: false })).toEqual(["Albums", "Leden", "Geld"]);
+    expect(titles({ hasFilms: true, hasSettlements: false, hasClaims: false })).toEqual(["Albums", "Films", "Leden"]);
+    expect(titles({ hasFilms: false, hasSettlements: false, hasClaims: false })).toEqual(["Albums", "Leden"]);
+    expect(
+      groupTabs({ hasFilms: true, hasSettlements: true, hasClaims: false }).map((x: { key: string }) => x.key),
+    ).toEqual(["albums", "films", "leden", "geld"]);
+  });
+
+  // WP48 besluit 2: Geld staat er ook bij declaraties zonder afrekening.
+  it("WP48: Geld ook bij declaraties zonder afrekening, op dezelfde plek; één keer bij beide", () => {
+    type Opts = { hasFilms: boolean; hasSettlements: boolean; hasClaims: boolean };
+    const keys = (o: Opts) => groupTabs(o).map((x: { key: string }) => x.key);
+    expect(keys({ hasFilms: false, hasSettlements: false, hasClaims: true })).toEqual(["albums", "leden", "geld"]);
+    expect(keys({ hasFilms: true, hasSettlements: false, hasClaims: true })).toEqual(["albums", "films", "leden", "geld"]);
+    expect(keys({ hasFilms: true, hasSettlements: true, hasClaims: true })).toEqual(["albums", "films", "leden", "geld"]);
+    expect(groupTabs({ hasFilms: false, hasSettlements: false, hasClaims: true }).at(-1)).toEqual({
+      key: "geld",
+      title: "Geld",
+    });
   });
 });
 
