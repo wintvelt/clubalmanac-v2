@@ -212,4 +212,4 @@ Niet in deze ronde: een mutatie die offline blijft hangen (geldt voor de hele ap
 
 ## Gate-besluit (Wouter, 2026-11-29)
 
-- **G1. Bedrag grijs als het niet meetelt.** Bij Ingetrokken en Afgewezen staat het bedrag in de lijst grijs (`textMuted`) en niet vet, zonder streep. Doorstrepen blijft alleen voor het gedeclareerde bedrag bij Verwerkt *. Op het scherm Declaratie hetzelfde voor het bedrag.
+- **G1. Bedrag grijs als het niet meetelt.** Bij Ingetrokken en Afgewezen staat het bedrag in de lijst grijs (`muted`) en niet vet, zonder streep. Doorstrepen blijft alleen voor het gedeclareerde bedrag bij Verwerkt *. Op het scherm Declaratie hetzelfde voor het bedrag.
