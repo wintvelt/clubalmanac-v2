@@ -15,6 +15,7 @@ Ontwerp: [`WP48-mockup.html`](./WP48-mockup.html), goedgekeurd door Wouter op 20
 3. **Alleen versturen**: de app kent geen concepten. Invullen en versturen in één stap.
 4. Op de schermen staat geen uitlegtekst (zoals WP41 besluit 6).
 5. Op het scherm van een declaratie staat alleen de datum van verzenden.
+7. Nieuwe declaratie sluit met "Sluiten" rechtsboven, zoals Nieuw album (docs/design.md §7), niet "Annuleer" linksboven zoals in de mockup (besluit Wouter 2026-11-28).
 6. Open vraag voor A: welke subtab bij het openen van Geld; voorstel Declaraties.
 
 ## Invarianten
