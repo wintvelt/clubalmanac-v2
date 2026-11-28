@@ -125,6 +125,7 @@ Alles zonder React; tests in `app/tests/claims.test.ts`. Bedragen tonen met `for
 | `moneyTabs(opts: { hasSettlements: boolean; hasClaims: boolean }): { key: MoneyTabKey; title: string }[]` | Beide: `Declaraties`, `Afrekeningen` (in die volgorde). Eén of geen: geen subtabs (lege lijst). `MoneyTabKey = "declaraties" \| "afrekeningen"` |
 | `shownMoneyTab(opts: { hasSettlements: boolean; hasClaims: boolean; selected: MoneyTabKey \| null }): MoneyTabKey \| null` | Alleen declaraties: `declaraties`; alleen afrekeningen: `afrekeningen`; beide: de keuze van het lid, zonder keuze `DEFAULT_MONEY_TAB`; geen van beide: `null` |
 | `DEFAULT_MONEY_TAB: MoneyTabKey` | `declaraties` (besluit 6, voorstel regie; A-keuze 6) |
+| `moneyChoice(selected: MoneyTabKey \| null, opts: { hasSettlements: boolean; hasClaims: boolean }): MoneyTabKey \| null` | F5: de keuze die blijft staan na een wijziging in wat er is. Beide subtabs: de keuze blijft. Eén of geen: `null`, zodat een keuze vervalt zodra de subtabs verdwijnen en niet terugkomt als ze terugkomen (dan weer `DEFAULT_MONEY_TAB`) |
 | `groupTabs(opts: { hasFilms; hasSettlements; hasClaims })` (in `settlements.ts`) | Geld staat er bij afrekeningen óf declaraties (besluit 2), op dezelfde plek (na Leden). `hasClaims` is verplicht |
 
 **Meldingen** (`claimErrorMessage`; `€ x` met `formatEuro`, harde spatie):
@@ -157,8 +158,8 @@ Alles zonder React; tests in `app/tests/claims.test.ts`. Bedragen tonen met `for
 - `GroupScreen`: `isEnabled` loopt altijd mee (klein, zoals de afrekeningen), en beslist mee of Geld er is. In Geld: de subtabs als die er zijn, dan `ClaimsTab` of `SettlementsTab`.
 - `MoneySubtabs` (component): tekst met een streep eronder, lichter dan `SegmentedTabs` (besluit 1). **Besluit Wouter (2026-11-28):** verticaal compact, zichtbaar ±32 pt hoog (tekst 16, streep eronder), dicht onder de groepstabs; het aanraakvlak blijft 44 pt (design.md §4, bijvoorbeeld met `hitSlop`); bij grote tekst groeit de rij mee en breekt een titel niet af. `accessibilityRole` tablist/tab en de gekozen staat, zoals `SegmentedTabs`.
 - `ClaimsTab`: de knop "Nieuwe declaratie" en de lijst (titel, `expenseDate`, bedrag met `claimAmounts`, status-pil). Leeg: alleen de knop, geen uitlegtekst (besluit 4).
-- `NewClaimScreen` (`nieuwe-declaratie.tsx`): Wat, Datum (de `DayPicker`, standaard `todayInNetherlands`, grenzen `2000-01-01` en vandaag in Nederland), Bedrag (decimaal toetsenbord), "Verstuur", "Annuleer". Bij een probleem of weigering een `Notice` met de melding; wat het lid invulde blijft staan (invariant 7). Na versturen terug naar Geld → Declaraties, met de nieuwe bovenaan (live query).
-- `ClaimScreen` (`declaratie/[claimId].tsx`): titel, datum, status, `claimAmountLines`, "Penningmeester" met `note` als die er is (ook na intrekken), "Verzonden" met `sentDate`, en "Intrekken" als `canWithdraw`. Bij intrekken het actieblad met `withdrawPrompt`, "Intrekken" (rood) en "Annuleer". Niet in de lijst: terug (A1.7). Geen lid meer: de foutgrens van de groep (`NOT_MEMBER`).
+- `NewClaimScreen` (`nieuwe-declaratie.tsx`): Wat, Datum (de `DayPicker`, standaard `todayInNetherlands`, grenzen `2000-01-01` en vandaag in Nederland), Bedrag (decimaal toetsenbord), "Verstuur", "Sluiten" rechtsboven (besluit 7). Bij een probleem of weigering een `Notice` met de melding; wat het lid invulde blijft staan (invariant 7). Na versturen terug naar Geld → Declaraties, met de nieuwe bovenaan (live query).
+- `ClaimScreen` (`declaratie/[claimId].tsx`): titel, datum, status, `claimAmountLines`, "Penningmeester" met `note` als die er is (ook na intrekken), "Verzonden" met `sentDate`, en "Intrekken" als `canWithdraw`. Bij intrekken het actieblad met `withdrawPrompt`, "Intrekken" (rood) en "Annuleren" (F7). Niet in de lijst: terug (A1.7). Geen lid meer: de foutgrens van de groep (`NOT_MEMBER`).
 - Webvarianten waar de bestaande componenten die al hebben (`DayPicker.web.tsx`); verder dezelfde code.
 
 ### A8. Waar de tests staan
@@ -205,3 +206,5 @@ Na de audit op `b18e35a` (geen blocker, 3 should-fix). A legt vast waar het test
 - **F9. Testgat**: `messageFor` met een code als `"toString"` of `"constructor"` geeft de algemene melding.
 
 Niet in deze ronde: een mutatie die offline blijft hangen (geldt voor de hele app; noemen in de gate), terug naar Geld na een deeplink of herladen op het web (backlog). Terugkerend patroon "bedrag breekt" (WP41, WP48): backlog voor een gedeelde component.
+
+**A (2026-11-28) op fix-cyclus 1:** F9 en F5 in `app/tests/claims.test.ts`. F5 loopt via de nieuwe `moneyChoice` (§A5): `shownMoneyTab` rekent zonder geheugen, dus de keuze die vervalt moet zelf `null` worden. F7: geen test pint de knoptekst van het actieblad; §A7 zegt nu "Annuleren" (en "Sluiten" bij Nieuwe declaratie). F1: geen pure logica, dus geen test (de drempel staat inline, zoals `Notice`).

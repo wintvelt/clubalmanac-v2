@@ -14,6 +14,7 @@ import {
   groupHasClaims,
   isAllowedExpenseDate,
   isoFromDay,
+  moneyChoice,
   moneyTabs,
   parseAmount,
   sentDate,
@@ -280,6 +281,14 @@ describe("claimErrorMessage: uit de code, nooit uit de fouttekst", () => {
     }
   });
 
+  // Fix-cyclus 1, F9: een code die een naam van Object.prototype is, is geen bekende code.
+  it("F9: codes als toString, constructor en __proto__ geven de algemene melding", () => {
+    for (const code of ["toString", "constructor", "__proto__", "hasOwnProperty", "valueOf", "isPrototypeOf"]) {
+      expect(claimErrorMessage(err(code), "send"), code).toBe(SEND);
+      expect(claimErrorMessage(err(code), "withdraw"), code).toBe(WITHDRAW);
+    }
+  });
+
   it("geen code wordt letterlijk getoond", () => {
     for (const code of ["NOT_MEMBER", "CLAIMS_DISABLED", "AMOUNT_INVALID", "CLAIMS_LIMIT", "WRONG_STATUS"]) {
       expect(claimErrorMessage(err(code), "send")).not.toContain(code);
@@ -422,6 +431,44 @@ describe("shownMoneyTab: wat er onder Geld staat", () => {
   it("geen van beide: niets", () => {
     expect(shownMoneyTab({ hasSettlements: false, hasClaims: false, selected: null })).toBeNull();
     expect(shownMoneyTab({ hasSettlements: false, hasClaims: false, selected: "declaraties" })).toBeNull();
+  });
+});
+
+describe("F5: moneyChoice, een keuze vervalt als de subtabs verdwijnen", () => {
+  const both = { hasSettlements: true, hasClaims: true };
+
+  it("beide subtabs: de keuze blijft", () => {
+    expect(moneyChoice("afrekeningen", both)).toBe("afrekeningen");
+    expect(moneyChoice("declaraties", both)).toBe("declaraties");
+    expect(moneyChoice(null, both)).toBeNull();
+  });
+
+  it("één of geen: de keuze vervalt", () => {
+    for (const opts of [
+      { hasSettlements: false, hasClaims: true },
+      { hasSettlements: true, hasClaims: false },
+      { hasSettlements: false, hasClaims: false },
+    ]) {
+      expect(moneyChoice("afrekeningen", opts)).toBeNull();
+      expect(moneyChoice("declaraties", opts)).toBeNull();
+      expect(moneyChoice(null, opts)).toBeNull();
+    }
+  });
+
+  it("verdwijnt Afrekeningen en komt hij terug: weer de standaard, niet de oude keuze", () => {
+    let selected: "declaraties" | "afrekeningen" | null = "afrekeningen";
+    const steps = [
+      { hasSettlements: true, hasClaims: true },
+      { hasSettlements: false, hasClaims: true },
+      { hasSettlements: true, hasClaims: true },
+    ];
+    const shown: (string | null)[] = [];
+    for (const opts of steps) {
+      selected = moneyChoice(selected, opts);
+      shown.push(shownMoneyTab({ ...opts, selected }));
+    }
+    expect(shown).toEqual(["afrekeningen", "declaraties", DEFAULT_MONEY_TAB]);
+    expect(selected).toBeNull();
   });
 });
 
