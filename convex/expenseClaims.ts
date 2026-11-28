@@ -34,7 +34,7 @@ import {
 
 // WP45 — declaraties. Spec: docs/work-packages/WP45-declaraties.md (§A1–A12).
 //
-// Het lid (§A2): saveDraft, deleteDraft, submit, withdraw en listMine; WP48
+// Het lid (§A2): saveDraft, deleteDraft, submit, withdraw en listMine; WP45b
 // voegt submitNew (maken en versturen in één stap) en isEnabled toe. Volgorde
 // van de controles, de eerste die faalt bepaalt de fout en er verandert niets:
 // ingelogd; lid van de groep en eigenaar van de declaratie (anders NOT_MEMBER,
@@ -195,7 +195,7 @@ export const deleteDraft = mutation({
  * in de laatste 24 uur, en 200 bewaard die geen concept zijn (F1). Elke
  * verzending telt, ook als die declaratie daarna is besloten of ingetrokken
  * (A1.15); alleen opruimen maakt plek onder de 200. Voor `submit` en
- * `submitNew` (WP48 §A3) dezelfde, en ze tellen samen.
+ * `submitNew` (WP45b §A3) dezelfde, en ze tellen samen.
  */
 async function checkSubmitLimits(
   ctx: QueryCtx,
@@ -237,7 +237,7 @@ export const submit = mutation({
 });
 
 /**
- * WP48 §A3: maken en versturen in één schrijfactie, zonder concept
+ * WP45b §A3: maken en versturen in één schrijfactie, zonder concept
  * (draft-invariant 3). De controles van `saveDraft` en de grenzen van
  * `submit`; `DRAFT_LIMIT` geldt niet (A1.4). Begint op revision 1 (A1.3).
  */
@@ -321,7 +321,7 @@ export const listMine = query({
 });
 
 /**
- * WP48 §A2: kan de caller in deze groep declareren? Een eigenschap van de
+ * WP45b §A2: kan de caller in deze groep declareren? Een eigenschap van de
  * groep, niet van de lijst (A1.1). Geen lid of geen groep: NOT_MEMBER, voor
  * elke groep gelijk (geen orakel). Lid van een andere groep: `false`, ook als
  * `CLAIMS_GROUP_ID` ontbreekt of geen groep is (A1.2).
