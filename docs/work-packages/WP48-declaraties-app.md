@@ -213,3 +213,7 @@ Niet in deze ronde: een mutatie die offline blijft hangen (geldt voor de hele ap
 ## Gate-besluit (Wouter, 2026-11-29)
 
 - **G1. Bedrag grijs als het niet meetelt.** Bij Ingetrokken en Afgewezen staat het bedrag in de lijst grijs (`muted`) en niet vet, zonder streep. Doorstrepen blijft alleen voor het gedeclareerde bedrag bij Verwerkt *. Op het scherm Declaratie hetzelfde voor het bedrag.
+
+**Gate (Wouter, 2026-11-29, webapp op dev via Tailscale, als Dev Wouter):** groen. Declaratie versturen, het clubboek (regie met `curl`) verwerkt met een ander bedrag en de status werd live "Verwerkt *" met beide bedragen en de toelichting, intrekken met bevestiging, daarna Ingetrokken met een grijs bedrag (G1). Een account zonder de groep van `CLAIMS_GROUP_ID` ziet geen Geld en krijgt geen laadfout.
+
+Backlog uit de gate en de audits: de melding `<button> cannot contain a nested <button>` op het albumscherm (web, niet uit WP48); terug naar Geld na een deeplink of herladen op het web; een mutatie die offline blijft hangen (hele app); een gedeelde component voor bedragen die niet breken (WP41, WP48).
