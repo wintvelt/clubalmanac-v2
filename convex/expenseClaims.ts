@@ -34,7 +34,8 @@ import {
 
 // WP45 — declaraties. Spec: docs/work-packages/WP45-declaraties.md (§A1–A12).
 //
-// Het lid (§A2): saveDraft, deleteDraft, submit, withdraw en listMine. Volgorde
+// Het lid (§A2): saveDraft, deleteDraft, submit, withdraw en listMine; WP48
+// voegt submitNew (maken en versturen in één stap) en isEnabled toe. Volgorde
 // van de controles, de eerste die faalt bepaalt de fout en er verandert niets:
 // ingelogd; lid van de groep en eigenaar van de declaratie (anders NOT_MEMBER,
 // voor elke oorzaak dezelfde, ook voor een admin of de webmaster); de groep is
@@ -190,38 +191,81 @@ export const deleteDraft = mutation({
 });
 
 /**
- * Een concept verzenden (§A4): ten hoogste 20 `submitted`, 20 keer verzenden
+ * De grenzen bij verzenden (§A4): ten hoogste 20 `submitted`, 20 keer verzenden
  * in de laatste 24 uur, en 200 bewaard die geen concept zijn (F1). Elke
  * verzending telt, ook als die declaratie daarna is besloten of ingetrokken
- * (A1.15); alleen opruimen maakt plek onder de 200.
+ * (A1.15); alleen opruimen maakt plek onder de 200. Voor `submit` en
+ * `submitNew` (WP48 §A3) dezelfde, en ze tellen samen.
  */
+async function checkSubmitLimits(
+  ctx: QueryCtx,
+  memberId: Id<"users">,
+  groupId: Id<"groups">,
+  now: number,
+): Promise<void> {
+  const submitted = await countByStatus(ctx, memberId, groupId, "submitted", SUBMITTED_PER_MEMBER);
+  if (submitted >= SUBMITTED_PER_MEMBER) refuse("SUBMITTED_LIMIT");
+  const recent = await ctx.db
+    .query("expenseClaims")
+    .withIndex("by_member_group_and_submittedAt", (q) =>
+      q.eq("memberId", memberId).eq("groupId", groupId).gt("submittedAt", now - SUBMIT_WINDOW_MS),
+    )
+    .take(SUBMITS_PER_DAY);
+  if (recent.length >= SUBMITS_PER_DAY) refuse("DAILY_SUBMIT_LIMIT");
+  // Een niet-concept heeft altijd een verzendtijd; een concept heeft null.
+  const kept = await ctx.db
+    .query("expenseClaims")
+    .withIndex("by_member_group_and_submittedAt", (q) =>
+      q.eq("memberId", memberId).eq("groupId", groupId).gt("submittedAt", null),
+    )
+    .take(KEPT_PER_MEMBER);
+  if (kept.length >= KEPT_PER_MEMBER) refuse("CLAIMS_LIMIT");
+}
+
+/** Een concept verzenden, met de grenzen van `checkSubmitLimits`. */
 export const submit = mutation({
   args: { claimId: v.id("expenseClaims") },
   returns: v.null(),
   handler: async (ctx, { claimId }) => {
     const claim = await requireOwnClaim(ctx, claimId);
     requireStatus(claim, ["draft"]);
-    const { memberId, groupId } = claim;
-    const submitted = await countByStatus(ctx, memberId, groupId, "submitted", SUBMITTED_PER_MEMBER);
-    if (submitted >= SUBMITTED_PER_MEMBER) refuse("SUBMITTED_LIMIT");
     const now = Date.now();
-    const recent = await ctx.db
-      .query("expenseClaims")
-      .withIndex("by_member_group_and_submittedAt", (q) =>
-        q.eq("memberId", memberId).eq("groupId", groupId).gt("submittedAt", now - SUBMIT_WINDOW_MS),
-      )
-      .take(SUBMITS_PER_DAY);
-    if (recent.length >= SUBMITS_PER_DAY) refuse("DAILY_SUBMIT_LIMIT");
-    // Een niet-concept heeft altijd een verzendtijd; een concept heeft null.
-    const kept = await ctx.db
-      .query("expenseClaims")
-      .withIndex("by_member_group_and_submittedAt", (q) =>
-        q.eq("memberId", memberId).eq("groupId", groupId).gt("submittedAt", null),
-      )
-      .take(KEPT_PER_MEMBER);
-    if (kept.length >= KEPT_PER_MEMBER) refuse("CLAIMS_LIMIT");
+    await checkSubmitLimits(ctx, claim.memberId, claim.groupId, now);
     await ctx.db.patch(claim._id, { status: "submitted", submittedAt: now, revision: claim.revision + 1 });
     return null;
+  },
+});
+
+/**
+ * WP48 §A3: maken en versturen in één schrijfactie, zonder concept
+ * (draft-invariant 3). De controles van `saveDraft` en de grenzen van
+ * `submit`; `DRAFT_LIMIT` geldt niet (A1.4). Begint op revision 1 (A1.3).
+ */
+export const submitNew = mutation({
+  args: {
+    groupId: v.id("groups"),
+    title: v.string(),
+    expenseDate: v.string(),
+    amountCents: v.number(),
+  },
+  returns: v.id("expenseClaims"),
+  handler: async (ctx, args) => {
+    const user = await requireMemberOfClaimsGroup(ctx, args.groupId);
+    const input = checkDraftInput(args);
+    const now = Date.now();
+    await checkSubmitLimits(ctx, user._id, args.groupId, now);
+    return await ctx.db.insert("expenseClaims", {
+      groupId: args.groupId,
+      memberId: user._id,
+      ...input,
+      status: "submitted",
+      submittedAt: now,
+      processedCents: null,
+      note: null,
+      decidedAt: null,
+      withdrawnAt: null,
+      revision: 1,
+    });
   },
 });
 
@@ -273,6 +317,22 @@ export const listMine = query({
       decidedAt: c.decidedAt,
       withdrawnAt: c.withdrawnAt,
     }));
+  },
+});
+
+/**
+ * WP48 §A2: kan de caller in deze groep declareren? Een eigenschap van de
+ * groep, niet van de lijst (A1.1). Geen lid of geen groep: NOT_MEMBER, voor
+ * elke groep gelijk (geen orakel). Lid van een andere groep: `false`, ook als
+ * `CLAIMS_GROUP_ID` ontbreekt of geen groep is (A1.2).
+ */
+export const isEnabled = query({
+  args: { groupId: v.id("groups") },
+  returns: v.boolean(),
+  handler: async (ctx, { groupId }) => {
+    const user = await requireCurrentUser(ctx);
+    if (!(await isMember(ctx, user._id, groupId))) refuse("NOT_MEMBER");
+    return (process.env.CLAIMS_GROUP_ID ?? "") === groupId;
   },
 });
 
