@@ -189,3 +189,19 @@ Alles zonder React; tests in `app/tests/claims.test.ts`. Bedragen tonen met `for
 ### Open vragen voor Wouter
 
 Geen. Besluit 6 (standaard-subtab) staat als A-keuze 6 op het voorstel van regie; de meldingen (A-keuze 12) kan Wouter bij de gate nog bijstellen.
+
+## Fix-cyclus 1 (regie, 2026-11-28)
+
+Na de audit op `b18e35a` (geen blocker, 3 should-fix). A legt vast waar het testbaar is, B bouwt.
+
+- **F1. Bedrag breekt niet** (should-fix 1). Bij `fontScale ≥ LARGE_TEXT_SCALE` staan bedrag en status onder de titel, over de hele breedte, in de lijst en op het scherm Declaratie; ook in een smal webvenster. Gate: grootste AX-maat en smal venster.
+- **F2. Alleen-lezen op het web** (should-fix 2). `readOnly.web.ts` noemt declaraties versturen en intrekken als uitzondering, zodat een latere WP het niet als lek ziet.
+- **F3. Contrastparen** (should-fix 3, besluit regie). In een app-WP met nieuwe kleur-tokens mag B contrastparen toevoegen aan `app/tests/theme.test.ts` (alleen toevoegen). B zet de tokens ook in de tabel van `docs/design.md` §2.
+- **F4. Melding bij "al ingetrokken"** blijft staan als de knop verdwijnt (A1.13).
+- **F5. Subtab-keuze** vervalt als die subtab verdwijnt (A1.11).
+- **F6. Schermlezer**: "Verwerkt *" klinkt als "Verwerkt, ander bedrag".
+- **F7. Annuleren**: het actieblad zegt "Annuleren", zoals de andere menu's in de app.
+- **F8. Kleine punten**: `codeOf` één keer (uit `claims.ts`), geen `returnKeyType="next"` zonder volgende veld, kloppende commentaren (`_layout.tsx`, DayPicker), op het web 44 pt hoge subtabs (daar werkt `hitSlop` niet), `menu`-rol rond de items van het web-actieblad.
+- **F9. Testgat**: `messageFor` met een code als `"toString"` of `"constructor"` geeft de algemene melding.
+
+Niet in deze ronde: een mutatie die offline blijft hangen (geldt voor de hele app; noemen in de gate), terug naar Geld na een deeplink of herladen op het web (backlog). Terugkerend patroon "bedrag breekt" (WP41, WP48): backlog voor een gedeelde component.
