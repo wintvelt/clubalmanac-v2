@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
+import { withUser } from "../_helpers/auth";
 import {
   advance,
   as,
@@ -33,7 +34,7 @@ import {
   type T,
 } from "./_claims";
 
-// WP48 §A3 — `expenseClaims.submitNew`: een declaratie maken en versturen in
+// WP45b §A3 — `expenseClaims.submitNew`: een declaratie maken en versturen in
 // één stap (draft-invariant 3: nooit een half concept).
 //   - Wat er ontstaat: submitted, submittedAt nu, revision 1 (A1.3, A-keuze 3),
 //     memberId uit de sessie, de titel getrimd, de rest null.
@@ -43,7 +44,7 @@ import {
 //     verandert er niets.
 //   - De grenzen tellen samen met het conceptpad van WP45.
 //   - Het clubboek ziet hem met revision 1 en besluit daarop.
-// Spec: docs/work-packages/WP48-declaraties-app.md §A3; WP45 §A2–A4.
+// Spec: docs/work-packages/WP45b-declaraties-app-backend.md §A3; WP45 §A2–A4.
 
 useClaimsEnv();
 
@@ -230,6 +231,24 @@ describe("§A3: volgorde van de controles; bij elke weigering verandert er niets
     const t = newT();
     const w = await seedWorld(t);
     await expectRefusedNotMissing(t.mutation(claimsApi.submitNew, newClaimInput(w.groups.club)));
+    expect(await claimRows(t)).toEqual([]);
+  });
+
+  it("ingelogd zonder users-rij: een fout (geen ontbrekende functie), niets geschreven", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    const ghost = withUser(t, "user_ghost", "ghost@x.com");
+    await expectRefusedNotMissing(ghost.mutation(claimsApi.submitNew, newClaimInput(w.groups.club)));
+    expect(await claimRows(t)).toEqual([]);
+  });
+
+  it("de groep is weg terwijl het lidmaatschap nog ligt: NOT_MEMBER, niets geschreven", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    await t.run(async (ctx) => {
+      await ctx.db.delete(w.groups.club);
+    });
+    await expectCode(as.alice(t).mutation(claimsApi.submitNew, newClaimInput(w.groups.club)), "NOT_MEMBER");
     expect(await claimRows(t)).toEqual([]);
   });
 
