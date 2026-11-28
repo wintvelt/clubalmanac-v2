@@ -12,6 +12,7 @@ import { Text } from "../components/Text";
 import { api } from "../convexApi";
 import { useLiveQuery } from "../data/useLiveQuery";
 import {
+  claimAmountMuted,
   claimAmounts,
   claimsForList,
   claimStatusSpoken,
@@ -117,7 +118,11 @@ function ClaimRow({ claim, width, onPress }: { claim: MyClaim; width: number; on
   const amounts = (
     <View style={[styles.amounts, stacked && styles.amountsStacked]}>
       {struck !== null && <Amount cents={struck} variant="albumMeta" color="muted" struck />}
-      <Amount cents={shown} variant="bodyStrong" />
+      {claimAmountMuted(claim.status) ? (
+        <Amount cents={shown} variant="body" color="muted" />
+      ) : (
+        <Amount cents={shown} variant="bodyStrong" />
+      )}
     </View>
   );
   return (

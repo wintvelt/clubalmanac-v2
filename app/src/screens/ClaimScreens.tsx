@@ -21,6 +21,7 @@ import type { Day } from "../lib/groupAdmin";
 import {
   canWithdraw,
   claimAmountLines,
+  claimAmountMuted,
   claimErrorMessage,
   claimFormProblem,
   codeOf,
@@ -286,7 +287,8 @@ function ClaimContent({ groupId, claimId }: { groupId: Id<"groups">; claimId: st
             key={line.label}
             first={i === 0}
             sum={lines.length > 1 && i === lines.length - 1}
-            strong={lines.length === 1}
+            strong={lines.length === 1 && !claimAmountMuted(claim.status)}
+            valueMuted={claimAmountMuted(claim.status)}
             label={line.label}
             value={formatEuro(line.cents)}
           />
@@ -348,6 +350,7 @@ function Line({
   sum = false,
   strong = false,
   muted = false,
+  valueMuted = false,
 }: {
   label: string;
   value: string;
@@ -355,6 +358,8 @@ function Line({
   sum?: boolean;
   strong?: boolean;
   muted?: boolean;
+  // G1: alleen het bedrag grijs (Ingetrokken, Afgewezen).
+  valueMuted?: boolean;
 }) {
   const { colors } = useTheme();
   const { fontScale } = useWindowDimensions();
@@ -388,7 +393,7 @@ function Line({
       </Text>
       <Text
         variant={valueVariant}
-        color={color}
+        color={valueMuted ? "muted" : color}
         numberOfLines={1}
         adjustsFontSizeToFit
         minimumFontScale={0.5}

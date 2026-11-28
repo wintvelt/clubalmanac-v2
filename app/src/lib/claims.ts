@@ -186,6 +186,11 @@ export function claimAmountLines(claim: Amounts): { label: string; cents: number
   return lines;
 }
 
+/** G1: het bedrag telt niet mee (Ingetrokken, Afgewezen): grijs, niet vet, geen streep. */
+export function claimAmountMuted(status: ClaimStatus): boolean {
+  return status === "withdrawn" || status === "rejected";
+}
+
 export function canWithdraw(status: ClaimStatus): boolean {
   return status === "submitted" || status === "processed" || status === "adjusted" || status === "rejected";
 }
