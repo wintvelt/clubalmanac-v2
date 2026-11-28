@@ -39,22 +39,20 @@ Ontwerp: [`WP48-mockup.html`](./WP48-mockup.html), goedgekeurd door Wouter op 20
 
 Statussen: Verzonden, Verwerkt (groen), Verwerkt * (groen, beide bedragen), Afgewezen (rood), Ingetrokken (grijs). Een opgeruimde declaratie verdwijnt zonder uitleg.
 
-## Backend (klein, in deze WP)
+## Backend
 
-- Een query of een groep declaraties heeft (voor de tab Geld en de sectie), zonder iets te verraden over andere groepen.
-- Een mutation die een declaratie in één keer maakt en verstuurt, met de controles en grenzen van `saveDraft` en `submit` uit WP45.
-- De concept-functies van WP45 blijven; de app gebruikt ze niet.
+Geen backend in deze WP. De app gebruikt `expenseClaims.isEnabled` en `expenseClaims.submitNew` uit [WP45b](./WP45b-declaraties-app-backend.md) (in main), en `listMine` en `withdraw` uit WP45.
 
 ## Edge cases en scope
 
-- **In**: de vier schermen, de tab Geld bij declaraties, de twee backend-functies, pure logica met tests (bedrag lezen en tonen, status naar label en kleur, welke tabs), webapp.
+- **In**: de vier schermen, de tab Geld bij declaraties, pure logica met tests (bedrag lezen en tonen, status naar label en kleur, welke tabs), webapp.
 - **Niet**: concepten in de app, foto of bon, meldingen (push), declaraties van anderen, de kant van het clubboek.
 - Grote tekst: de lijst en de bedragen volgen de lettergrootte van iOS; een bedrag breekt niet.
 - Wie uit de groep gaat: de sectie verdwijnt (live query weigert).
 
 ## Risico-assessment
 
-- **security/privacy: medium.** Nieuwe publieke functies op een bestaande toegangsregel (WP45); inventaristests bijwerken.
+- **security/privacy: laag.** Geen nieuwe backend; de app gebruikt de functies van WP45 en WP45b.
 - **multi-user/concurrency: laag.** Intrekken tegen een besluit vangt de backend af.
 - **ops: laag.** Geen nieuwe env-vars. Gate op dev via de [convex-dev-stapel](../conventions/convex-dev-stapel.md).
 - **data/schema-evolutie: laag.** Geen schemawijziging.
@@ -70,7 +68,7 @@ A (spec-criticus en RED tests, ook voor de app-logica) → B → audit. Gate in 
 
 ## Acceptance
 
-- Tests: backend (de twee functies, inventaris), app (pure logica).
+- Tests: app (pure logica), plus `tests/expenseClaims/appMatchesBackend.test.ts` (app en backend rekenen datum en bedrag gelijk).
 - Gate dev zoals hierboven.
 
 ---
@@ -95,34 +93,9 @@ A (spec-criticus en RED tests, ook voor de app-logica) → B → audit. Gate in 
 12. **Een subtab die verdwijnt.** Ruimt het clubboek de laatste afrekening op terwijl het lid in Afrekeningen staat, dan blijft alleen Declaraties over, zonder subtabs. Verdwijnen beide, dan valt de groepstab terug op Albums (zoals nu).
 13. **Intrekken tegelijk met een besluit.** Beide volgordes mogen (WP45 A1.14). Komt het besluit eerst, dan trekt het lid de besloten declaratie in; het scherm toont daarna Ingetrokken. Is hij al ingetrokken (ander toestel), dan `WRONG_STATUS` met een melding.
 
-### A2. Backend: `expenseClaims.isEnabled` (query)
+### A2–A4. Backend
 
-- **Args**: `{ groupId: v.id("groups") }`. **Return**: `v.boolean()`.
-- Uitgelogd of zonder users-rij: een fout, geen antwoord (zoals `listMine`).
-- Geen lid van de groep, of de groep bestaat niet (meer): `NOT_MEMBER`, voor elke oorzaak dezelfde, ook voor een admin elders of de webmaster. Wie geen lid is, leert zo niet welke groep declaraties heeft (geen orakel): het antwoord is voor de groep van `CLAIMS_GROUP_ID` en elke andere groep gelijk.
-- Lid: `true` alleen als de groep die van `CLAIMS_GROUP_ID` is; anders `false`, ook als `CLAIMS_GROUP_ID` ontbreekt, leeg is of geen groep is. Gooit dan niet (A1.2).
-- Hangt niet af van het aantal declaraties (A1.1). Leest niets uit `expenseClaims`.
-- Na vertrek uit de groep: `NOT_MEMBER` (draft: "de sectie verdwijnt").
-
-### A3. Backend: `expenseClaims.submitNew` (mutation)
-
-- **Args**: precies `{ groupId: v.id("groups"), title: v.string(), expenseDate: v.string(), amountCents: v.number() }`. Geen `claimId`, `memberId`, `userId` of `status`. **Return**: het id van de nieuwe declaratie.
-- **Volgorde** (WP45 §A2 zonder de status; de eerste die faalt bepaalt de fout, en er verandert niets):
-  1. ingelogd, met een users-rij (anders een fout);
-  2. lid van de groep die bestaat: anders `NOT_MEMBER` (ook voor een admin elders of de webmaster), ook als de invoer fout is;
-  3. de groep is die van `CLAIMS_GROUP_ID`: anders `CLAIMS_DISABLED`, ook als de invoer fout is;
-  4. de invoer, met de regels van WP45 §A3 en in deze volgorde: `TITLE_INVALID`, `DATE_INVALID`, `AMOUNT_INVALID`;
-  5. de grenzen, in deze volgorde: `SUBMITTED_LIMIT` (20 `submitted`), `DAILY_SUBMIT_LIMIT` (20 verzendingen in de laatste 24 uur), `CLAIMS_LIMIT` (200 bewaard die geen concept zijn). `DRAFT_LIMIT` geldt niet (A1.4).
-- **Wat er ontstaat**, in één schrijfactie: `status` `submitted`, `submittedAt` nu, `revision` 1 (A1.3), `memberId` de caller, de titel zoals `saveDraft` hem bewaart (rand-witruimte eraf), `processedCents`, `note`, `decidedAt` en `withdrawnAt` `null`. Er staat op geen enkel moment een concept (invariant 3).
-- De grenzen tellen samen met het conceptpad: een verzending via `submitNew` telt voor `submit` en andersom, per lid per groep.
-- Daarna geldt alles van WP45: het clubboek ziet hem in `GET /claims` (revision 1), besluit met revision 1, het lid kan intrekken; bij vertrek uit de groep blijft hij voor het clubboek (geen concept).
-- De concept-functies van WP45 blijven ongewijzigd.
-
-### A4. Inventaris en whitelist
-
-- `tests/expenseClaims/inventory.test.ts`: de publieke functies zijn de vijf van WP45 plus `submitNew` (mutation) en `isEnabled` (query), met precies de args hierboven. Geen nieuw publiek pad dat een `expenseClaims`-id aanneemt.
-- `tests/readWhitelist/inventory.test.ts`: `expenseClaims:isEnabled`, return-validator zonder `any` of `record`.
-- `tests/groups/beheerInventory.test.ts`: `expenseClaims:submitNew` neemt een groep-id; gate zoals §A3.
+Verplaatst naar [WP45b](./WP45b-declaraties-app-backend.md) (besluit Wouter 2026-11-28: backend nooit in een app-WP).
 
 ### A5. App: pure logica (nieuw `app/src/lib/claims.ts`, tenzij anders gezegd)
 
@@ -195,10 +168,10 @@ Alles zonder React; tests in `app/tests/claims.test.ts`. Bedragen tonen met `for
 
 ### A-keuzes
 
-1. De query heet `expenseClaims.isEnabled({ groupId })` en geeft een boolean; niet-lid `NOT_MEMBER`, lid van een andere groep `false` (§A2).
-2. De mutation heet `expenseClaims.submitNew({ groupId, title, expenseDate, amountCents })` en geeft het id.
-3. Een declaratie uit `submitNew` begint op revision 1 (A1.3). De voorbeelden in `tests/fixtures/wp45/` blijven zoals ze zijn (het conceptpad, revision 2).
-4. `DRAFT_LIMIT` geldt niet voor `submitNew` (A1.4).
+1. *(naar WP45b)*
+2. *(naar WP45b)*
+3. *(naar WP45b)*
+4. *(naar WP45b)*
 5. Geen ontdubbeling in de backend; de app blokkeert een tweede tik zolang er een verzending loopt (A1.6).
 6. Standaard-subtab: Declaraties (besluit 6, voorstel regie). Een keuze van het lid blijft staan zolang hij op de groepspagina is.
 7. Een bedrag mag met komma of punt, één scheidingsteken, hoogstens twee decimalen, geen duizendtallen; een `€` vooraan mag (A1.10).
