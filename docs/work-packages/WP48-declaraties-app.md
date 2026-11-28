@@ -33,7 +33,7 @@ Ontwerp: [`WP48-mockup.html`](./WP48-mockup.html), goedgekeurd door Wouter op 20
 
 1. **Geld → Declaraties**: de knop "Nieuwe declaratie" en de eigen declaraties (nieuwste eerst) met titel, datum, bedrag en status. Bij "Verwerkt *" ook het gedeclareerde bedrag doorgestreept.
 1b. **Geld → Afrekeningen**: de tijdlijn van de afrekeningen, ongewijzigd uit WP41.
-2. **Nieuwe declaratie**: Wat, Datum (staat op vandaag), Bedrag, en "Verstuur". "Annuleer" linksboven.
+2. **Nieuwe declaratie**: Wat, Datum (staat op vandaag), Bedrag, en "Verstuur". "Sluiten" rechtsboven (besluit 7).
 3. **Declaratie**: titel, datum, status, de bedragen (bij "Verwerkt *" gedeclareerd en verwerkt), de toelichting van de penningmeester als die er is, de datum van verzenden (besluit Wouter: geen andere data), en "Intrekken" (niet bij een ingetrokken declaratie).
 4. **Intrekken**: een bevestiging met "Intrekken" en "Annuleer".
 
@@ -42,6 +42,10 @@ Statussen: Verzonden, Verwerkt (groen), Verwerkt * (groen, beide bedragen), Afge
 ## Backend
 
 Geen backend in deze WP. De app gebruikt `expenseClaims.isEnabled` en `expenseClaims.submitNew` uit [WP45b](./WP45b-declaraties-app-backend.md) (in main), en `listMine` en `withdraw` uit WP45.
+
+## Uitrol
+
+De app vraagt in elke groep `expenseClaims.isEnabled`. Een build met WP48 tegen een backend zonder WP45b geeft "laden lukt niet" op elke groepspagina. Dus op prod eerst de backend (`deploy:prod` met WP45 en WP45b), dan pas een app-release met WP48.
 
 ## Edge cases en scope
 
@@ -143,7 +147,7 @@ Alles zonder React; tests in `app/tests/claims.test.ts`. Bedragen tonen met `for
 
 ### A6. App: routes (`groupRoutes.ts`)
 
-- `newClaimPath(groupId)` → `/groep/<groupId>/nieuwe-declaratie`: modaal in de Home-stack, zoals Nieuw album ("Annuleer" linksboven).
+- `newClaimPath(groupId)` → `/groep/<groupId>/nieuwe-declaratie`: modaal in de Home-stack, zoals Nieuw album ("Sluiten" rechtsboven, besluit 7).
 - `claimPath(groupId, claimId)` → `/groep/<groupId>/declaratie/<claimId>`: in de Home-stack onder de groep, terug naar Geld. Elk deel gecodeerd.
 - Niet onder `geld/`: daar staat de dynamische route `[settlementId]`. De groepstab Geld en de subtabs hebben geen eigen route (WP16). Intrekken is een bevestiging op het scherm Declaratie (actieblad), geen route.
 
