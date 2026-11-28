@@ -50,6 +50,11 @@ const PAIRS: Pair[] = [
   { fg: "primary", bg: "bg", min: AA_TEXT, why: "tekstknop en tweede knop op de achtergrond" },
   { fg: "text", bg: "field", min: AA_TEXT, why: "invoer in het veld" },
   { fg: "primary", bg: "field", min: AA_LARGE_OR_UI, why: "focusrand invoerveld" },
+  // WP48: de statuspillen van een declaratie.
+  { fg: "onPillSent", bg: "pillSent", min: AA_TEXT, why: "pil Verzonden" },
+  { fg: "onPillDone", bg: "pillDone", min: AA_TEXT, why: "pil Verwerkt" },
+  { fg: "onPillRefused", bg: "pillRefused", min: AA_TEXT, why: "pil Afgewezen" },
+  { fg: "onPillGone", bg: "pillGone", min: AA_TEXT, why: "pil Ingetrokken" },
 ];
 
 describe.each<ColorScheme>(["light", "dark"])("tokens %s", (scheme) => {

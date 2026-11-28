@@ -1,7 +1,8 @@
 import type { Day } from "../lib/groupAdmin";
 import { radius, useTheme } from "../theme";
 
-type Props = { day: Day; min: Day; max: Day; onChange: (day: Day) => void };
+// `label`: de naam van het veld voor de schermlezer (standaard "Einddatum").
+type Props = { day: Day; min: Day; max: Day; label?: string; onChange: (day: Day) => void };
 
 // WP38 (feedback webapp dev, tweede ronde): op het web is er geen wiel
 // (@react-native-community/datetimepicker kent geen web). Daarom het
@@ -14,12 +15,12 @@ function parse(value: string): Day | null {
   return m ? { year: Number(m[1]), month: Number(m[2]), day: Number(m[3]) } : null;
 }
 
-export function DayPicker({ day, min, max, onChange }: Props) {
+export function DayPicker({ day, min, max, label = "Einddatum", onChange }: Props) {
   const { colors } = useTheme();
   return (
     <input
       type="date"
-      aria-label="Einddatum"
+      aria-label={label}
       value={iso(day)}
       min={iso(min)}
       max={iso(max)}

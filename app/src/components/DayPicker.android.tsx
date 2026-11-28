@@ -1,7 +1,8 @@
 import type { Day } from "../lib/groupAdmin";
 import { AndroidDayField } from "./AndroidDayField";
 
-type Props = { day: Day; min: Day; max: Day; onChange: (day: Day) => void };
+// `label`: de naam van het veld voor de schermlezer (standaard "Einddatum").
+type Props = { day: Day; min: Day; max: Day; label?: string; onChange: (day: Day) => void };
 
 // WP42 A4: de einddatum van een filmproject op Android. Een veld met de
 // gekozen dag; tikken opent de datumkiezer van Android, met dezelfde eerste

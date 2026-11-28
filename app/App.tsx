@@ -48,7 +48,7 @@ export default function App({ children }: { children: ReactNode }) {
       ) : (
         <StatusScreen error title="De app is verkeerd ingesteld" message={envResult.error} />
       )}
-      {/* WP42 A1: het menu op Android; op iOS en het web niets. */}
+      {/* WP42 A1: het menu op Android; WP48: ook op het web. Op iOS niets. */}
       <ActionMenuHost />
     </SafeAreaProvider>
   );

@@ -364,11 +364,14 @@ export function groupHasSettlements(list: readonly unknown[] | undefined): boole
 
 export type GroupTabKey = "albums" | "films" | "leden" | "geld";
 
-/** De groepstabs: Albums, (Films), Leden, (Geld). */
-export function groupTabs(opts: { hasFilms: boolean; hasSettlements: boolean }): { key: GroupTabKey; title: string }[] {
+/** De groepstabs: Albums, (Films), Leden, (Geld). WP48 besluit 2: Geld bij afrekeningen óf declaraties. */
+export function groupTabs(opts: { hasFilms: boolean; hasSettlements: boolean; hasClaims: boolean }): {
+  key: GroupTabKey;
+  title: string;
+}[] {
   const tabs: { key: GroupTabKey; title: string }[] = [{ key: "albums", title: "Albums" }];
   if (opts.hasFilms) tabs.push({ key: "films", title: "Films" });
   tabs.push({ key: "leden", title: "Leden" });
-  if (opts.hasSettlements) tabs.push({ key: "geld", title: "Geld" });
+  if (opts.hasSettlements || opts.hasClaims) tabs.push({ key: "geld", title: "Geld" });
   return tabs;
 }
