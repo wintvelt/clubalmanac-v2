@@ -464,7 +464,7 @@ Alleen zolang declaraties open staan, kan een lid er een versturen. Zie [WP49](.
 - **Openzetten**: `POST /claims/window` met `X-Clubboek-Secret: <CLAIMS_SECRET>` en body `{ "openUntil": "jjjj-mm-dd" }`. Open tot en met die dag, tot 24:00 Nederlandse tijd; daarna vanzelf dicht. De datum mag vandaag zijn, niet eerder, en hooguit 366 dagen later. Antwoord 200 `{ "v": 1, "ok": true, "window": { "openUntil", "open", "setAt" } }`.
 - **Dichtzetten**: dezelfde route met `{ "openUntil": null }`. Dezelfde stand nog een keer sturen mag (200).
 - **Zonder stand dicht**: is er nooit een stand gezet, dan zijn declaraties dicht. Dat geldt ook na een migratie-reset en op T0: zet ze opnieuw open, nadat `CLAIMS_GROUP_ID` goed staat.
-- **De stand nu**: `GET /claims` geeft hem in het veld `window` (met `open` zoals Convex het nu rekent, ook als de einddatum voorbij is).
+- **De stand nu**: `GET /claims` geeft hem in het veld `window`. Lees `openUntil` als de bron: dat is de bewaarde einddatum, ook als hij voorbij is. `open` is wat Convex op het moment van het verzoek uitrekent.
 - **Een andere `CLAIMS_GROUP_ID`**: zet eerst dicht, dan wisselen. De stand hoort bij de groep; ga je later terug naar de oude groep, dan telt zijn oude stand weer.
 - **Bij dicht**: een lid krijgt bij versturen `CLAIMS_CLOSED`. Intrekken, concepten, besluiten (`POST /claims/decision`) en opruimen gaan door. Geen nieuwe env-vars.
 

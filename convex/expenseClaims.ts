@@ -26,6 +26,7 @@ import {
   parsePurgeRequest,
   parseWindowRequest,
   PURGE_MAX_BODY_BYTES,
+  windowDateProblem,
   SETTLED_STATUSES,
   SUBMIT_WINDOW_MS,
   SUBMITS_PER_DAY,
@@ -480,17 +481,24 @@ const clubbookClaim = v.object({
 
 const iso = (ms: number | null): string | null => (ms === null ? null : new Date(ms).toISOString());
 
-/** WP49 §A3, `<de stand>` voor het clubboek. */
-const clubbookWindow = v.object({
+/**
+ * WP49 fix-cyclus 1, H2: de stand ruw uit de interne functies, `setAt` in ms;
+ * zonder rij `{ openUntil: null, setAt: null }`. Geen `open`: een query volgt
+ * de klok niet (A1.1), dus de route rekent dat uit.
+ */
+const rawWindow = v.object({
   openUntil: v.union(v.string(), v.null()),
-  open: v.boolean(),
-  setAt: v.union(v.string(), v.null()),
+  setAt: v.union(v.number(), v.null()),
 });
 
-/** De stand zoals het clubboek hem ziet; `open` op het moment `now`. Geen rij: dicht. */
-function windowForClubbook(row: WindowState | null, now: number) {
-  if (!row) return { openUntil: null, open: false, setAt: null };
-  return { openUntil: row.openUntil, open: windowIsOpen(row, now), setAt: iso(row.setAt) };
+type RawWindow = { openUntil: string | null; setAt: number | null };
+
+const rawWindowOf = (row: WindowState | null): RawWindow =>
+  row ? { openUntil: row.openUntil, setAt: row.setAt } : { openUntil: null, setAt: null };
+
+/** `<de stand>` (§A3) zoals het clubboek hem ziet; `open` met de klok van de route. */
+function windowForClubbook(raw: RawWindow, now: number) {
+  return { openUntil: raw.openUntil, open: isWindowOpen(raw.openUntil, now), setAt: iso(raw.setAt) };
 }
 
 type Names = Map<Id<"users">, string>;
@@ -557,7 +565,7 @@ export const claimsGroup = internalQuery({
  */
 export const listForClubbook = internalQuery({
   args: { groupId: v.id("groups") },
-  returns: v.union(v.object({ window: clubbookWindow, claims: v.array(clubbookClaim) }), v.null()),
+  returns: v.union(v.object({ window: rawWindow, claims: v.array(clubbookClaim) }), v.null()),
   handler: async (ctx, { groupId }) => {
     if (!(await ctx.db.get(groupId))) return null;
     const rows = await ctx.db
@@ -567,24 +575,29 @@ export const listForClubbook = internalQuery({
     const names: Names = new Map();
     const out = [];
     for (const c of rows) if (c.status !== "draft") out.push(await forClubbook(ctx, c, names));
-    return { window: windowForClubbook(await windowOf(ctx, groupId), Date.now()), claims: out };
+    return { window: rawWindowOf(await windowOf(ctx, groupId)), claims: out };
   },
 });
 
 /**
- * `POST /claims/window` (WP49 §A3, stap 4). De vorm en de datum zijn al
- * gecontroleerd. Eén rij per groep: een bestaande wordt vervangen, ook bij
- * dezelfde stand (A-keuze 6: `setAt` nu).
+ * `POST /claims/window` (WP49 §A3, stap 4). De vorm is al gecontroleerd; de
+ * datum nog een keer, met de klok van de mutation (fix-cyclus 1, H3): is hij
+ * hier al voorbij of buiten de grenzen, dan `invalid` en niets opgeslagen.
+ * `null` mag altijd. Eén rij per groep: een bestaande wordt vervangen, ook
+ * bij dezelfde stand (A-keuze 6: `setAt` nu).
  */
 export const setWindowFromClubbook = internalMutation({
   args: { groupId: v.id("groups"), openUntil: v.union(v.string(), v.null()) },
   returns: v.union(
     v.object({ kind: v.literal("refused") }),
-    v.object({ kind: v.literal("ok"), window: clubbookWindow }),
+    v.object({ kind: v.literal("invalid"), reason: v.string() }),
+    v.object({ kind: v.literal("ok"), window: rawWindow }),
   ),
   handler: async (ctx, { groupId, openUntil }) => {
     if (!(await ctx.db.get(groupId))) return { kind: "refused" as const };
     const now = Date.now();
+    const problem = openUntil === null ? null : windowDateProblem(openUntil, now);
+    if (problem !== null) return { kind: "invalid" as const, reason: `openUntil: ${problem}` };
     const rows = await ctx.db
       .query("claimWindows")
       .withIndex("by_group", (q) => q.eq("groupId", groupId))
@@ -593,7 +606,7 @@ export const setWindowFromClubbook = internalMutation({
     for (const r of extra) await ctx.db.delete(r._id);
     if (first) await ctx.db.patch(first._id, { openUntil, setAt: now });
     else await ctx.db.insert("claimWindows", { groupId, openUntil, setAt: now });
-    return { kind: "ok" as const, window: windowForClubbook({ openUntil, setAt: now }, now) };
+    return { kind: "ok" as const, window: { openUntil, setAt: now } };
   },
 });
 
@@ -785,7 +798,8 @@ export async function getClaimsRoute(ctx: ActionCtx, request: Request): Promise<
   if (!groupId) return refused();
   const list = await ctx.runQuery(internal.expenseClaims.listForClubbook, { groupId });
   if (list === null) return refused();
-  return Response.json({ v: 1, window: list.window, claims: list.claims }, { status: 200 });
+  const window = windowForClubbook(list.window, Date.now());
+  return Response.json({ v: 1, window, claims: list.claims }, { status: 200 });
 }
 
 /** `POST /claims/decision` (§A7): 403, 413, 400 vorm, dan de interne mutation. */
@@ -848,5 +862,7 @@ export async function postWindowRoute(ctx: ActionCtx, request: Request): Promise
     openUntil: parsed.value.openUntil,
   });
   if (result.kind === "refused") return refused();
-  return Response.json({ v: 1, ok: true, window: result.window }, { status: 200 });
+  if (result.kind === "invalid") return invalid(result.reason);
+  const window = windowForClubbook(result.window, Date.now());
+  return Response.json({ v: 1, ok: true, window }, { status: 200 });
 }
