@@ -20,14 +20,17 @@ import {
   DRAFTS_PER_MEMBER,
   isAmount,
   isExpenseDate,
+  isWindowOpen,
   KEPT_PER_MEMBER,
   parseDecisionRequest,
   parsePurgeRequest,
+  parseWindowRequest,
   PURGE_MAX_BODY_BYTES,
   SETTLED_STATUSES,
   SUBMIT_WINDOW_MS,
   SUBMITS_PER_DAY,
   SUBMITTED_PER_MEMBER,
+  WINDOW_MAX_BODY_BYTES,
   WITHDRAWABLE_STATUSES,
   type ClaimStatus,
 } from "./lib/claimShape";
@@ -49,10 +52,17 @@ import {
 // verzoek. Elke route doet zijn werk in één interne functie. Geen publieke
 // functie schrijft een besluit of ruimt op. Deze module logt niets: geen
 // geheim, header of body in een log, antwoord of fout. Geen CORS.
+//
+// WP49 — open en dicht. Spec: docs/work-packages/WP49-declaraties-open-dicht.md
+// (§A2–A9). De stand per groep staat in `claimWindows`; alleen het clubboek
+// zet hem (`POST /claims/window`, lees-geheim). Zonder stand dicht. Versturen
+// (`submitNew`, `submit`) weigert bij dicht met CLAIMS_CLOSED; de rest gaat
+// door. `overview` vertelt een lid of het open is en of hij declaraties heeft.
 
 type ClaimCode =
   | "NOT_MEMBER"
   | "CLAIMS_DISABLED"
+  | "CLAIMS_CLOSED"
   | "WRONG_STATUS"
   | "TITLE_INVALID"
   | "DATE_INVALID"
@@ -80,7 +90,12 @@ async function isMember(ctx: QueryCtx, userId: Id<"users">, groupId: Id<"groups"
  * env-var, is hij leeg of geen groep: CLAIMS_DISABLED (fail-closed).
  */
 function requireClaimsGroup(groupId: Id<"groups">): void {
-  if ((process.env.CLAIMS_GROUP_ID ?? "") !== groupId) refuse("CLAIMS_DISABLED");
+  if (!isClaimsGroup(groupId)) refuse("CLAIMS_DISABLED");
+}
+
+/** Is dit de groep van `CLAIMS_GROUP_ID`? Ontbreekt of leeg: nee. */
+function isClaimsGroup(groupId: Id<"groups">): boolean {
+  return (process.env.CLAIMS_GROUP_ID ?? "") === groupId;
 }
 
 /** Controles 1–3 voor een groep (nieuw concept, listMine). */
@@ -107,6 +122,31 @@ async function requireOwnClaim(
   if (!(await isMember(ctx, user._id, claim.groupId))) refuse("NOT_MEMBER");
   requireClaimsGroup(claim.groupId);
   return claim;
+}
+
+// --- de stand (WP49 §A2) ---------------------------------------------------------------
+
+type WindowState = Pick<Doc<"claimWindows">, "openUntil" | "setAt">;
+
+/** De rij van de stand van een groep, of `null` (dicht). Ten hoogste één. */
+async function windowOf(ctx: QueryCtx, groupId: Id<"groups">): Promise<Doc<"claimWindows"> | null> {
+  return await ctx.db
+    .query("claimWindows")
+    .withIndex("by_group", (q) => q.eq("groupId", groupId))
+    .first();
+}
+
+/** Open volgens de datumregel (§A2); geen rij is dicht (invariant 3). */
+function windowIsOpen(row: WindowState | null, now: number): boolean {
+  return row !== null && isWindowOpen(row.openUntil, now);
+}
+
+/**
+ * §A6: versturen alleen als het open is. Na de controle op de groep (dus
+ * `groupId` is die van `CLAIMS_GROUP_ID`, en alleen zijn stand telt).
+ */
+async function requireClaimsOpen(ctx: QueryCtx, groupId: Id<"groups">, now: number): Promise<void> {
+  if (!windowIsOpen(await windowOf(ctx, groupId), now)) refuse("CLAIMS_CLOSED");
 }
 
 function requireStatus(claim: Doc<"expenseClaims">, allowed: readonly ClaimStatus[]): void {
@@ -222,7 +262,10 @@ async function checkSubmitLimits(
   if (kept.length >= KEPT_PER_MEMBER) refuse("CLAIMS_LIMIT");
 }
 
-/** Een concept verzenden, met de grenzen van `checkSubmitLimits`. */
+/**
+ * Een concept verzenden, met de grenzen van `checkSubmitLimits`. WP49 §A6:
+ * CLAIMS_CLOSED na WRONG_STATUS, vóór de grenzen; het concept blijft staan.
+ */
 export const submit = mutation({
   args: { claimId: v.id("expenseClaims") },
   returns: v.null(),
@@ -230,6 +273,7 @@ export const submit = mutation({
     const claim = await requireOwnClaim(ctx, claimId);
     requireStatus(claim, ["draft"]);
     const now = Date.now();
+    await requireClaimsOpen(ctx, claim.groupId, now);
     await checkSubmitLimits(ctx, claim.memberId, claim.groupId, now);
     await ctx.db.patch(claim._id, { status: "submitted", submittedAt: now, revision: claim.revision + 1 });
     return null;
@@ -240,6 +284,7 @@ export const submit = mutation({
  * WP45b §A3: maken en versturen in één schrijfactie, zonder concept
  * (draft-invariant 3). De controles van `saveDraft` en de grenzen van
  * `submit`; `DRAFT_LIMIT` geldt niet (A1.4). Begint op revision 1 (A1.3).
+ * WP49 §A6: CLAIMS_CLOSED vóór de invoer.
  */
 export const submitNew = mutation({
   args: {
@@ -251,8 +296,9 @@ export const submitNew = mutation({
   returns: v.id("expenseClaims"),
   handler: async (ctx, args) => {
     const user = await requireMemberOfClaimsGroup(ctx, args.groupId);
-    const input = checkDraftInput(args);
     const now = Date.now();
+    await requireClaimsOpen(ctx, args.groupId, now);
+    const input = checkDraftInput(args);
     await checkSubmitLimits(ctx, user._id, args.groupId, now);
     return await ctx.db.insert("expenseClaims", {
       groupId: args.groupId,
@@ -336,7 +382,46 @@ export const isEnabled = query({
   },
 });
 
+/**
+ * WP49 §A5: wat de app over de declaraties van een groep weet. Geen lid of
+ * geen groep: NOT_MEMBER, voor elke groep gelijk (geen orakel, zoals
+ * `isEnabled`). Lid van een andere groep, of `CLAIMS_GROUP_ID` niet bruikbaar:
+ * `null`. Anders de stand (`openUntil` alleen als het open is) en of de
+ * caller hier een declaratie heeft die geen concept is (A1.4).
+ */
+export const overview = query({
+  args: { groupId: v.id("groups") },
+  returns: v.union(
+    v.null(),
+    v.object({ open: v.boolean(), openUntil: v.union(v.string(), v.null()), hasClaims: v.boolean() }),
+  ),
+  handler: async (ctx, { groupId }) => {
+    const user = await requireCurrentUser(ctx);
+    if (!(await isMember(ctx, user._id, groupId))) refuse("NOT_MEMBER");
+    if (!isClaimsGroup(groupId)) return null;
+    const row = await windowOf(ctx, groupId);
+    const open = windowIsOpen(row, Date.now());
+    // Een niet-concept heeft altijd een verzendtijd; een concept heeft null.
+    const own = await ctx.db
+      .query("expenseClaims")
+      .withIndex("by_member_group_and_submittedAt", (q) =>
+        q.eq("memberId", user._id).eq("groupId", groupId).gt("submittedAt", null),
+      )
+      .first();
+    return { open, openUntil: open && row ? row.openUntil : null, hasClaims: own !== null };
+  },
+});
+
 // --- cascade (convex/groups.ts, convex/accountDeletion.ts) ---------------------------------
+
+/** G8 (WP49 §A8): de stand van de groep. */
+export async function deleteWindowOfGroup(ctx: MutationCtx, groupId: Id<"groups">): Promise<void> {
+  const rows = await ctx.db
+    .query("claimWindows")
+    .withIndex("by_group", (q) => q.eq("groupId", groupId))
+    .collect();
+  for (const r of rows) await ctx.db.delete(r._id);
+}
 
 /** G7: alle declaraties van de groep. */
 export async function deleteClaimsOfGroup(ctx: MutationCtx, groupId: Id<"groups">): Promise<void> {
@@ -394,6 +479,19 @@ const clubbookClaim = v.object({
 });
 
 const iso = (ms: number | null): string | null => (ms === null ? null : new Date(ms).toISOString());
+
+/** WP49 §A3, `<de stand>` voor het clubboek. */
+const clubbookWindow = v.object({
+  openUntil: v.union(v.string(), v.null()),
+  open: v.boolean(),
+  setAt: v.union(v.string(), v.null()),
+});
+
+/** De stand zoals het clubboek hem ziet; `open` op het moment `now`. Geen rij: dicht. */
+function windowForClubbook(row: WindowState | null, now: number) {
+  if (!row) return { openUntil: null, open: false, setAt: null };
+  return { openUntil: row.openUntil, open: windowIsOpen(row, now), setAt: iso(row.setAt) };
+}
 
 type Names = Map<Id<"users">, string>;
 
@@ -453,10 +551,13 @@ export const claimsGroup = internalQuery({
   handler: async (ctx, { groupId }) => await claimsGroupOf(ctx, groupId),
 });
 
-/** `GET /claims` (§A6): alles behalve `draft`, oudste verzending eerst. `null`: de groep is weg. */
+/**
+ * `GET /claims` (§A6): alles behalve `draft`, oudste verzending eerst, met de
+ * stand van de groep (WP49 §A4). `null`: de groep is weg.
+ */
 export const listForClubbook = internalQuery({
   args: { groupId: v.id("groups") },
-  returns: v.union(v.array(clubbookClaim), v.null()),
+  returns: v.union(v.object({ window: clubbookWindow, claims: v.array(clubbookClaim) }), v.null()),
   handler: async (ctx, { groupId }) => {
     if (!(await ctx.db.get(groupId))) return null;
     const rows = await ctx.db
@@ -466,7 +567,33 @@ export const listForClubbook = internalQuery({
     const names: Names = new Map();
     const out = [];
     for (const c of rows) if (c.status !== "draft") out.push(await forClubbook(ctx, c, names));
-    return out;
+    return { window: windowForClubbook(await windowOf(ctx, groupId), Date.now()), claims: out };
+  },
+});
+
+/**
+ * `POST /claims/window` (WP49 §A3, stap 4). De vorm en de datum zijn al
+ * gecontroleerd. Eén rij per groep: een bestaande wordt vervangen, ook bij
+ * dezelfde stand (A-keuze 6: `setAt` nu).
+ */
+export const setWindowFromClubbook = internalMutation({
+  args: { groupId: v.id("groups"), openUntil: v.union(v.string(), v.null()) },
+  returns: v.union(
+    v.object({ kind: v.literal("refused") }),
+    v.object({ kind: v.literal("ok"), window: clubbookWindow }),
+  ),
+  handler: async (ctx, { groupId, openUntil }) => {
+    if (!(await ctx.db.get(groupId))) return { kind: "refused" as const };
+    const now = Date.now();
+    const rows = await ctx.db
+      .query("claimWindows")
+      .withIndex("by_group", (q) => q.eq("groupId", groupId))
+      .collect();
+    const [first, ...extra] = rows;
+    for (const r of extra) await ctx.db.delete(r._id);
+    if (first) await ctx.db.patch(first._id, { openUntil, setAt: now });
+    else await ctx.db.insert("claimWindows", { groupId, openUntil, setAt: now });
+    return { kind: "ok" as const, window: windowForClubbook({ openUntil, setAt: now }, now) };
   },
 });
 
@@ -656,9 +783,9 @@ async function readJson(request: Request, maxBytes: number): Promise<Body> {
 export async function getClaimsRoute(ctx: ActionCtx, request: Request): Promise<Response> {
   const groupId = await claimsAccess(ctx, request, "read");
   if (!groupId) return refused();
-  const claims = await ctx.runQuery(internal.expenseClaims.listForClubbook, { groupId });
-  if (claims === null) return refused();
-  return Response.json({ v: 1, claims }, { status: 200 });
+  const list = await ctx.runQuery(internal.expenseClaims.listForClubbook, { groupId });
+  if (list === null) return refused();
+  return Response.json({ v: 1, window: list.window, claims: list.claims }, { status: 200 });
 }
 
 /** `POST /claims/decision` (§A7): 403, 413, 400 vorm, dan de interne mutation. */
@@ -704,4 +831,22 @@ export async function postPurgeRoute(ctx: ActionCtx, request: Request): Promise<
   });
   if (result.kind === "refused") return refused();
   return Response.json({ v: 1, ok: true, deleted: result.deleted, skipped: result.skipped }, { status: 200 });
+}
+
+/** `POST /claims/window` (WP49 §A3): lees-geheim, 413 boven 1 KiB, 400 vorm, dan de interne mutation. */
+export async function postWindowRoute(ctx: ActionCtx, request: Request): Promise<Response> {
+  const groupId = await claimsAccess(ctx, request, "read");
+  if (!groupId) return refused();
+  const body = await readJson(request, WINDOW_MAX_BODY_BYTES);
+  if (body.kind === "too_large") return tooLarge();
+  if (body.kind === "invalid") return invalid("body: geen geldige JSON");
+  const parsed = parseWindowRequest(body.value, Date.now());
+  if (!parsed.ok) return invalid(parsed.reason);
+
+  const result = await ctx.runMutation(internal.expenseClaims.setWindowFromClubbook, {
+    groupId,
+    openUntil: parsed.value.openUntil,
+  });
+  if (result.kind === "refused") return refused();
+  return Response.json({ v: 1, ok: true, window: result.window }, { status: 200 });
 }
