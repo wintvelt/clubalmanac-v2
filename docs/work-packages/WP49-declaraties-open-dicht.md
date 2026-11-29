@@ -191,3 +191,13 @@ Na audit (geen blocker, 1 should-fix) en red-team (geen gat, 2 zou, 1 nice) op `
 - **H5. Geen andere schrijfweg** (audit 3): een statische test dat `claimWindows` alleen in `expenseClaims.ts`, `schema.ts` en `monitoring.ts` (en `migration.ts` via de lijst) voorkomt.
 - **H6. Ongeldige rij is dicht** (red-team 3): `isWindowOpen` geeft dicht bij een `openUntil` die geen geldige datum is.
 - §A10: "ongewijzigd bij dicht" voor `isEnabled` staat in `closed.test.ts` (audit 6).
+
+**A (2026-11-29) op fix-cyclus 1:**
+
+- **H1.** Dezelfde stand opnieuw: de rij krijgt de nieuwe `setAt`, en `GET /claims` toont die (ISO).
+- **H2.** De interne query van `GET /claims` (`listForClubbook`) geeft de stand ruw: `window` is precies `{ openUntil, setAt }`, met `setAt` in ms, of `{ openUntil: null, setAt: null }` zonder rij. Geen `open`. De route rekent `open` uit met haar eigen klok en zet `setAt` om naar ISO; wat het clubboek ziet (§A3, §A4) blijft gelijk. Getest op de vorm van de interne query; het verschil in klok zelf is in convex-test niet te zien.
+- **H3.** De interne mutation (`setWindowFromClubbook`) houdt zich aan dezelfde datumregels als §A3 (een echte datum, niet vóór vandaag in Nederland, hooguit 366 dagen erna), met haar eigen klok. Haalt de datum dat niet: `{ kind: "invalid" }`, er wordt niets opgeslagen, en de route geeft 400. `null` mag altijd.
+- **H4.** Een verwijderde groep: `{ kind: "refused" }`, niets opgeslagen (de route: 403).
+- **H5.** `claimWindows` komt in `convex/` (zonder `_generated` en commentaar) alleen voor in `expenseClaims.ts`, `schema.ts`, `monitoring.ts` en eventueel `migration.ts`.
+- **H6.** `isWindowOpen` is dicht bij een `openUntil` die geen echte datum `jjjj-mm-dd` is (bv. `"9999"`, `"2027-02-30"`, `""`). Zo'n rij (drift) geeft overal dicht: `open` false in `GET /claims`, `overview` dicht, versturen `CLAIMS_CLOSED`.
+- Tests: `window.test.ts` (H1–H4, H6), `inventory.test.ts` (H5). H1, H4 en H5 zijn al groen (de impl doet het); H2, H3 en H6 zijn rood.

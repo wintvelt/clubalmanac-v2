@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
+import { internal } from "../../convex/_generated/api";
+import { isWindowOpen } from "../../convex/lib/claimShape";
 import {
   as,
+  claimsApi,
   configureClaims,
+  expectCode,
+  newClaimInput,
   FIXED_NOW,
   FORBIDDEN_BODY,
   getClaims,
@@ -385,5 +390,121 @@ describe("§A4: GET /claims krijgt het veld window", () => {
     const { body } = await read(await getClaims(t));
     expect((body.claims as R[]).map((c) => c.id)).toEqual([id]);
     expect(body.window).toMatchObject({ openUntil: OPEN_UNTIL, open: true });
+  });
+});
+
+// --- fix-cyclus 1 (H1–H4, H6) ---------------------------------------------------------
+
+describe("H1: dezelfde stand opnieuw ververst setAt in de rij en in GET /claims", () => {
+  it("de rij en GET /claims tonen de nieuwe setAt", async () => {
+    const t = newT();
+    await seedWorld(t, { windows: false });
+    await setOk(t, "2026-12-15");
+    const later = FIXED_NOW + 2 * 3_600_000;
+    vi.setSystemTime(later);
+    await setOk(t, "2026-12-15");
+    const rows = await windowRows(t);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ openUntil: "2026-12-15", setAt: later });
+    expect(await windowFromGet(t)).toEqual({ openUntil: "2026-12-15", open: true, setAt: iso(later) });
+  });
+});
+
+describe("H2: de interne query geeft de ruwe stand; de route rekent open uit", () => {
+  it("listForClubbook: window is precies { openUntil, setAt } (ms), zonder open", async () => {
+    const t = newT();
+    const w = await seedWorld(t, { windows: false });
+    await setWindow(t, w.groups.club, "2026-11-20");
+    const out = (await t.query(internal.expenseClaims.listForClubbook, { groupId: w.groups.club })) as R;
+    expect(out.window).toEqual({ openUntil: "2026-11-20", setAt: FIXED_NOW });
+  });
+
+  it("listForClubbook zonder stand: window { openUntil: null, setAt: null }", async () => {
+    const t = newT();
+    const w = await seedWorld(t, { windows: false });
+    const out = (await t.query(internal.expenseClaims.listForClubbook, { groupId: w.groups.club })) as R;
+    expect(out.window).toEqual({ openUntil: null, setAt: null });
+  });
+
+  it("de route geeft nog steeds { openUntil, open, setAt } met setAt in ISO", async () => {
+    const t = newT();
+    const w = await seedWorld(t, { windows: false });
+    await setWindow(t, w.groups.club, TODAY);
+    expect(await windowFromGet(t)).toEqual({ openUntil: TODAY, open: true, setAt: iso(FIXED_NOW) });
+  });
+});
+
+describe("H3: de interne mutation controleert de datum met zijn eigen klok", () => {
+  const setDirect = (t: T, groupId: string, openUntil: string | null) =>
+    t.mutation(internal.expenseClaims.setWindowFromClubbook, {
+      groupId: groupId as never,
+      openUntil,
+    }) as Promise<R>;
+
+  it("een datum die bij de mutation al voorbij is: invalid, niets opgeslagen", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    const before = await windowSnapshot(t);
+    // De route las nog 27 november; de mutation loopt net na middernacht in Nederland.
+    vi.setSystemTime(Date.UTC(2026, 10, 27, 23, 0, 0, 0));
+    const out = await setDirect(t, w.groups.club, TODAY);
+    expect(out.kind).toBe("invalid");
+    expect(await windowSnapshot(t)).toEqual(before);
+  });
+
+  it("ook een datum ver voorbij de bovengrens of geen echte datum: invalid, niets opgeslagen", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    const before = await windowSnapshot(t);
+    for (const d of ["2027-11-29", "2027-02-30", "9999", ""]) {
+      expect((await setDirect(t, w.groups.club, d)).kind, d).toBe("invalid");
+    }
+    expect(await windowSnapshot(t)).toEqual(before);
+  });
+
+  it("vandaag en null: ok, en opgeslagen", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    expect((await setDirect(t, w.groups.club, TODAY)).kind).toBe("ok");
+    expect((await windowRows(t)).find((r) => r.groupId === w.groups.club)!.openUntil).toBe(TODAY);
+    expect((await setDirect(t, w.groups.club, null)).kind).toBe("ok");
+    expect((await windowRows(t)).find((r) => r.groupId === w.groups.club)!.openUntil).toBeNull();
+  });
+
+  it("H4: een verwijderde groep: refused, niets opgeslagen", async () => {
+    const t = newT();
+    const w = await seedWorld(t, { windows: false });
+    await t.run(async (ctx) => {
+      await ctx.db.delete(w.groups.club);
+    });
+    for (const d of ["2026-12-15", null]) {
+      expect((await setDirect(t, w.groups.club, d)).kind).toBe("refused");
+    }
+    expect(await windowRows(t)).toEqual([]);
+  });
+});
+
+describe("H6: een rij met een ongeldige openUntil is dicht", () => {
+  it("isWindowOpen: geen echte datum jjjj-mm-dd is dicht, ook als hij 'later' sorteert", () => {
+    for (const bad of ["9999", "2027-02-30", "2026-13-01", "abc", "", " 2026-12-15", "2026-12-15T00:00", "2026-12-5"]) {
+      expect(isWindowOpen(bad, FIXED_NOW), JSON.stringify(bad)).toBe(false);
+    }
+    expect(isWindowOpen("2026-12-15", FIXED_NOW)).toBe(true);
+    expect(isWindowOpen(TODAY, FIXED_NOW)).toBe(true);
+    expect(isWindowOpen("2026-11-26", FIXED_NOW)).toBe(false);
+    expect(isWindowOpen(null, FIXED_NOW)).toBe(false);
+  });
+
+  it("zo'n rij (drift) in de database: GET /claims open false, overview dicht, versturen CLAIMS_CLOSED", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    await setWindow(t, w.groups.club, "9999");
+    expect(await windowFromGet(t)).toMatchObject({ open: false });
+    expect(await as.alice(t).query(claimsApi.overview, { groupId: w.groups.club })).toEqual({
+      open: false,
+      openUntil: null,
+      hasClaims: false,
+    });
+    await expectCode(as.alice(t).mutation(claimsApi.submitNew, newClaimInput(w.groups.club)), "CLAIMS_CLOSED");
   });
 });

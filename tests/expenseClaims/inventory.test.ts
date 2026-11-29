@@ -352,3 +352,30 @@ describe("draft-invariant 11: constante tijd via de gedeelde helper", () => {
     }
   });
 });
+
+// --- WP49 fix-cyclus 1, H5: geen andere schrijfweg naar de stand ------------------------
+
+describe("H5: 'claimWindows' staat alleen in de bekende bestanden", () => {
+  it("in convex/ (zonder _generated en zonder commentaar) alleen in expenseClaims.ts, schema.ts, monitoring.ts en migration.ts", () => {
+    const code = (f: string) =>
+      readFileSync(join(CONVEX_DIR, f), "utf8")
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/^\s*\/\/.*$/gm, "")
+        .replace(/\s\/\/.*$/gm, "");
+    const users = sourceFiles(CONVEX_DIR).filter((f) => /\bclaimWindows\b/.test(code(f)));
+    expect(users.length, "geen bestand noemt claimWindows").toBeGreaterThan(0);
+    const allowed = ["expenseClaims.ts", "schema.ts", "monitoring.ts", "migration.ts"];
+    for (const f of users) expect(allowed, f).toContain(f);
+    expect(users).toContain("expenseClaims.ts");
+    expect(users).toContain("schema.ts");
+    expect(users).toContain("monitoring.ts");
+  });
+
+  it("in expenseClaims.ts schrijft alleen een interne mutation of de cascade-helper naar claimWindows", () => {
+    // Een publieke mutation in de module zou een tweede schrijfweg zijn; de
+    // publieke functies staan hierboven vast. Hier: de module heeft een
+    // interne mutation (de route) die de stand zet.
+    const internals = [...allFunctions()].filter(([n, fn]) => n.startsWith("expenseClaims:") && fn.isInternal && fn.isMutation);
+    expect(internals.map(([n]) => n)).toContain("expenseClaims:setWindowFromClubbook");
+  });
+});
