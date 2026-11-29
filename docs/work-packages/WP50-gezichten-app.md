@@ -237,6 +237,15 @@ De oude app had geen gezichtsherkenning, geen personen en geen tags (gezocht in 
 - **C7. Het web.** Advies: helemaal weg, ook "Op deze foto" en de rij in Profiel. De webapp is een terugval, heeft geen menu's (WP35), en elk extra scherm met namen is een extra plek om te bewaken.
 - **C8. Filmpjes.** Advies: geen gezichtsopties bij een filmpje, ook niet "Dit ben ik…" zonder gezicht. De service kijkt er nooit naar (WP43 invariant 19), dus het zou alleen met de hand werken, en dan ongemerkt in "Foto's met …" verschijnen.
 
+### Besluiten na A (Wouter, 2026-11-29)
+
+- **C1, C2, C5, C6, C8:** volgens het advies van A.
+- **C3:** eerst een klein backend-WP in een eigen branch (**WP51**, via de sessie van WP43): `photosOf` met een optionele groep en de foto-vorm per foto, `clusters` met de stand en `hasFormats` per gezicht. B van WP50 begint pas na de merge van WP51.
+- **C4:** de sleutel als emoji in het menu: "Wie staat erop… 🔑". Dat die er anders uitziet dan de gele sleutel elders, is goed (Wouter). In de kop van de stap de gewone sleutel (`founderKey`).
+- **C7:** niets van gezichtsherkenning in de webapp, ook niet "Op deze foto" of de rij in Profiel. Misschien later in een bredere ronde voor de webapp.
+- **Mockup:** scherm 4 (beide menu-items tegelijk) en scherm 9 (filter in Mijn foto's) gelden niet; A4 en besluit 5 gaan voor.
+- Het toestemmingsscherm zegt dat de app je pas herkent nadat je jezelf een paar keer aanwees (gate-punt).
+
 ### Testcontract (A)
 
 > Namen en vormen zijn A-keuzes; het hoe is aan B. Alles puur, zonder React of native modules, in **`app/src/lib/faces.ts`**. Id's zijn gewone strings, zoals in `lib/photoActions.ts`.
