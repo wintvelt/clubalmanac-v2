@@ -16,6 +16,7 @@ import { INFO_SENDER, sendMailjetMessage } from "./lib/mailjet";
 import { accountDeletionClerkFailedTemplate } from "./lib/emailTemplates";
 import { clerkSubjectHash } from "./lib/accountState";
 import { detachProjectsFromAlbum, removeOriginalsOfOwner } from "./lib/filmOriginals";
+import { deleteClaimsOfMember } from "./expenseClaims";
 import { removeFacesOfAccount } from "./lib/faceCascade";
 
 // WP29 — account verwijderen. Spec: docs/work-packages/WP29-account-verwijderen.md
@@ -192,7 +193,7 @@ const profilePhase: Phase = async (ctx, user) => {
 };
 
 /**
- * WP43 U19 (invariant 17): zijn toestemming, alle beslissingen over hem (ook
+ * WP43 U20 (invariant 17): zijn toestemming, alle beslissingen over hem (ook
  * die een oprichter nam) en de koppeling en kenmerken van zijn gezichten. Zijn
  * gezichten op andermans foto's blijven als plek zonder lid. Beslissingen die
  * hij als oprichter nam, blijven: er staat geen verwijzing naar hem in.
@@ -253,6 +254,13 @@ const originalsPhase: Phase = async (ctx, user) => {
   for (const r of requests) await ctx.db.delete(r._id);
   return hadOriginals || requests.length > 0;
 };
+
+/**
+ * WP45 besluit 4 (U19): al zijn declaraties, elke status en elke groep, ook
+ * verzonden en in een groep die hij eerder verliet. Wat het clubboek al
+ * boekte, blijft daar. Vóór de lidmaatschappen, zodat M6 niets meer heeft.
+ */
+const claimsPhase: Phase = async (ctx, user) => await deleteClaimsOfMember(ctx, user._id, ROWS_PER_STEP);
 
 /** U8: één lidmaatschap per stap, met de M1/M2/M3-cascade (internalRemoveMember). */
 const membershipsPhase: Phase = async (ctx, user) => {
@@ -452,6 +460,7 @@ const PHASES: Phase[] = [
   photosPhase,
   reservationsPhase,
   originalsPhase,
+  claimsPhase,
   membershipsPhase,
   foundedGroupsPhase,
   albumsPhase,

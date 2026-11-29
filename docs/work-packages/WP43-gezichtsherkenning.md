@@ -321,7 +321,7 @@ Publiek, in `convex/faces.ts`. Weigeringen zijn een ConvexError met een code.
 
 **Toestemming:**
 - `faces.myConsent()`: `boolean`.
-- `faces.setConsent({ on: boolean })`: alleen voor de caller zelf; er is geen argument voor een ander lid. Uitzetten wist meteen (A10, U19).
+- `faces.setConsent({ on: boolean })`: alleen voor de caller zelf; er is geen argument voor een ander lid. Uitzetten wist meteen (A10, U20).
 - **Aanzetten terwijl het wissen nog loopt** (A-keuze 17): weigering `CONSENT_WIPING`. Er verandert niets; zodra het wissen klaar is, lukt het. Zo komt er van vóór het uitzetten niets terug: geen toewijzing, geen gezicht met zijn id, geen referentie. `myConsent` is in die tijd `false`.
 
 **Met de hand:**
@@ -378,8 +378,8 @@ Voor de steekproef (gate-stap 1) een script in `scripts/`. Het schrijft *groot* 
 
 - **P12** (foto weg, elke route via `internalRemovePhoto`): `faces`, `faceScans` en `photoPeople` van die foto gaan mee, in dezelfde transactie. Daarna wijst niets meer naar de foto.
 - **P8 erbij** (draaien of spiegelen): de foto moet opnieuw verwerkt worden, want de stand verandert. Beslissingen met de hand blijven. De oude gezichten blijven zichtbaar tot het nieuwe resultaat er is; hun plek is in ruwe pixels, dus die klopt nog. Terugdraaien naar de verwerkte stand haalt alleen de reden "gedraaid" weg: staat de foto om een andere reden nog open (een nieuwe ronde), dan blijft hij open.
-- **U19** (account weg, WP29): zijn toestemming, zijn beslissingen (ook die een oprichter over hem nam), en de koppeling en kenmerken van zijn gezichten. Zijn gezichten op andermans foto's blijven als plek zonder lid en zonder kenmerken. Beslissingen die hij als oprichter over anderen nam, blijven: er staat geen verwijzing naar hem in.
-- **FC1** (nieuw, toestemming uit): als U19, maar het account blijft. Meteen onzichtbaar. Weg in dezelfde transactie, of in stappen die direct gepland worden; tot die klaar zijn, weigert `setConsent({ on: true })` (A8). Zet hij later weer aan, dan begint hij zonder referenties. Zijn vroegere gezichten komen niet in een groepje (geen eerste verwerking).
+- **U20** (account weg, WP29): zijn toestemming, zijn beslissingen (ook die een oprichter over hem nam), en de koppeling en kenmerken van zijn gezichten. Zijn gezichten op andermans foto's blijven als plek zonder lid en zonder kenmerken. Beslissingen die hij als oprichter over anderen nam, blijven: er staat geen verwijzing naar hem in.
+- **FC1** (nieuw, toestemming uit): als U20, maar het account blijft. Meteen onzichtbaar. Weg in dezelfde transactie, of in stappen die direct gepland worden; tot die klaar zijn, weigert `setConsent({ on: true })` (A8). Zet hij later weer aan, dan begint hij zonder referenties. Zijn vroegere gezichten komen niet in een groepje (geen eerste verwerking).
 - **FC2** (nieuw, cron elk uur `"faces forget"` → `internal.faces.forgetExpired`): wist de kenmerken van elk gezicht zonder lid waarvan de 30 dagen voorbij zijn; het kader blijft, zonder groepje. Ruimt ook runs ouder dan 14 dagen op. Een gezicht met een lid raakt hij niet.
 - **Kring (A4.4):** een foto in een album van een nieuwe groep, langs elk pad dat een publicatie maakt (`albums.addPhoto`; `placeInAlbum` bij een herhaalde upload of een herhaald filmpje; een nieuwe upload in een album krijgt de groep bij zijn eerste verwerking), of een nieuw lid in een groep (uitnodiging aanvaard) zet een nieuwe beoordeling in Convex in gang voor die groep. Geen ronde langs de service (besluit 15).
 - **Bewust niets:**
@@ -503,7 +503,7 @@ Toestemmingslijst:
   - het indelen en de groepjes (A4);
   - `forgetExpired` (FC2), met de cron `"faces forget"` elk uur in `convex/crons.ts`.
 - `convex/http.ts`: de vijf routes van A7. Het geheim vergeleken met `lib/constantTime.ts`.
-- `internalRemovePhoto` (P12), `photos.rotate` (P8), `accountDeletion` (U19), de kring bij `albums.addPhoto` en een nieuw lid (A10), `MONITORED_FKS` en `collectDriftLines` (A11).
+- `internalRemovePhoto` (P12), `photos.rotate` (P8), `accountDeletion` (U20), de kring bij `albums.addPhoto` en een nieuw lid (A10), `MONITORED_FKS` en `collectDriftLines` (A11).
 
 **Service, in `services/faces/`:**
 - `Containerfile`, met de modellen op hash (A2);
@@ -531,7 +531,7 @@ Toestemmingslijst:
   - stoppen;
   - verhuizen naar laptop, AWS of Cloudflare.
 - Een sectie in `external-services.md`: `FACES_SECRET` (64 hex-tekens, per deployment een eigen waarde) en de geteste versie van Apple `container`.
-- De rijen P12, P8, U19, FC1, FC2 in `cascade-matrix.md`.
+- De rijen P12, P8, U20, FC1, FC2 in `cascade-matrix.md`.
 
 ### A18. Waar de RED tests staan
 

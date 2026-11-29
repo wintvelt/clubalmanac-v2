@@ -104,3 +104,14 @@ export function settlementTablePath(groupId: string, settlementId: string): stri
 export function participantPath(groupId: string, settlementId: string, name: string): string {
   return `${settlementPath(groupId, settlementId)}/deelnemer/${encodeURIComponent(name)}`;
 }
+
+// WP48 §A6: Nieuwe declaratie modaal in de Home-stack, zoals Nieuw album; één
+// declaratie onder de groep, terug naar Geld. Niet onder `geld/`: daar staat
+// de dynamische route van een afrekening.
+export function newClaimPath(groupId: string): string {
+  return `${groupPath(groupId)}/nieuwe-declaratie`;
+}
+
+export function claimPath(groupId: string, claimId: string): string {
+  return `${groupPath(groupId)}/declaratie/${encodeURIComponent(claimId)}`;
+}

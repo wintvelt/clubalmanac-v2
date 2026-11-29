@@ -143,17 +143,31 @@ Besluit Wouter 2026-11-15: niemand gebruikt de oude webapp. Volgorde: eerst de o
 
 **App 2.0.1** (iPad liggend met zijkolom, naam "Clubalmanac", Engelse teksten) vrijgegeven in de App Store op 2026-11-22.
 
+**App 2.0.2** (filmpjes, toevoegscherm, selectiebalk, Geld, filmproject) vrijgegeven in de App Store op 2026-11-27.
+
 [WP37](./work-packages/WP37-filmpjes-in-albums.md) ✅ 2026-11-22: filmpjes in albums (hooguit 3 minuten), op de iPhone verkleind naar 1080p, opslag in Cloudflare R2, met poster, duur en plek op de kaart, ook in de webapp. Audit en red-team verwerkt. Gate op een iPhone 15 Pro tegen dev met echte R2: verkleinen, tonen, afspelen, geluid, kaart, doorgaan na een app-switch, eerste tik op Uploaden. Live met app 2.0.2. R2 op prod staat sinds 2026-11-25 (beide buckets, token `clubalmanac-prod`, env-vars, checks schoon), met backup van R2 (eerste run groen) en een budget alert van $10.
 
 [WP39](./work-packages/WP39-toevoegscherm.md) ✅ 2026-11-22: toevoegscherm voor foto's en filmpjes: raster met omslagen, keuze aanvullen en inkorten, albumkiezer met het laatst gekozen album, "Stoppen" met teller bij het ophalen uit iCloud, grijze uit-knoppen in de hele app. Drie gate-rondes op de iPhone. Live met app 2.0.2.
 
 [WP40](./work-packages/WP40-selectiebalk.md) ✅ 2026-11-22: selectiebalk in album en Mijn foto's: slanke balk op de plek van de tabbalk, Annuleren en het aantal in de kop, omslag ingeklapt, met subtiele animaties (wissel onderin, vinkje met veer, zachte titel). Drie gate-rondes op de iPhone. Live met app 2.0.2.
 
-[WP38](./work-packages/WP38-filmproject-originelen.md) ✅ 2026-11-25: filmproject per groep. De oprichter start een project met een titel en einddatum; van elk nieuw filmpje in de groep gaat het origineel (volle kwaliteit, met gps) mee naar een eigen R2-bucket, op de iPhone op de achtergrond, ook met het scherm op slot. Downloaden, sluiten en wijzigen door de oprichter, ook in de webapp. 38a staat op prod; 38b en 38c gaan live met app 2.0.2, met de backend van besluit 27 (Wouter deployt). Geen filmproject openen op prod vóór 2.0.2.
+[WP38](./work-packages/WP38-filmproject-originelen.md) ✅ 2026-11-25: filmproject per groep. De oprichter start een project met een titel en einddatum; van elk nieuw filmpje in de groep gaat het origineel (volle kwaliteit, met gps) mee naar een eigen R2-bucket, op de iPhone op de achtergrond, ook met het scherm op slot. Downloaden, sluiten en wijzigen door de oprichter, ook in de webapp. 38a staat op prod; 38b en 38c live met app 2.0.2, met de backend van besluit 27 (Wouter deployt).
 
 [WP41c](./work-packages/WP41-financieel.md) ✅ 2026-11-25: foto bij een afrekening uit het clubboek, via het beveiligde beeldpad. Live op prod en in de webapp; in de iPhone-app met 2.0.2.
 
+[WP45](./work-packages/WP45-declaraties.md) ✅ 2026-11-27: declaraties, backend. Een lid meldt een voorschot; het clubboek haalt op, besluit en ruimt op via `/claims`, met eigen geheimen en rotatie. Gate op dev; prod na merge, met de `CLAIMS_*`-env-vars. Schermen en de kant van het clubboek volgen.
+
+[WP45b](./work-packages/WP45b-declaraties-app-backend.md) en [WP48](./work-packages/WP48-declaraties-app.md) ✅ 2026-11-29: declaraties in de app. Onder Geld de subtabs Declaraties en Afrekeningen; versturen in één stap, status live, intrekken. Gate op dev. Prod: eerst de backend, dan een app-release; daarna de kant van het clubboek.
+
 [WP42a](./work-packages/WP42-android.md) ✅ 2026-11-26: Android-app (`com.clubalmanac.app`) via de interne testtrack van Google Play, organisatie-account Inc. Management B.V. Alles wat de iPhone-app kan behalve filmpjes toevoegen en originelen insturen; menu's, terugknop en datumkiezer van Android; Google Maps (eigen Cloud-project, ook donker); de plaats van foto's vanaf Android 15. Build 5 (2.0.2) staat voor de testers; het eerste lid is binnen op Android 17. 42b (filmpjes) en 42c (originelen) volgen.
+
+[WP42b](./work-packages/WP42-android.md) ✅ 2026-11-27: filmpjes toevoegen op Android. De app verkleint op de telefoon zoals op de iPhone (H.264, hooguit 1920 en 30 fps, HDR naar SDR, geen metadata) met Media3 in de eigen module `clubalmanac-video`; datum en plaats komen mee. Zonder originelen insturen (42c). Ook iOS krijgt de nieuwe teksten voor te lang en te groot (volgende TestFlight). Build 6 (2.0.2) staat voor de testers; echte camerafilmpjes, warmte en wegklikken melden zij.
+
+[WP42c](./work-packages/WP42-android.md) ✅ 2026-11-27: originelen insturen op Android. Een eigen uploader in Kotlin (WorkManager, zonder vaste melding) stuurt het origineel per deel op de achtergrond, ook na wegvegen, herstart en update; "Alleen via wifi" geldt. Trage verbinding wordt "Later opnieuw", openen zet een hangend deel meteen in gang. Buildnummer bij Info (ook iOS, volgende TestFlight). Build 7 (2.0.2) staat voor de testers; Samsung-batterijbeheer, traag netwerk en plaats op Android 11–14 melden zij. Android is daarmee gelijk met de iPhone-app.
+
+[WP46](./work-packages/WP46-foto-detail-schermvullend.md) ✅ 2026-11-27: foto-detail schermvullend op de telefoon: liggend meteen, rechtop na een tik, vegen blijft werken, Acties met één tik terug; filmpjes houden de gewone speler (besluit 7). iPad en webapp ongewijzigd. Gate op de iPhone (dev-build 98); in de iPhone-app met 2.0.3.
+
+[WP47](./work-packages/WP47-versielabel.md) ✅ 2026-11-27: versielabel in Info: "Versie 2.0.3 (n)", met "dev" (tegen Convex dev) en "TestFlight" (StoreKit `AppTransaction`, alleen op een echt toestel zonder provisioning-bestand, geverifieerd en sandbox). Dev-builds tonen er een diagnose-regel onder. Gate op de iPhone (dev-build 100); in de iPhone-app met 2.0.3.
 
 ## Fase 5: Lancering — hard cutover — open
 

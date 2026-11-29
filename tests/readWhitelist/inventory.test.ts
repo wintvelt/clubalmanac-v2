@@ -38,6 +38,12 @@ const EXPECTED_PUBLIC_QUERIES = [
   // WP17d A-invariant 1: de kaart van een album (A-keuze 1: afgerond voor anderen).
   "albums:listLocations",
   "albums:listPhotos",
+  // WP45 §A2, §A10: de eigen declaraties in een groep; alleen het lid zelf,
+  // anders NOT_MEMBER of CLAIMS_DISABLED (tests/expenseClaims/member.test.ts).
+  // WP45b §A2: of de caller in deze groep kan declareren (boolean); leden,
+  // anders NOT_MEMBER (tests/expenseClaims/isEnabled.test.ts).
+  "expenseClaims:isEnabled",
+  "expenseClaims:listMine",
   // WP43 §A8, §A16: toestemming van de caller, de gezichten en leden op een
   // foto, de foto's van een lid (alleen met toegang en gedeelde groep), de
   // leden met toestemming van een groep, en de groepjes (alleen de oprichter,

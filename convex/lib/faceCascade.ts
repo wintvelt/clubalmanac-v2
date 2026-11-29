@@ -3,7 +3,7 @@ import type { Id } from "../_generated/dataModel";
 import { internal } from "../_generated/api";
 
 // WP43 §A10 — de cascades van gezichtsherkenning op andere modules: foto weg
-// (P12), draaien (P8), account weg en toestemming uit (U19, FC1), en de kring
+// (P12), draaien (P8), account weg en toestemming uit (U20, FC1), en de kring
 // (A4.4: een foto in een album van een nieuwe groep, een nieuw lid). Apart in
 // lib/ zodat photos.ts, albums.ts, invites.ts en accountDeletion.ts het
 // kunnen gebruiken zonder convex/faces.ts te importeren. Het indelen zelf
@@ -136,7 +136,7 @@ export async function afterJoin(ctx: MutationCtx, userId: Id<"users">, groupId: 
 }
 
 /**
- * FC1 en U19: alle beslissingen over het lid (ook die van een oprichter) en
+ * FC1 en U20: alle beslissingen over het lid (ook die van een oprichter) en
  * de koppeling en kenmerken van zijn gezichten. De gezichten blijven als plek
  * zonder lid. De toestemmingsrij zelf regelt de aanroeper (FC1: hij staat op
  * `wiping` tot dit klaar is). Hooguit `limit` rijen per soort; geeft terug of
@@ -180,7 +180,7 @@ export async function wipeFacesOfUser(ctx: MutationCtx, userId: Id<"users">, lim
   return decisions.length === limit || faces.length === limit;
 }
 
-/** U19: de toestemmingsrij(en) en alles van FC1. Geeft terug of er iets weg is gehaald. */
+/** U20: de toestemmingsrij(en) en alles van FC1. Geeft terug of er iets weg is gehaald. */
 export async function removeFacesOfAccount(ctx: MutationCtx, userId: Id<"users">, limit: number): Promise<boolean> {
   const consents = await ctx.db
     .query("faceConsents")

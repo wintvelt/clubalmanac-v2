@@ -36,7 +36,7 @@ import {
 //   P12, invariant 16: foto weg (elke route via internalRemovePhoto) → zijn
 //   gezichten, verwerking en beslissingen weg; daarna wijst niets naar de foto.
 //   P8, invariant 16: draaien of spiegelen → opnieuw verwerken.
-//   U19, invariant 17: account weg → toestemming, beslissingen over hem,
+//   U20, invariant 17: account weg → toestemming, beslissingen over hem,
 //   koppeling en kenmerken van zijn gezichten weg.
 
 useFacesEnv();
@@ -121,7 +121,7 @@ describe("P8: draaien of spiegelen", () => {
   });
 });
 
-describe("U19: account weg", () => {
+describe("U20: account weg", () => {
   it("van een lid met toestemming: nergens in WP43 nog een verwijzing of kenmerk van hem", async () => {
     const t = newT();
     const w = await seedWorld(t);

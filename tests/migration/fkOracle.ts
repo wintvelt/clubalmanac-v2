@@ -74,7 +74,7 @@ export const MONITORED_FK_ORACLE: FkOracleEntry[] = [
   // WP41 §A9: de afrekeningen uit het clubboek. Groep weg haalt ze mee (G6),
   // dus een losse verwijzing is drift.
   { table: "settlements", field: "groupId", target: "groups", required: true },
-  // WP43 §A6, §A11: gezichtsherkenning. Foto weg (P12) en account weg (U19)
+  // WP43 §A6, §A11: gezichtsherkenning. Foto weg (P12) en account weg (U20)
   // halen ze mee, dus een losse verwijzing is drift. `faces.userId` is
   // optioneel: een gezicht zonder lid is een plek zonder toewijzing.
   // `faceRuns` heeft geen verwijzing en staat er dus niet in.
@@ -88,6 +88,11 @@ export const MONITORED_FK_ORACLE: FkOracleEntry[] = [
   { table: "faceEmbeddings", field: "faceId", target: "faces", required: true },
   // WP43 heraudit fix-cyclus 2: de planning per lid, los van faceConsents.
   { table: "faceJobs", field: "userId", target: "users", required: true },
+  // WP45 §A11: de declaraties. Groep weg (G7) en account weg (U19) halen ze
+  // mee, dus een losse verwijzing is drift. Uit de groep gaan laat verzonden
+  // declaraties staan; de gebruiker bestaat dan nog.
+  { table: "expenseClaims", field: "groupId", target: "groups", required: true },
+  { table: "expenseClaims", field: "memberId", target: "users", required: true },
 ];
 
 /**
@@ -119,6 +124,7 @@ export const MONITORED_TABLE_ORACLE: string[] = [
   "photoPeople",
   "faceEmbeddings",
   "faceJobs",
+  "expenseClaims",
 ];
 
 /**
@@ -127,6 +133,7 @@ export const MONITORED_TABLE_ORACLE: string[] = [
  * WP38: filmprojecten en inzendingen bestonden niet in v1.
  * WP41: afrekeningen komen uit het clubboek, niet uit v1.
  * WP43: gezichten, toestemming en beslissingen bestonden niet in v1.
+ * WP45: declaraties bestonden niet in v1.
  */
 export const NOT_LOADED_BY_IMPORT = [
   "uploadIdempotency",
@@ -141,6 +148,7 @@ export const NOT_LOADED_BY_IMPORT = [
   "faceEmbeddings",
   "faceJobs",
   "faceJobs",
+  "expenseClaims",
 ];
 
 /** De FK's op tabellen die de import wél vult. */
