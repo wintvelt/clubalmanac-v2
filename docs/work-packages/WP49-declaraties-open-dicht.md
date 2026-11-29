@@ -179,3 +179,15 @@ Gekozen: `isEnabled` blijft precies zoals WP45b §A2 (ook bij dicht `true` voor 
 Geen. A1.10 (de app op `main` toont tot de app-WP "Nieuwe declaratie" ook als het dicht is) raakt geen lid, want WP48 is nog niet uitgebracht. Wordt WP48 toch eerder uitgebracht, dan eerst de app-WP.
 
 **Regie (2026-11-29):** A-keuzes 1–12 aanvaard. `isEnabled` blijft tot de app-WP; daarna haalt een kleine backend-WP hem weg.
+
+## Fix-cyclus 1 (regie, 2026-11-29)
+
+Na audit (geen blocker, 1 should-fix) en red-team (geen gat, 2 zou, 1 nice) op `354d32b`. A legt vast, B bouwt.
+
+- **H1. `setAt` opgeslagen** (audit 1): dezelfde stand opnieuw sturen ververst `setAt` in de rij, zichtbaar in `GET /claims`.
+- **H2. `open` niet uit een query** (audit 4, red-team 1): de interne query voor het clubboek geeft de ruwe stand (`openUntil`, `setAt`); de route rekent `open` uit met zijn eigen klok. `overview` mag in de query blijven rekenen (de app vergelijkt zelf, A1.1). Runbook: het clubboek leest `openUntil` als bron.
+- **H3. Datum ook in de mutation** (audit 5, red-team 2): de interne mutation controleert de datum met zijn eigen klok; een datum die daar al voorbij is, wordt niet opgeslagen (400 via de route).
+- **H4. Groep weg in de mutation** (audit 2): test met een directe aanroep van de interne mutation.
+- **H5. Geen andere schrijfweg** (audit 3): een statische test dat `claimWindows` alleen in `expenseClaims.ts`, `schema.ts` en `monitoring.ts` (en `migration.ts` via de lijst) voorkomt.
+- **H6. Ongeldige rij is dicht** (red-team 3): `isWindowOpen` geeft dicht bij een `openUntil` die geen geldige datum is.
+- §A10: "ongewijzigd bij dicht" voor `isEnabled` staat in `closed.test.ts` (audit 6).
