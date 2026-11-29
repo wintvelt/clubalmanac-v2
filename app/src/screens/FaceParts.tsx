@@ -193,11 +193,8 @@ export function PeopleLine({
   const names = new Map(faces.people.map((p) => [p._id as string, p.name?.trim() || null]));
   return (
     <View style={[styles.people, inset && styles.inset]}>
-      <Text
-        variant="albumMeta"
-        color="muted"
-        accessibilityLabel={`Op deze foto: ${line.map((p) => p.label).join(", ")}`}
-      >
+      {/* VoiceOver leest de kop en daarna elke naam als link; de kop herhaalt de namen niet. */}
+      <Text variant="albumMeta" color="muted" accessibilityLabel="Op deze foto">
         Op deze foto:
       </Text>
       <View style={styles.names}>
@@ -286,6 +283,8 @@ export function useFaceActions({
     }
   }, [open, step]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Zolang `myConsent` laadt, staat "Dit ben ik…" er niet: anders vraagt de app
+  // om toestemming die er misschien al is.
   const items: FaceMenuItem[] =
     me && photo
       ? faceMenuItems({
@@ -294,7 +293,7 @@ export function useFaceActions({
           people: faces?.people,
           founderGroupId: faces?.founderGroupId ?? null,
           isVideo: photo.isVideo === true,
-        })
+        }).filter((item) => item !== "thisIsMe" || faces?.consent !== undefined)
       : [];
 
   const perform = useCallback(
@@ -307,6 +306,7 @@ export function useFaceActions({
         return;
       }
       if (item === "thisIsMe") {
+        if (faces.consent === undefined) return;
         if (faces.consent === true) {
           afterMenu(() => setStep({ photoId, kind: "self" }));
           return;

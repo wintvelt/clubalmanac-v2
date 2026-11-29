@@ -431,7 +431,6 @@ function PersonGrid({
             <EmptyState
               icon="photos"
               title={isMe ? "Nog geen foto's met jou" : name ? `Nog geen foto's met ${name}` : "Nog geen foto's"}
-              text="Hier komen de foto's waarop deze persoon staat."
             />
           )}
         </View>
@@ -624,6 +623,7 @@ function SortFacesContent({ groupId }: { groupId: Id<"groups"> }) {
 }
 
 function Clusters({ groupId, me }: { groupId: Id<"groups">; me: Id<"users"> }) {
+  const { colors } = useTheme();
   const clusters = useLiveQuery(api.faces.clusters, { groupId });
   const members = useLiveQuery(api.faces.consentingMembers, { groupId });
   const assignCluster = useMutation(api.faces.assignCluster);
@@ -691,13 +691,9 @@ function Clusters({ groupId, me }: { groupId: Id<"groups">; me: Id<"users"> }) {
         cluster.clusterId,
         async () => {
           const { assigned } = await assignCluster({ groupId, clusterId: cluster.clusterId, userId: m._id });
-          if (assigned === 0) {
-            return {
-              kind: "error",
-              title: "Niets toegewezen",
-              message: `Bij deze foto's besliste ${isMe ? "je" : "het lid"} zelf al, of ${isMe ? "sta je" : "staat het lid"} er al op.`,
-            };
-          }
+          // 0 kan veel betekenen (de schakelaar ging net uit, het groepje is weg, het
+          // lid besliste al): geen reden noemen die misschien niet klopt.
+          if (assigned === 0) return { kind: "error", title: "Er is niets veranderd" };
           return {
             kind: "success",
             title: `${photoCount(assigned)} toegewezen aan ${to}`,
@@ -725,26 +721,30 @@ function Clusters({ groupId, me }: { groupId: Id<"groups">; me: Id<"users"> }) {
     void attempt(
       cluster.clusterId,
       async () => {
-        await markNotMember({ groupId, clusterId: cluster.clusterId });
-        return { kind: "success", title: "Gemarkeerd als geen lid" };
+        const { marked } = await markNotMember({ groupId, clusterId: cluster.clusterId });
+        return marked === 0
+          ? { kind: "error", title: "Er is niets veranderd" }
+          : { kind: "success", title: "Gemarkeerd als geen lid" };
       },
       null,
       "markNotMember",
     );
   };
 
+  // Een gevirtualiseerde lijst: alleen kaarten in (of vlak bij) beeld laden hun uitsneden.
   return (
-    <Screen underHeader>
+    <SafeAreaView edges={["left", "right"]} style={[styles.flex, { backgroundColor: colors.bg }]}>
       <Stack.Screen options={{ headerRight: () => <FounderKey /> }} />
-      <StatusNotice status={done} />
-      {clusters.length === 0 ? (
-        <EmptyState icon="groups" title="Alles is ingedeeld" text="Er zijn nu geen groepjes onbekende gezichten." />
-      ) : (
-        clusters.map((cluster) => {
+      <FlatList
+        data={clusters}
+        keyExtractor={(c) => c.clusterId}
+        contentContainerStyle={[styles.column, styles.cards]}
+        ListHeaderComponent={done ? <StatusNotice status={done} /> : undefined}
+        ListEmptyComponent={<EmptyState icon="groups" title="Alles is ingedeeld" />}
+        renderItem={({ item: cluster }) => {
           const card = clusterCard(cluster, 3);
           return (
             <ClusterCardView
-              key={cluster.clusterId}
               cluster={cluster}
               card={card}
               busy={busy === cluster.clusterId}
@@ -754,9 +754,14 @@ function Clusters({ groupId, me }: { groupId: Id<"groups">; me: Id<"users"> }) {
               onNotMember={() => void notMember(cluster)}
             />
           );
-        })
-      )}
-    </Screen>
+        }}
+        extraData={`${busy}:${failed?.clusterId ?? ""}`}
+        initialNumToRender={4}
+        windowSize={5}
+        maxToRenderPerBatch={4}
+        removeClippedSubviews
+      />
+    </SafeAreaView>
   );
 }
 
@@ -822,6 +827,7 @@ const styles = StyleSheet.create({
   headerSpace: { height: space.l },
   statusTop: { paddingTop: space.m },
   list: { paddingBottom: space.xxl },
+  cards: { paddingVertical: space.l, paddingBottom: space.xxl, gap: space.m },
   card: { borderRadius: 14, padding: space.m, gap: space.s },
   crops: { flexDirection: "row", gap: space.s },
   buttons: { flexDirection: "row", flexWrap: "wrap", gap: space.s },
