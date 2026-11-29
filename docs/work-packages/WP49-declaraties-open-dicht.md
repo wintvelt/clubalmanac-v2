@@ -201,3 +201,5 @@ Na audit (geen blocker, 1 should-fix) en red-team (geen gat, 2 zou, 1 nice) op `
 - **H5.** `claimWindows` komt in `convex/` (zonder `_generated` en commentaar) alleen voor in `expenseClaims.ts`, `schema.ts`, `monitoring.ts` en eventueel `migration.ts`.
 - **H6.** `isWindowOpen` is dicht bij een `openUntil` die geen echte datum `jjjj-mm-dd` is (bv. `"9999"`, `"2027-02-30"`, `""`). Zo'n rij (drift) geeft overal dicht: `open` false in `GET /claims`, `overview` dicht, versturen `CLAIMS_CLOSED`.
 - Tests: `window.test.ts` (H1–H4, H6), `inventory.test.ts` (H5). H1, H4 en H5 zijn al groen (de impl doet het); H2, H3 en H6 zijn rood.
+
+**Heraudit en red-team (2026-11-29):** groen op `b55ad3f`. Gate: op dev via de stapel, samen met de app-WP en het clubboek.
