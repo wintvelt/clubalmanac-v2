@@ -34,7 +34,13 @@ import { READ_ONLY } from "../data/readOnly";
 // en verandert niets. De melding staat onder de foto of onderaan het raster
 // en blijft tot de volgende actie (design.md §6).
 
-export type Feedback = { kind: "error" | "success"; title: string; message?: string };
+// WP50: `link` voor een melding die ergens heen leidt (bv. het toestemmingsscherm).
+export type Feedback = {
+  kind: "error" | "success";
+  title: string;
+  message?: string;
+  link?: { title: string; onPress: () => void };
+};
 
 // Wat het menu over een foto moet weten. Alle velden staan in albums.listPhotos.
 // `ownerName`: voor de melding bij "Als profielfoto" (WP27 vraag 3).
@@ -153,16 +159,32 @@ function confirm(title: string, message: string, verb: string, onConfirm: () => 
 // mee; zo laadt dit menu geen native module.
 export type SharePhoto = (photo: MenuPhoto) => Promise<"shared" | "unavailable">;
 
+// WP50: extra regels bovenaan het menu (de gezichtsacties), met wat ze doen.
+export type ExtraMenuItem = { label: string; onSelect: () => void };
+
+// WP50 C6: in het detail van "Foto's met …" alleen Delen; de rest hoort in het album.
+function shareOnlyActions(ctx: MenuContext | undefined, photo: MenuPhoto | undefined): MenuAction[] {
+  if (READ_ONLY || !ctx || !photo) return [];
+  return placeShareActions({
+    me: ctx.me,
+    ownerId: photo.ownerId,
+    hasFormats: photo.hasFormats === true || photo.isVideo === true,
+  }).filter((a) => a === "share");
+}
+
 export function usePhotoMenu({
   place,
   ctx,
   photoIds,
   onFeedback,
   sharePhoto,
+  shareOnly = false,
 }: {
   place: MenuPlace;
   ctx: MenuContext | undefined;
   sharePhoto: SharePhoto;
+  // WP50 C6: alleen Delen (het detail van "Foto's met …").
+  shareOnly?: boolean;
   // De foto's die nu in het album staan: verdwijnt de foto van een open menu, dan sluit het.
   photoIds: readonly string[];
   onFeedback: (f: Feedback | null) => void;
@@ -320,12 +342,18 @@ export function usePhotoMenu({
     [place, ctx, share, attempt, updateAlbum, updateGroup, setProfilePhoto, removeFromAlbum, removePhoto, flagPhoto],
   );
 
+  const actionsFor = useCallback(
+    (photo: MenuPhoto | undefined) => (shareOnly ? shareOnlyActions(ctx, photo) : menuActions(ctx, photo, place)),
+    [ctx, place, shareOnly],
+  );
+
+  // WP50: `extra` (de gezichtsacties) staat boven de acties van de foto.
   const open = useCallback(
-    (photo: MenuPhoto) => {
-      const actions = menuActions(ctx, photo, place);
-      if (actions.length === 0) return;
+    (photo: MenuPhoto, extra: readonly ExtraMenuItem[] = []) => {
+      const actions = actionsFor(photo);
+      if (actions.length === 0 && extra.length === 0) return;
       onFeedback(null);
-      const options = [...actions.map(menuActionLabel), "Annuleren"];
+      const options = [...extra.map((e) => e.label), ...actions.map(menuActionLabel), "Annuleren"];
       // Verwijderen en melden zijn rood; ze staan nooit samen in het menu.
       const destructive = actions.findIndex((a) => a === "delete" || a === "flag");
       openFor.current = photo.photoId;
@@ -333,22 +361,27 @@ export function usePhotoMenu({
         {
           options,
           cancelButtonIndex: options.length - 1,
-          ...(destructive >= 0 ? { destructiveButtonIndex: destructive } : {}),
+          ...(destructive >= 0 ? { destructiveButtonIndex: extra.length + destructive } : {}),
         },
         (index) => {
           openFor.current = null;
-          const action = actions[index];
+          if (index < extra.length) {
+            extra[index]?.onSelect();
+            return;
+          }
+          const action = actions[index - extra.length];
           if (action) perform(action, photo);
         },
       );
     },
-    [ctx, place, onFeedback, perform],
+    [actionsFor, onFeedback, perform],
   );
 
   // WP17d A-invariant 13: "is er een menu?" met dezelfde plek als `open`.
+  // WP50: met `extra` regels telt het menu ook.
   const hasActions = useCallback(
-    (photo: MenuPhoto | undefined) => menuActions(ctx, photo, place).length > 0,
-    [ctx, place],
+    (photo: MenuPhoto | undefined, extra = 0) => photo !== undefined && (actionsFor(photo).length > 0 || extra > 0),
+    [actionsFor],
   );
 
   return { open, sharing, hasActions };
@@ -474,13 +507,22 @@ export function useSelectionActions({
 
 // Rechtsboven in het detail: "Acties", met icoon en label (design.md §9).
 // WP46: `onDark` voor de kop over een foto op zwart (liggend schermvullend).
-export function ActionsButton({ onPress, onDark = false }: { onPress: () => void; onDark?: boolean }) {
+// WP50 C1: ook in de kop van "Foto's met …", met een eigen label.
+export function ActionsButton({
+  onPress,
+  onDark = false,
+  accessibilityLabel = "Acties voor deze foto",
+}: {
+  onPress: () => void;
+  onDark?: boolean;
+  accessibilityLabel?: string;
+}) {
   const { colors } = useTheme();
   const tint = onDark ? photoLayers.text : colors.primary;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel="Acties voor deze foto"
+      accessibilityLabel={accessibilityLabel}
       onPress={onPress}
       hitSlop={space.s}
       style={({ pressed }) => [styles.actions, pressed && styles.pressed]}
@@ -525,8 +567,18 @@ const progress = StyleSheet.create({
 
 // De melding na een actie, met "Oké" om hem weg te halen.
 export function ActionFeedback({ feedback, onClose }: { feedback: Feedback; onClose: () => void }) {
+  const { link } = feedback;
   return (
     <Notice kind={feedback.kind} title={feedback.title} message={feedback.message}>
+      {link && (
+        <SmallButton
+          title={link.title}
+          onPress={() => {
+            onClose();
+            link.onPress();
+          }}
+        />
+      )}
       <SmallButton title="Oké" onPress={onClose} />
     </Notice>
   );

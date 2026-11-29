@@ -1,5 +1,5 @@
 import { router, Stack, useLocalSearchParams } from "expo-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   type FlatList,
   Platform,
@@ -42,6 +42,8 @@ import {
   type MenuContext,
 } from "./PhotoMenu";
 import { WebPager } from "../components/WebPager";
+import { personPath } from "../lib/groupRoutes";
+import { PeopleLine, PhotoFacesProbe, useFaceActions, useFacesFor } from "./FaceParts";
 
 // WP17c kernvondst 5: het detail vanuit Mijn foto's. Swipen door je eigen
 // foto's, in de volgorde en met de schakelaar van het raster (dezelfde live
@@ -118,7 +120,19 @@ function DetailContent({
   const photo = shown?.[index];
   const menu = usePhotoMenu({ place: null, ctx, photoIds: ids, onFeedback: setFeedback , sharePhoto: useSharePhoto() });
   const menuPhoto = photo ? menuPhotoOf(photo) : undefined;
-  const hasActions = menu.hasActions(menuPhoto);
+  // WP50: de gezichten van de foto in beeld, en de gezichtsacties boven de rest.
+  const { faces, onReport } = useFacesFor(photo?._id);
+  const faceActions = useFaceActions({ me: me?._id, photo: menuPhoto, faces, onFeedback: setFeedback });
+  const hasActions = menu.hasActions(menuPhoto, faceActions.extra.length);
+  const facesNode = photo && me && (
+    <PhotoFacesProbe
+      photoId={photo._id}
+      routeGroupId={null}
+      me={me._id}
+      isVideo={photo.video !== undefined}
+      onReport={onReport}
+    />
+  );
   // WP33 invariant 7, C5: het informatieblok vervaagt mee met de swipe.
   const swipe = useSwipeInfo(index, ids.length, page?.width ?? 0);
   const infoPhoto = shown?.[swipe.infoIndex] ?? photo;
@@ -140,7 +154,7 @@ function DetailContent({
   const title = photo ? formatPhotoDate(photo) : "Foto";
   const actions =
     hasActions && menuPhoto ? (
-      <ActionsButton onPress={() => menu.open(menuPhoto)} onDark={stand.view.black} />
+      <ActionsButton onPress={() => menu.open(menuPhoto, faceActions.extra)} onDark={stand.view.black} />
     ) : undefined;
   const header = (
     <Stack.Screen
@@ -158,7 +172,20 @@ function DetailContent({
   );
   const infoNode = infoPhoto && (
     <Animated.View style={swipe.infoStyle}>
-      <PhotoInfo photo={infoPhoto} />
+      <PhotoInfo
+        photo={infoPhoto}
+        people={
+          me && infoPhoto === photo ? (
+            <PeopleLine
+              me={me._id}
+              faces={faces}
+              exifOrientation={infoPhoto.exifOrientation}
+              inset={false}
+              onPerson={(userId, name) => router.push(personPath({ kind: "mine" }, userId, name))}
+            />
+          ) : null
+        }
+      />
     </Animated.View>
   );
   const photos =
@@ -223,6 +250,8 @@ function DetailContent({
     return (
       <>
         {header}
+        {facesNode}
+        {faceActions.step}
         <DetailStatusBar stand={stand} />
         <PhoneDetailLayout
           layout={phone}
@@ -240,6 +269,8 @@ function DetailContent({
   return (
     <SafeAreaView edges={["left", "right", "bottom"]} style={[styles.fill, { backgroundColor: colors.bg }]}>
       {header}
+      {facesNode}
+      {faceActions.step}
       {shown === undefined ? (
         <LoadingState label="Foto laden…" />
       ) : (
@@ -260,7 +291,8 @@ function DetailContent({
 }
 
 // Datum en plaats, en in welke albums (geen eigenaar: het is jouw foto).
-function PhotoInfo({ photo }: { photo: MyPhoto }) {
+// WP50: daartussen "Op deze foto" (`people`, A-invariant 3).
+function PhotoInfo({ photo, people }: { photo: MyPhoto; people?: ReactNode }) {
   const meta = [formatPhotoDate(photo), photo.locationLabel].filter(Boolean).join(" · ");
   return (
     <View style={styles.info}>
@@ -273,6 +305,7 @@ function PhotoInfo({ photo }: { photo: MyPhoto }) {
           {meta}
         </Text>
       </View>
+      {people}
       <PhotoAlbums photoId={photo._id} inset={false} />
     </View>
   );

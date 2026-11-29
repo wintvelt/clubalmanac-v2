@@ -50,9 +50,14 @@ import {
   useMenuContext,
   usePhotoMenu,
   type Feedback,
+  type MenuContext,
   type MenuPhoto,
 } from "./PhotoMenu";
 import { WebPager } from "../components/WebPager";
+import { personPath, type FaceBase } from "../lib/groupRoutes";
+import { useFaceBase } from "./FaceScreens";
+import { LoadError } from "./GroupParts";
+import { PeopleLine, PhotoFacesProbe, useFaceActions, useFacesFor } from "./FaceParts";
 
 type Entry = FunctionReturnType<typeof api.albums.listPhotos>[number];
 type Shown = Entry & { photo: NonNullable<Entry["photo"]> };
@@ -161,7 +166,20 @@ function DetailContent({
     exifOrientation: entry.photo.exifOrientation,
     isVideo: entry.photo.video !== undefined,
   };
-  const hasActions = menu.hasActions(menuPhoto);
+  // WP50: de gezichten van de foto in beeld, en de gezichtsacties boven de rest.
+  const { faces, onReport } = useFacesFor(entry?.albumPhoto.photoId);
+  const faceActions = useFaceActions({ me: me?._id, photo: menuPhoto, faces, onFeedback: setFeedback });
+  const hasActions = menu.hasActions(menuPhoto, faceActions.extra.length);
+  const facesNode = entry && me && (
+    <PhotoFacesProbe
+      photoId={entry.albumPhoto.photoId}
+      routeGroupId={groupId}
+      me={me._id}
+      isVideo={entry.photo.video !== undefined}
+      onReport={onReport}
+    />
+  );
+  const facesBase = useMemo(() => ({ kind: "group" as const, groupId }), [groupId]);
   // WP33 invariant 7: het informatieblok vervaagt mee met de swipe en toont
   // de gegevens van de foto die het dichtst bij is (C1–C3).
   const swipe = useSwipeInfo(index, ids.length, page?.width ?? 0);
@@ -184,7 +202,7 @@ function DetailContent({
   const title = entry ? formatPhotoDate(entry.photo) : "Foto";
   const actions =
     hasActions && menuPhoto ? (
-      <ActionsButton onPress={() => menu.open(menuPhoto)} onDark={stand.view.black} />
+      <ActionsButton onPress={() => menu.open(menuPhoto, faceActions.extra)} onDark={stand.view.black} />
     ) : undefined;
   const header = (
     <Stack.Screen
@@ -202,7 +220,21 @@ function DetailContent({
   );
   const infoNode = infoEntry && (
     <Animated.View style={swipe.infoStyle}>
-      <PhotoInfo entry={infoEntry} />
+      <PhotoInfo
+        photoId={infoEntry.albumPhoto.photoId}
+        photo={infoEntry.photo}
+        owner={infoEntry.owner}
+        people={
+          me && infoEntry === entry ? (
+            <PeopleLine
+              me={me._id}
+              faces={faces}
+              exifOrientation={infoEntry.photo.exifOrientation}
+              onPerson={(userId, name) => router.push(personPath(facesBase, userId, name))}
+            />
+          ) : null
+        }
+      />
     </Animated.View>
   );
   const photos =
@@ -266,6 +298,8 @@ function DetailContent({
     return (
       <>
         {header}
+        {facesNode}
+        {faceActions.step}
         <DetailStatusBar stand={stand} />
         <PhoneDetailLayout
           layout={phone}
@@ -283,6 +317,248 @@ function DetailContent({
   return (
     <SafeAreaView edges={["left", "right", "bottom"]} style={[styles.fill, { backgroundColor: colors.bg }]}>
       {header}
+      {facesNode}
+      {faceActions.step}
+      {shown === undefined ? (
+        <LoadingState label="Foto laden…" />
+      ) : (
+        <PhotoDetailLayout
+          onPage={setMeasuredPage}
+          scrollKey={feedback ?? menu.sharing}
+          photos={photos}
+          below={
+            <>
+              {feedbackNode && <View style={styles.feedback}>{feedbackNode}</View>}
+              {infoNode}
+            </>
+          }
+        />
+      )}
+    </SafeAreaView>
+  );
+}
+
+// --- WP50 C6: het detail van "Foto's met …" -------------------------------------------------
+
+type PersonEntry = FunctionReturnType<typeof api.faces.photosOf>[number];
+
+// Vegen door de foto's van "Foto's met …", in de volgorde van die lijst (de
+// backend: nieuwste eerst), met "In <groep>" of "Overal" zoals het raster.
+// Acties: Delen en de gezichtsacties; de rest hoort in het album. Zegt de
+// persoon "Ik sta hier niet op", dan verdwijnt de foto uit de lijst en gaat
+// het detail naar de volgende, zoals bij verwijderen (A-invariant 6).
+export function PersonPhotoDetailScreen({ kind }: { kind: "group" | "mine" | "profile" }) {
+  const { userId, photoId, in: where } = useLocalSearchParams<{ userId: string; photoId: string; in?: string }>();
+  const base = useFaceBase(kind);
+  const uid = String(userId) as Id<"users">;
+  const plain = useDetailPlainOptions();
+  if (useAuthState() === "reconnecting") {
+    return (
+      <Screen underHeader>
+        <Stack.Screen options={plain} />
+      </Screen>
+    );
+  }
+  return (
+    <QueryBoundary
+      key={uid}
+      fallback={(_error, reset) => (
+        <Screen underHeader>
+          <Stack.Screen options={{ ...plain, title: "Foto" }} />
+          <LoadError title="Deze foto laden lukt niet" onRetry={reset} />
+        </Screen>
+      )}
+    >
+      <PersonDetailContent
+        base={base}
+        userId={uid}
+        initialPhotoId={String(photoId)}
+        inGroup={where === "groep"}
+      />
+    </QueryBoundary>
+  );
+}
+
+function PersonDetailContent({
+  base,
+  userId,
+  initialPhotoId,
+  inGroup,
+}: {
+  base: FaceBase;
+  userId: Id<"users">;
+  initialPhotoId: string;
+  inGroup: boolean;
+}) {
+  const { colors } = useTheme();
+  const routeGroupId = base.kind === "group" ? (base.groupId as Id<"groups">) : null;
+  const groupId = inGroup && routeGroupId ? routeGroupId : undefined;
+  const shown = useLiveQuery(api.faces.photosOf, groupId ? { userId, groupId } : { userId });
+  const me = useLiveQuery(api.users.profile, {});
+  // Alleen Delen (`shareOnly`): de rol telt hier niet.
+  const ctx = useMemo<MenuContext | undefined>(() => (me ? { me: me._id, role: "member" } : undefined), [me]);
+  const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const ids = useMemo<string[]>(() => shown?.map((e) => e.photo._id) ?? [], [shown]);
+  const [current, setCurrent] = useState(initialPhotoId);
+  const stand = usePhotoDetailStand();
+  const headerOptions = useDetailHeaderOptions(stand);
+  const phone = usePhoneDetailLayout(stand);
+  const [measuredPage, setMeasuredPage] = useState<{ width: number; height: number } | null>(null);
+  const page = stand.allowed ? phone.page : measuredPage;
+  const list = useRef<FlatList<PersonEntry>>(null);
+  const previousIds = useRef<string[] | null>(null);
+
+  useEffect(() => {
+    if (shown === undefined) return;
+    const before = previousIds.current ?? ids;
+    previousIds.current = ids;
+    const next = nextAfterRemoval(before, ids, current);
+    if (next === null) {
+      if (router.canGoBack()) router.back();
+      return;
+    }
+    if (next !== current) setCurrent(next);
+  }, [ids]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const index = Math.max(0, ids.indexOf(current));
+  const entry = shown?.[index];
+  const menu = usePhotoMenu({
+    place: null,
+    ctx,
+    photoIds: ids,
+    onFeedback: setFeedback,
+    sharePhoto: useSharePhoto(),
+    shareOnly: true,
+  });
+  const menuPhoto: MenuPhoto | undefined = entry && {
+    photoId: entry.photo._id,
+    ownerId: entry.photo.ownerId,
+    addedBy: entry.photo.ownerId,
+    ownerName: entry.owner?.name,
+    hasFormats: entry.photo.hasFormats,
+    exifOrientation: entry.photo.exifOrientation,
+    isVideo: entry.photo.video !== undefined,
+  };
+  const { faces, onReport } = useFacesFor(entry?.photo._id);
+  const faceActions = useFaceActions({ me: me?._id, photo: menuPhoto, faces, onFeedback: setFeedback });
+  const hasActions = menu.hasActions(menuPhoto, faceActions.extra.length);
+  const facesNode = entry && me && (
+    <PhotoFacesProbe
+      photoId={entry.photo._id}
+      routeGroupId={routeGroupId}
+      me={me._id}
+      isVideo={entry.photo.video !== undefined}
+      onReport={onReport}
+    />
+  );
+  const swipe = useSwipeInfo(index, ids.length, page?.width ?? 0);
+  const infoEntry = shown?.[swipe.infoIndex] ?? entry;
+  const pager = usePageInView(list, index, ids.length, page?.width);
+
+  const showPage = (i: number) => {
+    const id = ids[i];
+    if (id && id !== current) {
+      setCurrent(id);
+      setFeedback(null);
+    }
+  };
+  const onMomentumEnd = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (!page) return;
+    showPage(Math.round(e.nativeEvent.contentOffset.x / page.width));
+  };
+
+  const title = entry ? formatPhotoDate(entry.photo) : "Foto";
+  const actions =
+    hasActions && menuPhoto ? (
+      <ActionsButton onPress={() => menu.open(menuPhoto, faceActions.extra)} onDark={stand.view.black} />
+    ) : undefined;
+  const header = (
+    <Stack.Screen options={{ title, headerRight: actions ? () => actions : undefined, ...headerOptions }} />
+  );
+  const feedbackNode = menu.sharing ? (
+    <SharingProgress />
+  ) : (
+    feedback && <ActionFeedback feedback={feedback} onClose={() => setFeedback(null)} />
+  );
+  const infoNode = infoEntry && (
+    <Animated.View style={swipe.infoStyle}>
+      <PhotoInfo
+        photoId={infoEntry.photo._id}
+        photo={infoEntry.photo}
+        owner={infoEntry.owner}
+        people={
+          me && infoEntry === entry ? (
+            <PeopleLine
+              me={me._id}
+              faces={faces}
+              exifOrientation={infoEntry.photo.exifOrientation}
+              onPerson={(personId, personName) => router.push(personPath(base, personId, personName))}
+            />
+          ) : null
+        }
+      />
+    </Animated.View>
+  );
+  const photos =
+    page &&
+    shown &&
+    (Platform.OS === "web" ? null : (
+      <Animated.FlatList
+        ref={list}
+        data={shown}
+        onScroll={swipe.onScroll}
+        scrollEventThrottle={16}
+        horizontal
+        pagingEnabled
+        showsHorizontalScrollIndicator={false}
+        keyExtractor={(e) => e.photo._id}
+        getItemLayout={(_, i) => ({ length: page.width, offset: page.width * i, index: i })}
+        initialScrollIndex={index}
+        initialNumToRender={1}
+        windowSize={3}
+        maxToRenderPerBatch={2}
+        onMomentumScrollEnd={onMomentumEnd}
+        onScrollBeginDrag={pager.onDragStart}
+        onContentSizeChange={pager.onContentSizeChange}
+        extraData={`${current}:${page.width}x${page.height}`}
+        renderItem={({ item }) => (
+          <ZoomablePhoto
+            photoId={item.photo._id}
+            photo={item.photo}
+            box={page}
+            active={item.photo._id === current}
+            onTap={stand.onTap}
+            onFullscreenExit={stand.restoreStatusBar}
+          />
+        )}
+      />
+    ));
+
+  if (stand.allowed) {
+    return (
+      <>
+        {header}
+        {facesNode}
+        {faceActions.step}
+        <DetailStatusBar stand={stand} />
+        <PhoneDetailLayout
+          layout={phone}
+          photos={photos}
+          info={infoNode}
+          feedback={feedbackNode}
+          scrollKey={feedback ?? menu.sharing}
+          loading={shown === undefined ? <LoadingState label="Foto laden…" /> : undefined}
+          header={<DetailOverlayHeader stand={stand} title={title} right={actions} />}
+        />
+      </>
+    );
+  }
+
+  return (
+    <SafeAreaView edges={["left", "right", "bottom"]} style={[styles.fill, { backgroundColor: colors.bg }]}>
+      {header}
+      {facesNode}
+      {faceActions.step}
       {shown === undefined ? (
         <LoadingState label="Foto laden…" />
       ) : (
@@ -600,34 +876,49 @@ function ZoomableImage({
 }
 
 // Eigenaar (avatar via het beeldpad, anders de letter), datum en plaats.
-function PhotoInfo({ entry }: { entry: Shown }) {
-  const name = entry.owner?.name ?? null;
-  const date = formatPhotoDate(entry.photo);
+// WP50: daaronder "Op deze foto" (`people`), boven "In album" (A-invariant 3).
+type InfoPhoto = Pick<Shown["photo"], "takenAt" | "createdAt" | "locationLabel" | "video">;
+type InfoOwner = Shown["owner"];
+
+export function PhotoInfo({
+  photoId,
+  photo,
+  owner,
+  people,
+}: {
+  photoId: Id<"photos">;
+  photo: InfoPhoto;
+  owner: InfoOwner;
+  people?: ReactNode;
+}) {
+  const name = owner?.name ?? null;
+  const date = formatPhotoDate(photo);
   return (
     <View style={styles.infoBlock}>
     <View
       style={styles.info}
       accessible
-      accessibilityLabel={[name ? `${entry.photo.video ? "Filmpje" : "Foto"} van ${name}` : null, date, entry.photo.locationLabel].filter(Boolean).join(", ")}
+      accessibilityLabel={[name ? `${photo.video ? "Filmpje" : "Foto"} van ${name}` : null, date, photo.locationLabel].filter(Boolean).join(", ")}
     >
       <ProfileAvatar
-        userId={entry.owner?._id}
+        userId={owner?._id}
         name={name}
         size={size.avatar}
-        exifOrientation={entry.owner?.profileOrientation}
-        version={entry.owner?.profileVersion}
-        hasFormats={entry.owner?.profileHasFormats}
+        exifOrientation={owner?.profileOrientation}
+        version={owner?.profileVersion}
+        hasFormats={owner?.profileHasFormats}
       />
       <View style={styles.infoText}>
         <Text variant="bodyStrong" color={name ? "text" : "muted"}>
           {name ?? "Naam onbekend"}
         </Text>
         <Text variant="albumMeta" color="muted">
-          {[date, entry.photo.locationLabel].filter(Boolean).join(" · ")}
+          {[date, photo.locationLabel].filter(Boolean).join(" · ")}
         </Text>
       </View>
     </View>
-    <PhotoAlbums photoId={entry.albumPhoto.photoId} />
+    {people}
+    <PhotoAlbums photoId={photoId} />
     </View>
   );
 }

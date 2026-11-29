@@ -1,17 +1,16 @@
 import { useAuth } from "@clerk/expo";
-import { useMutation } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { router, Stack, useLocalSearchParams } from "expo-router";
-import { useEffect, useRef, useState } from "react";
-import { Alert, Pressable, StyleSheet, View } from "react-native";
+import { useEffect, useState } from "react";
+import { Pressable, StyleSheet, View } from "react-native";
 import type { Id } from "../../../convex/_generated/dataModel";
-import { showActionMenu } from "../components/ActionMenu";
 import { Button } from "../components/Button";
 import { Icon } from "../components/Icon";
 import { LinkButton } from "../components/LinkButton";
 import { AnimatedPressable, FadeIn, PressShade, TileZoom, useArrivals, usePressMotion } from "../components/Motion";
 import { ProfileAvatar } from "../components/Photo";
-import { ListSection } from "../components/ListRow";
+import { FounderKey } from "../components/FounderButton";
+import { ListRow, ListSection } from "../components/ListRow";
 import { Notice } from "../components/Notice";
 import { QueryBoundary } from "../components/QueryBoundary";
 import { Screen } from "../components/Screen";
@@ -26,32 +25,17 @@ import { Text } from "../components/Text";
 import { UnreadLabel } from "../components/UnreadLabel";
 import { YearHeading } from "../components/YearHeading";
 import { api } from "../convexApi";
-import {
-  clearDeparting,
-  markDeparting,
-  setNotice,
-  useDeparting,
-  useNoticeUntilBlur,
-} from "../data/adminState";
-import { successTap } from "../data/haptics";
+import { useDeparting, useNoticeUntilBlur } from "../data/adminState";
 import { forgetLastGroup } from "../data/lastGroup";
 import { READ_ONLY } from "../data/readOnly";
 import { useMyGroups } from "../data/homeGroupState";
 import { useLiveQuery } from "../data/useLiveQuery";
-import {
-  groupRights,
-  memberActionLabel,
-  memberActions,
-  memberConfirmation,
-  memberSuccess,
-  refusalOf,
-  type MemberAction,
-  type Role,
-} from "../lib/groupAdmin";
+import { groupRights, memberActions, type Role } from "../lib/groupAdmin";
+import { groupFaceView } from "../lib/faces";
 import { groupHasClaims, moneyChoice, moneyTabs, shownMoneyTab, type MoneyTabKey } from "../lib/claims";
 import { groupHasFilms } from "../lib/films";
 import { groupHasSettlements, groupTabs, type GroupTabKey } from "../lib/settlements";
-import { albumPath, editGroupPath, newAlbumPath } from "../lib/groupRoutes";
+import { albumPath, editGroupPath, newAlbumPath, personPath, sortFacesPath } from "../lib/groupRoutes";
 import {
   albumsByYear,
   displayYear,
@@ -63,13 +47,13 @@ import {
   yearOf,
 } from "../lib/groups";
 import { radius, size, space, useTheme } from "../theme";
-import { toMyGroups } from "./AlbumParts";
 import { FilmProjectBanners, StartFilmProjectButton } from "./FilmProjectParts";
 import { FilmsTab } from "./FilmsTab";
 import { ClaimsTab } from "./ClaimsTab";
 import { SettlementsTab } from "./SettlementsTab";
 import { AlbumCoverTile, backToMyGroups, CoverHeader, LoadError } from "./GroupParts";
 import { WideSide, WideSplit } from "./WideSide";
+import { useMemberActions } from "./MemberActions";
 
 // WP21 (pariteit): Films tussen Albums en Leden, alleen in een groep met films.
 // WP41: Geld als vierde tab na Leden, alleen in een groep met afrekeningen.
@@ -158,7 +142,12 @@ function GroupContent({ groupId }: { groupId: Id<"groups"> }) {
         )}
       </>
     ) : group ? (
-      <MembersTab groupId={groupId} groupName={group.name} founderId={group.createdBy} />
+      <MembersTab
+        groupId={groupId}
+        groupName={group.name}
+        founderId={group.createdBy}
+        faceRecognition={group.faceRecognition === true}
+      />
     ) : null;
 
   // WP35 (breed web-venster, liggende iPad): links de cover, titel, "Bewerk
@@ -369,21 +358,26 @@ function AlbumRow({
 
 // --- Leden ----------------------------------------------------------------------
 
-type MemberStatus = { kind: "error" | "success"; text: string } | null;
-
 // WP28b: tik op een lid opent een menu met wat jij bij dat lid mag
 // (memberActions, A-invariant 18). Een rij zonder acties heeft geen pijl en
 // reageert niet. De melding staat bij de ledenlijst.
-function MembersTab({ groupId, groupName, founderId }: { groupId: Id<"groups">; groupName: string; founderId: string }) {
+// WP50 C1 (a): in een groep met gezichtsherkenning aan opent de tik "Foto's
+// met …"; de acties staan daar onder Acties in de kop. De oprichter ziet
+// bovenaan "Gezichten indelen" (besluit 4, C2 b: zonder aantal).
+function MembersTab({
+  groupId,
+  groupName,
+  founderId,
+  faceRecognition,
+}: {
+  groupId: Id<"groups">;
+  groupName: string;
+  founderId: string;
+  faceRecognition: boolean;
+}) {
   const members = useLiveQuery(api.groups.listMembers, { groupId });
   const me = useLiveQuery(api.users.profile, {});
-  const { userId: clerkUserId } = useAuth();
-  const updateRole = useMutation(api.groups.updateMemberRole);
-  const transferFounder = useMutation(api.groups.transferFounder);
-  const removeMember = useMutation(api.groups.removeMember);
-  const [status, setStatus] = useState<MemberStatus>(null);
-  const [busy, setBusy] = useState(false);
-  const inFlight = useRef(false);
+  const { status, busy, openMenu } = useMemberActions(groupId, groupName);
   // WP33 D4: een lid dat binnenkomt, fadet in.
   const arrivals = useArrivals(members?.map((m) => m.membership._id));
 
@@ -396,72 +390,24 @@ function MembersTab({ groupId, groupName, founderId }: { groupId: Id<"groups">; 
   // WP19b A-invariant 12: uitnodigen en "Uitgenodigd" alleen voor een admin.
   // WP35 W5: op het web niet uitnodigen.
   const iAmAdmin = !READ_ONLY && myRole === "admin";
-
-  async function run(action: MemberAction, target: { userId: Id<"users">; name: string | null }) {
-    if (inFlight.current) return;
-    const confirmation = memberConfirmation(action, target.name);
-    if (confirmation && !(await ask(confirmation))) return;
-    inFlight.current = true;
-    setBusy(true);
-    setStatus(null);
-    const leaving = action === "leave";
-    if (leaving) markDeparting(groupId);
-    try {
-      switch (action) {
-        case "makeAdmin":
-        case "makeMember":
-          await updateRole({ groupId, userId: target.userId, role: action === "makeAdmin" ? "admin" : "member" });
-          break;
-        case "transferFounder":
-          await transferFounder({ groupId, userId: target.userId });
-          break;
-        case "removeMember":
-        case "leave":
-          await removeMember({ groupId, userId: target.userId });
-          break;
-      }
-      // WP33 invariant 10 (besluit 2): gelukt na een rode bevestigingsknop
-      // (uit de groep halen, verlaten): een tik als de groene melding verschijnt.
-      const tap = confirmation?.destructive === true;
-      if (leaving) {
-        if (clerkUserId) void forgetLastGroup(clerkUserId, groupId);
-        setNotice("myGroups", `Je hebt ${groupName} verlaten`);
-        toMyGroups();
-        if (tap) successTap();
-        return;
-      }
-      setStatus({ kind: "success", text: memberSuccess(action, target.name) });
-      if (tap) successTap();
-    } catch (error) {
-      if (leaving) clearDeparting(groupId);
-      setStatus({ kind: "error", text: refusalOf(error, action).text });
-    } finally {
-      inFlight.current = false;
-      setBusy(false);
-    }
-  }
-
-  function openMenu(actions: MemberAction[], target: { userId: Id<"users">; name: string | null }) {
-    if (inFlight.current) return;
-    setStatus(null);
-    const options = [...actions.map(memberActionLabel), "Annuleren"];
-    const destructive = actions.findIndex((a) => a === "removeMember" || a === "leave");
-    showActionMenu(
-      {
-        title: target.name ?? "Naam onbekend",
-        options,
-        cancelButtonIndex: options.length - 1,
-        ...(destructive >= 0 ? { destructiveButtonIndex: destructive } : {}),
-      },
-      (index) => {
-        const action = actions[index];
-        if (action) void run(action, target);
-      },
-    );
-  }
+  // WP50 C7: op het web niets van gezichtsherkenning.
+  const faces =
+    !READ_ONLY && me
+      ? groupFaceView({ me: me._id, group: { createdBy: founderId, faceRecognition } })
+      : { faceSwitch: false, sortFaces: false, memberPhotos: false };
 
   return (
     <View style={styles.years}>
+      {faces.sortFaces && (
+        <ListSection>
+          <ListRow
+            title="Gezichten indelen"
+            icon="groups"
+            accessory={<FounderKey />}
+            onPress={() => router.push(sortFacesPath(groupId))}
+          />
+        </ListSection>
+      )}
       <Text variant="meta" color="muted">
         {members.length === 1 ? "1 lid" : `${members.length} leden`}
       </Text>
@@ -489,17 +435,20 @@ function MembersTab({ groupId, groupName, founderId }: { groupId: Id<"groups">; 
               const actions = viewer
                 ? memberActions(viewer, { userId: m.membership.userId, role: m.membership.role as Role })
                 : [];
+              const target = { userId: m.membership.userId, name };
+              const onPress = faces.memberPhotos
+                ? () => router.push(personPath({ kind: "group", groupId }, target.userId, m.isMe ? null : name))
+                : actions.length > 0 && !busy
+                  ? () => openMenu(actions, target)
+                  : undefined;
               return (
                 <FadeIn key={m.membership._id} active={arrivals.has(m.membership._id)}>
                   <MemberRow
                     name={name}
                     meta={meta}
                     user={m.user}
-                    onPress={
-                      actions.length > 0 && !busy
-                        ? () => openMenu(actions, { userId: m.membership.userId, name })
-                        : undefined
-                    }
+                    hint={faces.memberPhotos ? "Opent de foto's met dit lid" : undefined}
+                    onPress={onPress}
                   />
                 </FadeIn>
               );
@@ -518,31 +467,19 @@ function MembersTab({ groupId, groupName, founderId }: { groupId: Id<"groups">; 
   );
 }
 
-function ask(c: { title: string; message: string; button: string; destructive: boolean }): Promise<boolean> {
-  return new Promise((resolve) => {
-    Alert.alert(
-      c.title,
-      c.message,
-      [
-        { text: "Annuleren", style: "cancel", onPress: () => resolve(false) },
-        { text: c.button, style: c.destructive ? "destructive" : "default", onPress: () => resolve(true) },
-      ],
-      { cancelable: true, onDismiss: () => resolve(false) },
-    );
-  });
-}
-
 type MemberUser = FunctionReturnType<typeof api.groups.listMembers>[number]["user"];
 
 function MemberRow({
   name,
   meta,
   user,
+  hint = "Opent de acties voor dit lid",
   onPress,
 }: {
   name: string | null;
   meta: string;
   user: MemberUser;
+  hint?: string;
   onPress?: () => void;
 }) {
   const { colors } = useTheme();
@@ -577,7 +514,7 @@ function MemberRow({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityHint="Opent de acties voor dit lid"
+      accessibilityHint={hint}
       onPress={onPress}
       style={({ pressed }) => [styles.member, pressed && { backgroundColor: colors.line }]}
     >

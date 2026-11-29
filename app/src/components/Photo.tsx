@@ -73,6 +73,9 @@ type PhotoProps = {
   neutralLoading?: boolean;
   // WP33 B2: "Opnieuw laden" in een foto-tegel reageert als de tegel zelf.
   retryPress?: { onPressIn: () => void; onPressOut: () => void };
+  // WP50 A-invariant 8: de maat van het geladen beeld in ruwe pixels (de
+  // formaten hebben geen EXIF), voor de gezichtskaders en de uitsneden.
+  onImageSize?: (image: { width: number; height: number }) => void;
 };
 
 // Een foto, een album- of een groepscover. Tot het beeld er is: een grijs vlak
@@ -90,6 +93,7 @@ export function PhotoImage({
   memoryOnly,
   neutralLoading = false,
   retryPress,
+  onImageSize,
 }: PhotoProps) {
   const { colors } = useTheme();
   const [state, setState] = useState<"loading" | "loaded">("loading");
@@ -132,7 +136,12 @@ export function PhotoImage({
               recyclingKey={photoId}
               transition={150}
               accessible={false}
-              onLoad={() => setState("loaded")}
+              onLoad={(e) => {
+                setState("loaded");
+                if (onImageSize && e.source.width > 0 && e.source.height > 0) {
+                  onImageSize({ width: e.source.width, height: e.source.height });
+                }
+              }}
               onError={onError}
             />
           )}
