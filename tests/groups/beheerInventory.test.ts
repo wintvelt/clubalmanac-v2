@@ -58,6 +58,10 @@ const EXPECTED = [
   "groups:markAllAlbumsSeen",
   "groups:remove",
   "groups:removeMember",
+  // WP43 besluit 20: gezichtsherkenning aan of uit; gate = oprichter
+  // (NOT_ALLOWED voor admin en lid, NOT_MEMBER voor wie geen lid is)
+  // (tests/faces/groupSwitch.test.ts).
+  "groups:setFaceRecognition",
   "groups:transferFounder",
   "groups:update",
   "groups:updateMemberRole",

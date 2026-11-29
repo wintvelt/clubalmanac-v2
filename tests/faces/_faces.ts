@@ -128,8 +128,19 @@ export const WEBMASTER_EMAIL = "wm@x.com";
  * Club "De Heeren": bob oprichter (admin), alice en carol leden, frank admin
  * (geen oprichter). Groep "Ander": dave oprichter, erin lid. wm is webmaster
  * en nergens lid. Per groep één album. Het geheim staat op de deployment.
+ * Gezichtsherkenning staat in beide groepen aan (besluit 20), tenzij
+ * `faces: false`.
  */
-export async function seedWorld(t: T) {
+// Besluit 20: de schakelaar per groep (forward-declared; bestaat nog niet).
+export const groupsFaces = (
+  api as unknown as {
+    groups: {
+      setFaceRecognition: FunctionReference<"mutation", "public", { groupId: Id<"groups">; on: boolean }, unknown>;
+    };
+  }
+).groups;
+
+export async function seedWorld(t: T, opts: { faces?: boolean } = {}) {
   const alice = await registerUser(t, "user_alice", "alice@x.com", "Alice");
   const bob = await registerUser(t, "user_bob", "bob@x.com", "Bob");
   const carol = await registerUser(t, "user_carol", "carol@x.com", "Carol");
@@ -162,6 +173,12 @@ export async function seedWorld(t: T) {
   await seedMember(t, { groupId: other, userId: erin, role: "member" });
   process.env.WEBMASTER_EMAILS = WEBMASTER_EMAIL;
   process.env.FACES_SECRET = SECRET;
+  // Besluit 20: standaard staat de schakelaar uit; de tests zetten hem in beide
+  // groepen aan via de oprichter, tenzij `faces: false`.
+  if (opts.faces !== false) {
+    await withUser(t, "user_bob").mutation(groupsFaces.setFaceRecognition, { groupId: club, on: true });
+    await withUser(t, "user_dave").mutation(groupsFaces.setFaceRecognition, { groupId: other, on: true });
+  }
   return {
     users: { alice, bob, carol, dave, erin, frank, wm },
     groups: { club, other },

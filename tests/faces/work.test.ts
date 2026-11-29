@@ -38,16 +38,16 @@ async function claimAll(t: ReturnType<typeof newT>, runId: string) {
 }
 
 describe("de backfill: elke bestaande foto één keer", () => {
-  it("alle foto's met formaten, in en buiten albums, komen precies één keer", async () => {
+  it("alle foto's met formaten in een album van een groep met de schakelaar aan komen precies één keer; een foto in geen album niet (besluit 20)", async () => {
     const t = newT();
     const w = await seedWorld(t);
     const a = await seedPhoto(t, w.users.alice, { albums: inClub(w) });
     const b = await seedPhoto(t, w.users.dave, { albums: inOther(w) });
-    const c = await seedPhoto(t, w.users.carol); // in geen album
+    await seedPhoto(t, w.users.carol); // in geen album
     const service = new FakeService();
     const [first] = await settle(t, service);
-    expect(first!.claimed.map((x) => x.photoId).sort()).toEqual([a.photoId, b.photoId, c.photoId].sort());
-    expect(first!.stored.sort()).toEqual([a.photoId, b.photoId, c.photoId].sort());
+    expect(first!.claimed.map((x) => x.photoId).sort()).toEqual([a.photoId, b.photoId].sort());
+    expect(first!.stored.sort()).toEqual([a.photoId, b.photoId].sort());
     // Een volgende run krijgt niets meer.
     const again = await service.run(t);
     expect(again.claimed).toEqual([]);
@@ -145,7 +145,7 @@ describe("A7: claim", () => {
   it("niet meer dan gevraagd, en hooguit 50; standaard 10", async () => {
     const t = newT();
     const w = await seedWorld(t);
-    for (let i = 0; i < 60; i++) await seedPhoto(t, w.users.alice);
+    for (let i = 0; i < 60; i++) await seedPhoto(t, w.users.alice, { albums: inClub(w) });
     const runId = await startRunOk(t);
     expect(await claimOk(t, runId, 3)).toHaveLength(3);
     expect(await claimOk(t, runId)).toHaveLength(10);
@@ -155,7 +155,7 @@ describe("A7: claim", () => {
   it("een geclaimde foto komt niet nog eens in dezelfde run", async () => {
     const t = newT();
     const w = await seedWorld(t);
-    for (let i = 0; i < 4; i++) await seedPhoto(t, w.users.alice);
+    for (let i = 0; i < 4; i++) await seedPhoto(t, w.users.alice, { albums: inClub(w) });
     const runId = await startRunOk(t);
     const first = await claimOk(t, runId, 2);
     const second = await claimOk(t, runId, 10);

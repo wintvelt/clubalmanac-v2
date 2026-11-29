@@ -46,7 +46,8 @@ export const SHAPE = {
     // vult hem nog wel, zodat zijn afwezigheid in de response iets bewijst.
   ],
   // WP16 (besluit 3, A paste aan): de gekozen datum uit v1.
-  group: ["_id", "name", "description", "coverPhotoId", "sortDate", "createdBy", "createdAt"],
+  // WP43 besluit 20: de schakelaar voor gezichtsherkenning, altijd een boolean.
+  group: ["_id", "name", "description", "coverPhotoId", "sortDate", "createdBy", "createdAt", "faceRecognition"],
   membership: ["_id", "userId", "groupId", "role", "joinedAt"],
   album: [
     "_id",
