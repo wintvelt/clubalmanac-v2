@@ -73,6 +73,11 @@ export default defineSchema({
     sortDate: v.optional(v.number()),
     createdBy: v.id("users"),
     createdAt: v.number(),
+    // WP43 besluit 20: gezichtsherkenning aan in deze groep (leeg is uit).
+    // Alleen de oprichter zet het, via groups.setFaceRecognition.
+    // `faceRecognitionAt`: wanneer het laatst gezet is (voor MON1).
+    faceRecognition: v.optional(v.boolean()),
+    faceRecognitionAt: v.optional(v.number()),
   }).index("by_createdBy", ["createdBy"]),
 
   // Lidmaatschap user ↔ group. Vervangt UM records.
@@ -507,4 +512,170 @@ export default defineSchema({
     emailSent: v.boolean(),
     lastHeartbeatAt: v.number(),
   }).index("by_runAt", ["runAt"]),
+
+  // ──────────────────────────────────────────────────────────────────
+  // Gezichtsherkenning (WP43, convex/faces.ts)
+  // ──────────────────────────────────────────────────────────────────
+  // Spec: docs/work-packages/WP43-gezichtsherkenning.md §A6. Een plek is
+  // `{ x, y, w, h }` tussen 0 en 1, als deel van de ruwe pixels van *groot*
+  // (A1.2): draaien maakt hem niet ongeldig. Kenmerken (128 getallen) verlaten
+  // de backend nooit (invariant 12). Geen verwijzing naar een run of naar de
+  // oprichter die besliste (A6).
+
+  // Eén rij per lid met toestemming. Geen rij = geen toestemming (invariant 13).
+  // `wiping`: de toestemming is uit en het wissen (FC1) loopt nog, sinds
+  // `wipingSince`; dan telt de rij niet als toestemming en weigert aanzetten
+  // (A-keuze 17). Als het wissen klaar is, gaat de rij weg. Verandert alleen
+  // bij aan- en uitzetten: de planning staat in `faceJobs`.
+  faceConsents: defineTable({
+    userId: v.id("users"),
+    since: v.number(),
+    wiping: v.optional(v.boolean()),
+    wipingSince: v.optional(v.number()),
+  }).index("by_user", ["userId"]),
+
+  // Wat er voor een lid gepland staat (A6 "Planning apart"), één rij per lid:
+  // de beoordeling die nog moet lopen (`reassessJob`, en of die een ronde mag
+  // geven) en de uitgestelde ronde (`roundJob`). A4.4 ontdubbelen: hooguit één
+  // van elk. Apart van `faceConsents`, zodat een planning geen live query laat
+  // herdraaien. Toestemming uit en account weg ruimen de rij op.
+  faceJobs: defineTable({
+    userId: v.id("users"),
+    reassessJob: v.optional(v.id("_scheduled_functions")),
+    reassessRescan: v.optional(v.boolean()),
+    roundJob: v.optional(v.id("_scheduled_functions")),
+  }).index("by_user", ["userId"]),
+
+  // Eén rij per foto die de service (nog) moet zien of al zag. `photoCreatedAt`
+  // is de `_creationTime` van de foto: de nieuwste rij is de grens tot waar
+  // foto's een rij hebben (de rest komt erbij bij de volgende claim). `todo`:
+  // de foto moet (misschien) door de service (nieuw, gedraaid, nieuwe ronde,
+  // mislukt); `claim` beslist met de foto erbij. `orientation` en `model`
+  // horen bij het laatste bewaarde resultaat, `firstResultAt` bij het eerste
+  // (de eerste verwerking, A4). `failures` telt de mislukte pogingen voor
+  // `failedOrientation` (A13). `claim.run` is de sleutel van de run (geen
+  // id): hij telt alleen zolang die run loopt en de stand niet veranderde.
+  // `claim.closed`: de run meldde een fout voor deze foto; hij krijgt hem niet
+  // nog eens, de volgende run wel.
+  faceScans: defineTable({
+    photoId: v.id("photos"),
+    photoCreatedAt: v.number(),
+    todo: v.boolean(),
+    orientation: v.optional(v.number()),
+    model: v.optional(v.string()),
+    firstResultAt: v.optional(v.number()),
+    failures: v.number(),
+    failedOrientation: v.optional(v.number()),
+    claim: v.optional(v.object({ run: v.string(), orientation: v.number(), closed: v.optional(v.boolean()) })),
+    // Besluit 15: de foto moet opnieuw door de service, los van de stand (een
+    // ronde na een nieuwe referentie, of een aangewezen gezicht zonder
+    // kenmerken).
+    again: v.optional(v.boolean()),
+  })
+    .index("by_photo", ["photoId"])
+    .index("by_photoCreated", ["photoCreatedAt"])
+    .index("by_todo", ["todo"])
+    .index("by_model", ["model"])
+    .index("by_failures", ["failures"]),
+
+  // Eén rij per gevonden gezicht, zonder kenmerken (die staan in
+  // `faceEmbeddings`, zodat lezen ze nooit laadt). `userId`/`how`: het lid van
+  // dit gezicht en hoe (automatisch, of met de hand door het lid zelf of een
+  // oprichter). `hasEmbedding`: er is een rij in `faceEmbeddings`; alleen bij
+  // een lid met toestemming, of hooguit 30 dagen in een groepje (`cluster`,
+  // een ondoorzichtige sleutel, tot `expiresAt`; `open`). `notMember`: de
+  // oprichter markeerde het als "geen lid" (besluit 10).
+  faces: defineTable({
+    photoId: v.id("photos"),
+    box: v.object({ x: v.number(), y: v.number(), w: v.number(), h: v.number() }),
+    score: v.number(),
+    hasEmbedding: v.optional(v.boolean()),
+    userId: v.optional(v.id("users")),
+    how: v.optional(v.union(v.literal("auto"), v.literal("member"), v.literal("founder"))),
+    cluster: v.optional(v.string()),
+    expiresAt: v.optional(v.number()),
+    open: v.optional(v.boolean()),
+    notMember: v.optional(v.boolean()),
+    // Besluit 16: `ref` = het oordeel over dit met de hand aangewezen gezicht
+    // (telt als referentie of niet; een vreemd gezicht na 3 referenties en
+    // "geen lid" niet), zolang het van hetzelfde lid is. `refScope`: een referentie van een oprichter telt alleen
+    // in zijn groep (het group-id als tekst, geen verwijzing: is de groep weg,
+    // dan telt hij nergens meer).
+    ref: v.optional(v.boolean()),
+    refScope: v.optional(v.string()),
+    // N3: dit gezicht had "geen lid" en wordt nooit een referentie, ook niet
+    // na "dit ben ik niet" en opnieuw aanwijzen; gaat mee naar dezelfde plek.
+    neverRef: v.optional(v.boolean()),
+  })
+    .index("by_photo", ["photoId"])
+    .index("by_user", ["userId"])
+    .index("by_user_how", ["userId", "how"])
+    .index("by_expires", ["expiresAt"])
+    .index("by_cluster", ["cluster"])
+    .index("by_how", ["how"]),
+
+  // De kenmerken (128 getallen) van één gezicht. Verlaten de backend nooit
+  // (invariant 12). `open` volgt `faces.open`: de vector-index zoekt alleen in
+  // open groepjes (A4 Groepjes 1).
+  faceEmbeddings: defineTable({
+    faceId: v.id("faces"),
+    embedding: v.array(v.float64()),
+    open: v.optional(v.boolean()),
+  })
+    .index("by_face", ["faceId"])
+    .vectorIndex("by_open_embedding", {
+      vectorField: "embedding",
+      dimensions: 128,
+      filterFields: ["open"],
+    }),
+
+  // Beslissingen met de hand over (foto, lid): staat erop (`on`) of niet, door
+  // het lid zelf of door een oprichter (wie niet: de laatste oprichter wint).
+  // Hooguit één rij per (foto, lid, door). `box`: het aangewezen gezicht.
+  photoPeople: defineTable({
+    photoId: v.id("photos"),
+    userId: v.id("users"),
+    on: v.boolean(),
+    by: v.union(v.literal("member"), v.literal("founder")),
+    at: v.number(),
+    box: v.optional(v.object({ x: v.number(), y: v.number(), w: v.number(), h: v.number() })),
+    // Besluit 16c: bij een oprichter de groep waarin zijn aanwijzing als
+    // referentie telt (het group-id als tekst). Het oordeel of het een
+    // referentie is, hoort bij het gezicht (`faces.ref`, N6).
+    scope: v.optional(v.string()),
+  })
+    .index("by_photo", ["photoId"])
+    .index("by_user", ["userId"])
+    .index("by_photo_user", ["photoId", "userId"]),
+
+  // Besluit 15: één rij per ronde over oude foto's (het begin), los van een
+  // foto, zodat de poort van 24 uur niet verschuift als een foto weggaat
+  // (heraudit N2). Geen verwijzing; ouder dan 14 dagen gaat weg, behalve de
+  // laatste.
+  faceRounds: defineTable({
+    startedAt: v.number(),
+  }).index("by_started", ["startedAt"]),
+
+  // Eén rij per run van de service. Geen verwijzing; ouder dan 14 dagen gaat
+  // weg (behalve de laatste geslaagde, voor MON1). `key` is het `runId` dat de
+  // service krijgt. `succeededAt`: afgemeld en niet elke foto mislukt (A11).
+  faceRuns: defineTable({
+    key: v.string(),
+    seq: v.number(),
+    startedAt: v.number(),
+    lastSeenAt: v.number(),
+    endedAt: v.optional(v.number()),
+    finished: v.boolean(),
+    // Besluit 17: stond er bij het begin werk open? Dan telt hij alleen als
+    // geslaagd als hij iets claimde.
+    workAtStart: v.optional(v.boolean()),
+    succeededAt: v.optional(v.number()),
+    claimed: v.number(),
+    stored: v.number(),
+    failed: v.number(),
+    skipped: v.number(),
+  })
+    .index("by_key", ["key"])
+    .index("by_started", ["startedAt"])
+    .index("by_succeeded", ["succeededAt"]),
 });

@@ -1,0 +1,36 @@
+# WP43 §A3: één OCI-image, portable (invariant 1). Bouwen vanuit de root van
+# de repo (zoals in docs/runbooks/gezichtsherkenning.md):
+#   container build -t clubalmanac-faces:latest -f services/faces/Containerfile services/faces
+# Met docker: docker build -t clubalmanac-faces:latest -f services/faces/Containerfile services/faces
+# Voor AWS of Cloudflare (x86): --platform linux/amd64.
+#
+# Het model zit in de image (invariant 5), op hash gecontroleerd met zijn
+# LICENSE (A2). Besluit 17: de base-image op digest (de index van
+# python:3.13-slim op 2026-11-24, arm64 en amd64), de pip-pakketten op hash.
+# Bijwerken: nieuwe digest via `docker buildx imagetools inspect python:3.13-slim`.
+# De pytest-tests draaien bij elke build; een rode test breekt de build
+# (besluit 14). Geen geheim in de image (invariant 9): CONVEX_SITE_URL en
+# FACES_SECRET komen bij het starten.
+
+FROM python:3.13-slim@sha256:7249d5587b78209a006dc4a3b5340678f84ea729239193aa559962cd8c1fce50 AS base
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 FACES_MODELS_DIR=/opt/faces/models
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /opt/faces
+COPY requirements.txt fetch_models.sh ./
+RUN pip install --require-hashes -r requirements.txt && sh fetch_models.sh /opt/faces/models
+COPY faces_service ./faces_service
+
+FROM base AS test
+COPY requirements-dev.txt ./
+RUN pip install --require-hashes -r requirements-dev.txt
+COPY tests ./tests
+RUN python -m pytest -q tests && touch /opt/faces/.tests-passed
+
+FROM base AS final
+# Afhankelijk van de test-stage, zodat de tests altijd meedraaien.
+COPY --from=test /opt/faces/.tests-passed /opt/faces/.tests-passed
+RUN apt-get purge -y curl && apt-get autoremove -y && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --uid 10001 faces
+USER faces
+ENTRYPOINT ["python", "-m", "faces_service"]

@@ -1,0 +1,2264 @@
+import { ConvexError, v, type Infer } from "convex/values";
+import {
+  internalAction,
+  internalMutation,
+  internalQuery,
+  mutation,
+  query,
+  type ActionCtx,
+  type MutationCtx,
+  type QueryCtx,
+} from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
+import { internal } from "./_generated/api";
+import { requireCurrentUser } from "./users";
+import { getMembership, NOT_MEMBER, refuse, requireFounder, requireMemberForRead } from "./groups";
+import { canAccessPhoto } from "./lib/photoAccess";
+import { hasCompleteFormats } from "./lib/formatSet";
+import { constantTimeEqual } from "./lib/constantTime";
+import { dropEmbedding, faceOrientation, wipeFacesOfUser } from "./lib/faceCascade";
+
+// WP43 — gezichtsherkenning. Spec: docs/work-packages/WP43-gezichtsherkenning.md
+// (besluiten 1-14, §A4 indelen, §A6 gegevens, §A7 routes, §A8 functies,
+// §A9 testfunctie, §A10 cascades, §A11 bewaking, §A13 getallen).
+//
+// De service (services/faces/) zoekt per foto de gezichten en rekent hun
+// kenmerken uit; hij vergeet alles na de foto en leest nooit kenmerken uit
+// Convex (A-invariant 1). Convex deelt in (A4):
+//   1. beslissingen met de hand over (foto, lid) gaan voor; een beslissing met
+//      een plek koppelt het gezicht op die plek (overlap ≥ 0,5);
+//   2. automatisch: elk vrij gezicht met kenmerken tegen de referenties (met
+//      de hand aangewezen gezichten, de nieuwste 50 per lid) van de leden met
+//      toestemming in de kring (een groep waarin de foto in een album staat,
+//      besluit 13). Per foto een lid hooguit één keer, het beste gezicht;
+//   3. alleen bij de eerste verwerking: een gezicht zonder lid komt in het
+//      open groepje met het meest gelijkende gezicht, of begint er een. Zijn
+//      kenmerken blijven hooguit 30 dagen (besluit 9, 11; FC2).
+// Een nieuwe ronde (draaien, een nieuwe referentie of kring) vergeet een
+// gezicht zonder lid meteen. Wat geldt: eerst het lid zelf, dan een
+// oprichter, dan automatisch (A-invariant 3).
+//
+// Toegang (A16): lezen alleen met foto-toegang (WP23), en alleen leden met
+// toestemming die de caller zelf is of met wie hij nu een groep deelt.
+// Kenmerken verlaten de backend nooit: geen enkele return-validator heeft ze.
+// De service praat alleen via de routes van A7, achter `FACES_SECRET`; deze
+// module logt niets van het geheim, de header of de body.
+
+// --- getallen (A13) -----------------------------------------------------------
+
+/** A2: kenmerken van een ander model worden nooit vergeleken (A-invariant 6). */
+export const FACES_MODEL = "yunet-2023mar+sface-2021dec";
+const DIM = 128;
+const THRESHOLD = 0.363;
+const MIN_OVERLAP = 0.5;
+const REFERENCES_PER_MEMBER = 50;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const KEEP_MS = 30 * DAY_MS;
+/** A11: een gezicht zonder lid met kenmerken van meer dan 31 dagen: de wisronde loopt niet. */
+const OVERDUE_MS = DAY_MS;
+const RUN_IDLE_MS = 10 * 60 * 1000;
+const RUN_KEEP_MS = 14 * DAY_MS;
+const NO_SUCCESS_MS = 48 * 60 * 60 * 1000;
+const MAX_ATTEMPTS = 3;
+const CLAIM_DEFAULT = 10;
+const CLAIM_MAX = 50;
+const MAX_FACES = 100;
+const MAX_ERROR_LENGTH = 200;
+const MAX_BODY_BYTES = 256 * 1024;
+const MIN_SECRET_LENGTH = 32;
+/** Per gezicht zoveel buren uit de vector-index (open groepjes); Convex rekent zelf na. */
+const NEIGHBOURS = 8;
+const REGISTER_BATCH = 500;
+const REASSESS_BATCH = 25;
+const FORGET_BATCH = 500;
+const WIPE_BATCH = 500;
+/** FG3: zoveel gezichten bekijkt het vangnet per aanroep; is er meer, dan plant hij zichzelf opnieuw. */
+export const SWEEP_BATCH = 2000;
+/** A11 (besluit 20): zo lang mogen kenmerken buiten een groep met de schakelaar aan blijven. */
+const SWITCH_STUCK_MS = 2 * 60 * 60 * 1000;
+/** Besluit 15: hooguit één ronde over oude foto's per 24 uur, voor alle leden samen. */
+const ROUND_GAP_MS = 24 * 60 * 60 * 1000;
+/** A11 (heraudit N3): zo lang mag het wissen van FC1 duren voor MON1 het meldt. */
+const WIPE_STUCK_MS = 60 * 60 * 1000;
+
+const boxValidator = v.object({ x: v.number(), y: v.number(), w: v.number(), h: v.number() });
+type Box = Infer<typeof boxValidator>;
+type How = "auto" | "member" | "founder";
+
+// --- kleine helpers ------------------------------------------------------------
+
+/** De stand van de foto zoals de service hem krijgt (A5): leeg of ongeldig wordt 1. */
+function orientationOf(photo: Doc<"photos">): number {
+  return faceOrientation(photo.exifOrientation);
+}
+
+function cosine(a: number[], b: number[]): number {
+  let dot = 0;
+  let na = 0;
+  let nb = 0;
+  for (let i = 0; i < a.length && i < b.length; i++) {
+    dot += a[i]! * b[i]!;
+    na += a[i]! * a[i]!;
+    nb += b[i]! * b[i]!;
+  }
+  return na === 0 || nb === 0 ? 0 : dot / Math.sqrt(na * nb);
+}
+
+/** Doorsnede gedeeld door vereniging (A13). */
+function overlap(a: Box, b: Box): number {
+  const w = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
+  const h = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+  const inter = w * h;
+  const union = a.w * a.h + b.w * b.h - inter;
+  return union <= 0 ? 0 : inter / union;
+}
+
+function newClusterKey(now: number): string {
+  return `g${now.toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function isManual(how: How | undefined): how is "member" | "founder" {
+  return how === "member" || how === "founder";
+}
+
+async function hasConsent(ctx: QueryCtx, userId: Id<"users">): Promise<boolean> {
+  const row = await ctx.db
+    .query("faceConsents")
+    .withIndex("by_user", (q) => q.eq("userId", userId))
+    .first();
+  return row !== null && row.wiping !== true;
+}
+
+async function groupsOfPhoto(ctx: QueryCtx, photoId: Id<"photos">): Promise<Id<"groups">[]> {
+  const aps = await ctx.db
+    .query("albumPhotos")
+    .withIndex("by_photo", (q) => q.eq("photoId", photoId))
+    .collect();
+  return [...new Set(aps.map((ap) => ap.groupId))];
+}
+
+/** Besluit 20: de groepen van de foto waar gezichtsherkenning aan staat. */
+async function activeGroupsOfPhoto(ctx: QueryCtx, photoId: Id<"photos">): Promise<Id<"groups">[]> {
+  const out: Id<"groups">[] = [];
+  for (const groupId of await groupsOfPhoto(ctx, photoId)) {
+    if ((await ctx.db.get(groupId))?.faceRecognition === true) out.push(groupId);
+  }
+  return out;
+}
+
+/** Besluit 20 (A-keuze 21): de caller is lid van een groep van de foto met de schakelaar aan. */
+async function seesFacesOn(ctx: QueryCtx, userId: Id<"users">, photoId: Id<"photos">): Promise<boolean> {
+  for (const groupId of await activeGroupsOfPhoto(ctx, photoId)) {
+    if (await getMembership(ctx, userId, groupId)) return true;
+  }
+  return false;
+}
+
+/**
+ * Besluit 13 en 20: het lid is nu lid van een groep waarin de foto in een
+ * album staat en waar gezichtsherkenning aan staat.
+ */
+async function inCircle(ctx: QueryCtx, userId: Id<"users">, photoId: Id<"photos">): Promise<boolean> {
+  for (const groupId of await activeGroupsOfPhoto(ctx, photoId)) {
+    if (await getMembership(ctx, userId, groupId)) return true;
+  }
+  return false;
+}
+
+/** A-invariant 9: de caller zelf, of een lid met wie hij nu een groep deelt. */
+async function sharesGroup(ctx: QueryCtx, a: Id<"users">, b: Id<"users">): Promise<boolean> {
+  if (a === b) return true;
+  const mine = await ctx.db
+    .query("memberships")
+    .withIndex("by_user", (q) => q.eq("userId", a))
+    .collect();
+  for (const m of mine) {
+    if (await getMembership(ctx, b, m.groupId)) return true;
+  }
+  return false;
+}
+
+/** De beslissing die geldt per lid op een foto: eerst het lid zelf, dan een oprichter. */
+async function decisionsOf(ctx: QueryCtx, photoId: Id<"photos">): Promise<Map<Id<"users">, Doc<"photoPeople">>> {
+  const rows = await ctx.db
+    .query("photoPeople")
+    .withIndex("by_photo", (q) => q.eq("photoId", photoId))
+    .collect();
+  const out = new Map<Id<"users">, Doc<"photoPeople">>();
+  for (const row of rows) {
+    const current = out.get(row.userId);
+    if (!current || (current.by === "founder" && row.by === "member")) out.set(row.userId, row);
+  }
+  return out;
+}
+
+async function decisionOf(
+  ctx: QueryCtx,
+  photoId: Id<"photos">,
+  userId: Id<"users">,
+): Promise<{ member: Doc<"photoPeople"> | null; founder: Doc<"photoPeople"> | null }> {
+  const rows = await ctx.db
+    .query("photoPeople")
+    .withIndex("by_photo_user", (q) => q.eq("photoId", photoId).eq("userId", userId))
+    .collect();
+  return {
+    member: rows.find((r) => r.by === "member") ?? null,
+    founder: rows.find((r) => r.by === "founder") ?? null,
+  };
+}
+
+/** De referenties met kenmerken die een gezicht een lid geven, per foto (A4.1). */
+function referencesOn(faces: Doc<"faces">[]): Map<Id<"users">, Set<Id<"faces">>> {
+  const out = new Map<Id<"users">, Set<Id<"faces">>>();
+  for (const f of faces) {
+    if (f.userId === undefined || !isManual(f.how) || f.ref !== true || f.hasEmbedding !== true) continue;
+    const set = out.get(f.userId) ?? new Set<Id<"faces">>();
+    set.add(f._id);
+    out.set(f.userId, set);
+  }
+  return out;
+}
+
+async function facesOfPhoto(ctx: QueryCtx, photoId: Id<"photos">): Promise<Doc<"faces">[]> {
+  return await ctx.db
+    .query("faces")
+    .withIndex("by_photo", (q) => q.eq("photoId", photoId))
+    .collect();
+}
+
+/** De kenmerken van een gezicht (alleen in mutations die indelen; nooit in een read). */
+async function embeddingOf(ctx: QueryCtx, faceId: Id<"faces">): Promise<Doc<"faceEmbeddings"> | null> {
+  return await ctx.db
+    .query("faceEmbeddings")
+    .withIndex("by_face", (q) => q.eq("faceId", faceId))
+    .first();
+}
+
+// --- indelen (A4) ---------------------------------------------------------------
+
+type Mode = "first" | "again" | "reassess";
+type ReferenceCache = Map<Id<"users">, Reference[]>;
+
+type Reference = {
+  faceId: Id<"faces">;
+  photoId: Id<"photos">;
+  embedding: number[];
+  scope?: string;
+  /** Besluit 20: de foto van de referentie staat in een groep met de schakelaar aan. */
+  active: boolean;
+};
+
+/**
+ * Of een referentie voor een foto in deze (actieve) groepen telt (besluit
+ * 16c). Voor het oordeel van A4.1 (`forVerdict`) telt bovendien alleen een
+ * referentie op een foto in een groep met de schakelaar aan (besluit 20).
+ */
+function countsFor(r: Reference, photoId: Id<"photos">, photoGroups: string[], forVerdict = false): boolean {
+  if (forVerdict && !r.active) return false;
+  return r.photoId !== photoId && (r.scope === undefined || photoGroups.includes(r.scope));
+}
+
+/**
+ * De nieuwste 50 referenties met kenmerken van een lid (A4.1). `scope`: een
+ * referentie van de oprichter van groep G telt alleen bij foto's in G
+ * (besluit 16c); zonder scope telt hij in alle groepen van het lid.
+ */
+async function referencesOf(ctx: QueryCtx, userId: Id<"users">, cache: ReferenceCache): Promise<Reference[]> {
+  const cached = cache.get(userId);
+  if (cached) return cached;
+  const rows: Doc<"faces">[] = [];
+  for (const how of ["member", "founder"] as const) {
+    rows.push(
+      ...(await ctx.db
+        .query("faces")
+        .withIndex("by_user_how", (q) => q.eq("userId", userId).eq("how", how))
+        .order("desc")
+        .take(REFERENCES_PER_MEMBER * 2)),
+    );
+  }
+  const refs: Reference[] = [];
+  for (const f of rows
+    .filter((f) => f.hasEmbedding === true && f.ref === true)
+    .sort((a, b) => b._creationTime - a._creationTime)
+    .slice(0, REFERENCES_PER_MEMBER)) {
+    const e = await embeddingOf(ctx, f._id);
+    if (e) {
+      const active = (await activeGroupsOfPhoto(ctx, f.photoId)).length > 0;
+      refs.push({ faceId: f._id, photoId: f.photoId, embedding: e.embedding, scope: f.refScope, active });
+    }
+  }
+  cache.set(userId, refs);
+  return refs;
+}
+
+/** Open gezichten (A4 Groepjes 1) uit de vector-index, nagekeken in deze transactie. */
+async function openNeighbours(
+  ctx: QueryCtx,
+  ids: Id<"faceEmbeddings">[],
+  photoId: Id<"photos">,
+  now: number,
+): Promise<{ cluster: string; embedding: number[] }[]> {
+  const out: { cluster: string; embedding: number[] }[] = [];
+  for (const id of new Set(ids)) {
+    const e = await ctx.db.get(id);
+    const f = e ? await ctx.db.get(e.faceId) : null;
+    if (
+      e &&
+      f &&
+      f.photoId !== photoId &&
+      f.open === true &&
+      f.userId === undefined &&
+      f.notMember !== true &&
+      f.hasEmbedding === true &&
+      f.cluster !== undefined &&
+      (f.expiresAt ?? 0) > now
+    ) {
+      out.push({ cluster: f.cluster, embedding: e.embedding });
+    }
+  }
+  return out;
+}
+
+type FaceState = Pick<
+  Doc<"faces">,
+  "userId" | "how" | "hasEmbedding" | "cluster" | "expiresAt" | "open" | "notMember" | "ref" | "refScope" | "neverRef"
+>;
+
+const STATE_KEYS = [
+  "userId",
+  "how",
+  "hasEmbedding",
+  "cluster",
+  "expiresAt",
+  "open",
+  "notMember",
+  "ref",
+  "refScope",
+  "neverRef",
+] as const;
+
+/** Besluit 16a: vanaf zoveel referenties moet een nieuwe op een bestaande lijken. */
+const REFERENCES_BEFORE_CHECK = 3;
+
+/**
+ * Of een met de hand aangewezen gezicht een referentie is (A4.1, besluit 16a).
+ * Het oordeel hoort bij het gezicht op die plek (N6): het blijft zolang dit
+ * gezicht van dit lid is, en een nieuw gezicht (na draaien of een nieuwe
+ * ronde) wordt opnieuw beoordeeld. Nooit bij "geen lid", ook niet later
+ * (`neverRef`, N3). Met al 3 referenties die voor deze foto gelden (N4: van
+ * het lid zelf, of van een oprichter van een groep van de foto), alleen als
+ * het op een daarvan lijkt. Zonder kenmerken (nog) niet te beoordelen.
+ */
+async function referenceVerdict(
+  ctx: MutationCtx,
+  d: Doc<"photoPeople">,
+  f: Doc<"faces">,
+  embedding: number[] | undefined,
+  photoGroups: string[],
+  cache: ReferenceCache,
+  rejudge = false,
+): Promise<boolean | undefined> {
+  if (f.notMember === true || f.neverRef === true) return false;
+  if (!rejudge && f.userId === d.userId && isManual(f.how)) {
+    if (f.ref !== undefined) return f.ref;
+    // Met de hand aangewezen vóór het oordeel bestond (R4): geen voorbeeld,
+    // tot het lid of de oprichter het opnieuw aanwijst.
+    if (embedding !== undefined) return false;
+  }
+  if (embedding === undefined) return undefined;
+  const others = (await referencesOf(ctx, d.userId, cache)).filter((r) => countsFor(r, f.photoId, photoGroups, true));
+  return others.length < REFERENCES_BEFORE_CHECK || others.some((r) => cosine(embedding, r.embedding) >= THRESHOLD);
+}
+
+/**
+ * Deelt de gezichten van één foto in (A4) en schrijft het resultaat. Geeft de
+ * referenties met kenmerken daarna, per lid.
+ * - `first`: de eerste verwerking; een gezicht zonder lid komt in een groepje.
+ * - `again`: een nieuwe ronde van de service; een gezicht zonder lid wordt vergeten.
+ * - `reassess`: Convex beoordeelt opnieuw (nieuwe referentie, kring, beslissing);
+ *   een gezicht in een open groepje blijft daar, een gezicht dat zijn lid
+ *   verliest, verliest zijn kenmerken.
+ */
+async function classify(
+  ctx: MutationCtx,
+  photoId: Id<"photos">,
+  mode: Mode,
+  near: Id<"faceEmbeddings">[] = [],
+  cache: ReferenceCache = new Map(),
+  rejudge?: Id<"faces">,
+): Promise<Map<Id<"users">, Set<Id<"faces">>>> {
+  const now = Date.now();
+  const faces = (await facesOfPhoto(ctx, photoId)).sort((a, b) => a._creationTime - b._creationTime);
+  const embeddings = new Map<Id<"faces">, number[]>();
+  for (const f of faces) {
+    if (f.hasEmbedding !== true) continue;
+    const e = await embeddingOf(ctx, f._id);
+    if (e) embeddings.set(f._id, e.embedding);
+  }
+  const decisions = new Map<Id<"users">, Doc<"photoPeople">>();
+  for (const [userId, d] of await decisionsOf(ctx, photoId)) {
+    if (await hasConsent(ctx, userId)) decisions.set(userId, d);
+  }
+  // Besluit 20: alleen groepen met de schakelaar aan tellen (kring, groepjes, oordeel).
+  const active = await activeGroupsOfPhoto(ctx, photoId);
+  const photoGroups = active as string[];
+
+  const assigned = new Map<Id<"faces">, { userId: Id<"users">; how: How; ref?: boolean; scope?: string }>();
+  const taken = new Set<Id<"users">>();
+
+  // 1. Met de hand, met een plek: het lid zelf vóór een oprichter, nieuwste eerst.
+  const withBox = [...decisions.values()]
+    .filter((d) => d.on && d.box !== undefined)
+    .sort((a, b) => (a.by === b.by ? b.at - a.at : a.by === "member" ? -1 : 1));
+  for (const d of withBox) {
+    let best: Doc<"faces"> | null = null;
+    let bestOverlap = MIN_OVERLAP;
+    for (const f of faces) {
+      if (assigned.has(f._id)) continue;
+      const o = overlap(f.box, d.box!);
+      if (o >= bestOverlap && (best === null || o > bestOverlap)) {
+        best = f;
+        bestOverlap = o;
+      }
+    }
+    if (best) {
+      const ref = await referenceVerdict(ctx, d, best, embeddings.get(best._id), photoGroups, cache, best._id === rejudge);
+      assigned.set(best._id, { userId: d.userId, how: d.by, ref, ...(d.scope ? { scope: d.scope } : {}) });
+      taken.add(d.userId);
+    }
+  }
+
+  // 2. Automatisch, in de kring, tegen de referenties.
+  const excluded = new Set<Id<"users">>(
+    [...decisions.values()].filter((d) => !d.on || d.box !== undefined).map((d) => d.userId),
+  );
+  const candidates = new Set<Id<"users">>();
+  for (const groupId of active) {
+    const members = await ctx.db
+      .query("memberships")
+      .withIndex("by_group", (q) => q.eq("groupId", groupId))
+      .collect();
+    for (const m of members) {
+      if (excluded.has(m.userId) || taken.has(m.userId) || candidates.has(m.userId)) continue;
+      if (await hasConsent(ctx, m.userId)) candidates.add(m.userId);
+    }
+  }
+  const eligible = faces.filter((f) => !assigned.has(f._id) && embeddings.has(f._id) && f.notMember !== true);
+  const pairs: { face: Id<"faces">; userId: Id<"users">; score: number }[] = [];
+  if (eligible.length > 0) {
+    for (const userId of candidates) {
+      const refs = (await referencesOf(ctx, userId, cache)).filter((r) => countsFor(r, photoId, photoGroups));
+      if (refs.length === 0) continue;
+      for (const f of eligible) {
+        let score = -1;
+        for (const r of refs) score = Math.max(score, cosine(embeddings.get(f._id)!, r.embedding));
+        if (score >= THRESHOLD) pairs.push({ face: f._id, userId, score });
+      }
+    }
+  }
+  pairs.sort((a, b) => b.score - a.score);
+  for (const p of pairs) {
+    if (assigned.has(p.face) || taken.has(p.userId)) continue;
+    assigned.set(p.face, { userId: p.userId, how: "auto" });
+    taken.add(p.userId);
+  }
+
+  // 3. Schrijven; bij de eerste verwerking de groepjes.
+  const pool = mode === "first" ? await openNeighbours(ctx, near, photoId, now) : [];
+  const refsAfter = new Map<Id<"users">, Set<Id<"faces">>>();
+  const forget: FaceState = {
+    userId: undefined,
+    how: undefined,
+    hasEmbedding: undefined,
+    cluster: undefined,
+    expiresAt: undefined,
+    open: undefined,
+  };
+  for (const f of faces) {
+    const a = assigned.get(f._id);
+    const embedding = embeddings.get(f._id);
+    const has = embedding !== undefined ? true : undefined;
+    let next: FaceState;
+    if (a) {
+      const ref = isManual(a.how) ? a.ref : undefined;
+      next = {
+        userId: a.userId,
+        how: a.how,
+        hasEmbedding: has,
+        notMember: undefined,
+        ref,
+        refScope: ref === true ? a.scope : undefined,
+        // "Geen lid" weg, maar dit gezicht wordt nooit een referentie (N3).
+        neverRef: f.notMember === true || f.neverRef === true ? true : undefined,
+      };
+      if (ref === true && embedding !== undefined) {
+        const set = refsAfter.get(a.userId) ?? new Set<Id<"faces">>();
+        set.add(f._id);
+        refsAfter.set(a.userId, set);
+      }
+    } else if (f.notMember === true) {
+      next = { ...forget, notMember: true };
+    } else if (mode === "first" && embedding !== undefined && f.userId === undefined && active.length > 0) {
+      let best: { cluster: string; score: number } | null = null;
+      for (const p of pool) {
+        const score = cosine(embedding, p.embedding);
+        if (score >= THRESHOLD && (best === null || score > best.score)) best = { cluster: p.cluster, score };
+      }
+      const cluster = best?.cluster ?? newClusterKey(now);
+      pool.push({ cluster, embedding });
+      next = { hasEmbedding: true, cluster, expiresAt: now + KEEP_MS, open: true };
+    } else if (
+      mode === "reassess" &&
+      active.length > 0 &&
+      f.userId === undefined &&
+      f.open === true &&
+      embedding !== undefined &&
+      (f.expiresAt ?? 0) > now
+    ) {
+      next = { hasEmbedding: true, cluster: f.cluster, expiresAt: f.expiresAt, open: true };
+    } else {
+      next = { ...forget };
+    }
+    if (!a) next.neverRef = f.neverRef;
+    await writeState(ctx, f, next);
+  }
+  return refsAfter;
+}
+
+async function writeState(ctx: MutationCtx, f: Doc<"faces">, next: FaceState): Promise<void> {
+  const patch: Partial<FaceState> = {};
+  let changed = false;
+  for (const key of STATE_KEYS) {
+    const before = f[key];
+    const after = next[key];
+    if (before !== after) {
+      (patch as Record<string, unknown>)[key] = after;
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  await ctx.db.patch(f._id, patch);
+  // De kenmerken volgen: weg als het gezicht ze niet meer mag hebben, en
+  // `open` gelijk voor de vector-index.
+  if (next.hasEmbedding !== true) {
+    if (f.hasEmbedding === true) await dropEmbedding(ctx, f._id);
+  } else if (f.open !== next.open) {
+    const e = await embeddingOf(ctx, f._id);
+    if (e) await ctx.db.patch(e._id, { open: next.open });
+  }
+}
+
+/**
+ * Vergelijkt de referenties vóór en na, en plant een nieuwe beoordeling (A4.4):
+ * een nieuwe referentie mag een nieuwe ronde van de service geven, een
+ * vervallen referentie alleen een beoordeling in Convex.
+ */
+type ReferenceChanges = Map<Id<"users">, "added" | "lost">;
+
+function referenceChanges(
+  before: Map<Id<"users">, Set<Id<"faces">>> | Set<Id<"users">>,
+  after: Map<Id<"users">, Set<Id<"faces">>>,
+  into: ReferenceChanges = new Map(),
+): ReferenceChanges {
+  const users = new Set<Id<"users">>([...(before instanceof Map ? before.keys() : before), ...after.keys()]);
+  for (const userId of users) {
+    const was = before instanceof Map ? before.get(userId) ?? new Set<Id<"faces">>() : null;
+    const now = after.get(userId) ?? new Set<Id<"faces">>();
+    const hadAny = before instanceof Map ? (was?.size ?? 0) > 0 : before.has(userId);
+    const added = was ? [...now].some((id) => !was.has(id)) : now.size > 0 && !hadAny;
+    const lost = was ? [...was].some((id) => !now.has(id)) : hadAny && now.size === 0;
+    if (added) into.set(userId, "added");
+    else if (lost && into.get(userId) !== "added") into.set(userId, "lost");
+  }
+  return into;
+}
+
+/**
+ * Per lid hooguit één beoordeling die nog niet liep (heraudit N1): staat er
+ * al een, dan doet een nieuwe niets, of vervangt hem als de nieuwe ook een
+ * ronde mag geven en de oude niet.
+ */
+async function scheduleReferenceChanges(
+  ctx: MutationCtx,
+  changes: ReferenceChanges,
+  except: Id<"photos"> | undefined,
+): Promise<void> {
+  for (const [userId, kind] of changes) {
+    const rescan = kind === "added";
+    const row = await jobsOf(ctx, userId);
+    const replacing = row !== null && (await isPending(ctx, row.reassessJob));
+    if (replacing) {
+      if (row.reassessRescan === true || !rescan) continue;
+      await ctx.scheduler.cancel(row.reassessJob!);
+    }
+    const jobId = await ctx.scheduler.runAfter(0, internal.faces.reassessUser, {
+      userId,
+      rescan,
+      // Vervangt hij een eerdere, dan telt geen enkele foto als "al gedaan".
+      ...(except && rescan && !replacing ? { except } : {}),
+    });
+    await setJobs(ctx, userId, row, { reassessJob: jobId, reassessRescan: rescan });
+  }
+}
+
+/** De planning van een lid (A6 "Planning apart"), of null. */
+async function jobsOf(ctx: QueryCtx, userId: Id<"users">): Promise<Doc<"faceJobs"> | null> {
+  return await ctx.db
+    .query("faceJobs")
+    .withIndex("by_user", (q) => q.eq("userId", userId))
+    .first();
+}
+
+async function setJobs(
+  ctx: MutationCtx,
+  userId: Id<"users">,
+  row: Doc<"faceJobs"> | null,
+  patch: Partial<Pick<Doc<"faceJobs">, "reassessJob" | "reassessRescan" | "roundJob">>,
+): Promise<void> {
+  if (row) await ctx.db.patch(row._id, patch);
+  else await ctx.db.insert("faceJobs", { userId, ...patch });
+}
+
+async function afterReferenceChange(
+  ctx: MutationCtx,
+  before: Map<Id<"users">, Set<Id<"faces">>> | Set<Id<"users">>,
+  after: Map<Id<"users">, Set<Id<"faces">>>,
+  except: Id<"photos">,
+): Promise<void> {
+  await scheduleReferenceChanges(ctx, referenceChanges(before, after), except);
+}
+
+/** Eén foto opnieuw door de service, los van de stand (telt niet als ronde). */
+async function markForService(ctx: MutationCtx, photoId: Id<"photos">): Promise<void> {
+  const scan = await ctx.db
+    .query("faceScans")
+    .withIndex("by_photo", (q) => q.eq("photoId", photoId))
+    .first();
+  if (scan && (!scan.todo || !scan.again)) await ctx.db.patch(scan._id, { todo: true, again: true });
+}
+
+/** Een gezicht dat een nieuwe ronde nodig heeft: geen kenmerken, geen lid, geen "geen lid" (A4.4). */
+function needsService(f: Doc<"faces">): boolean {
+  return f.hasEmbedding !== true && f.userId === undefined && f.notMember !== true;
+}
+
+// --- nieuwe beoordelingen (A4.4, gepland) --------------------------------------------
+
+/**
+ * Beoordeelt foto's opnieuw in Convex. Met `rescan` (een ronde, besluit 15)
+ * gaat een foto met een gezicht zonder kenmerken (en zonder lid of markering)
+ * ook opnieuw door de service.
+ */
+export const reassessPhotos = internalMutation({
+  args: { photoIds: v.array(v.id("photos")), rescan: v.boolean(), round: v.optional(v.number()) },
+  returns: v.null(),
+  handler: async (ctx, { photoIds, rescan, round }) => {
+    const cache: ReferenceCache = new Map();
+    for (const photoId of photoIds) {
+      const scan = await ctx.db
+        .query("faceScans")
+        .withIndex("by_photo", (q) => q.eq("photoId", photoId))
+        .first();
+      if (scan?.firstResultAt === undefined) continue;
+      const faces = await facesOfPhoto(ctx, photoId);
+      if (rescan && faces.some(needsService)) {
+        await ctx.db.patch(scan._id, { todo: true, again: true });
+        await recordRound(ctx, round ?? Date.now());
+      }
+      const before = referencesOn(faces);
+      const after = await classify(ctx, photoId, "reassess", [], cache);
+      await afterReferenceChange(ctx, before, after, photoId);
+    }
+    return null;
+  },
+});
+
+/** Het begin van een ronde, één rij per ronde (heraudit N2). */
+async function recordRound(ctx: MutationCtx, startedAt: number): Promise<void> {
+  const existing = await ctx.db
+    .query("faceRounds")
+    .withIndex("by_started", (q) => q.eq("startedAt", startedAt))
+    .first();
+  if (!existing) await ctx.db.insert("faceRounds", { startedAt });
+}
+
+async function lastRoundStart(ctx: QueryCtx): Promise<number | undefined> {
+  return (await ctx.db.query("faceRounds").withIndex("by_started").order("desc").first())?.startedAt;
+}
+
+async function scheduleReassess(
+  ctx: MutationCtx,
+  photoIds: Id<"photos">[],
+  rescan: boolean,
+  round?: number,
+): Promise<void> {
+  for (let i = 0; i < photoIds.length; i += REASSESS_BATCH) {
+    await ctx.scheduler.runAfter(0, internal.faces.reassessPhotos, {
+      photoIds: photoIds.slice(i, i + REASSESS_BATCH),
+      rescan,
+      ...(rescan && round !== undefined ? { round } : {}),
+    });
+  }
+}
+
+/** Of een geplande functie nog moet lopen. */
+async function isPending(ctx: QueryCtx, jobId: Id<"_scheduled_functions"> | undefined): Promise<boolean> {
+  if (!jobId) return false;
+  const job = await ctx.db.system.get(jobId);
+  return job !== null && (job.state.kind === "pending" || job.state.kind === "inProgress");
+}
+
+async function photosInGroup(ctx: QueryCtx, groupId: Id<"groups">): Promise<Id<"photos">[]> {
+  const aps = await ctx.db
+    .query("albumPhotos")
+    .withIndex("by_group", (q) => q.eq("groupId", groupId))
+    .collect();
+  return aps.map((ap) => ap.photoId);
+}
+
+/**
+ * Een referentie kwam erbij of ging weg: de foto's in de groepen van het lid,
+ * meteen in Convex. Met `rescan` (een nieuwe toewijzing met de hand) ook een
+ * ronde langs de service, hooguit één per 24 uur voor alle leden samen
+ * (besluit 15). Valt hij binnen 24 uur na het begin van de vorige ronde, dan
+ * wacht de ronde tot `slot`; rondes op hetzelfde `slot` horen samen.
+ */
+export const reassessUser = internalMutation({
+  args: {
+    userId: v.id("users"),
+    rescan: v.boolean(),
+    except: v.optional(v.id("photos")),
+    slot: v.optional(v.number()),
+  },
+  returns: v.null(),
+  handler: async (ctx, { userId, rescan, except, slot }) => {
+    const memberships = await ctx.db
+      .query("memberships")
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .collect();
+    const photoIds = new Set<Id<"photos">>();
+    for (const m of memberships) for (const p of await photosInGroup(ctx, m.groupId)) photoIds.add(p);
+    if (except) photoIds.delete(except);
+    if (!rescan) {
+      await scheduleReassess(ctx, [...photoIds], false);
+      return null;
+    }
+    const now = Date.now();
+    const lastRound = await lastRoundStart(ctx);
+    const allowed =
+      lastRound === undefined || now - lastRound >= ROUND_GAP_MS || (slot !== undefined && lastRound >= slot);
+    if (allowed) {
+      await scheduleReassess(ctx, [...photoIds], true, now);
+      return null;
+    }
+    // Nu alleen in Convex; de ronde zelf na de 24 uur (hij gaat niet verloren).
+    if (slot === undefined) await scheduleReassess(ctx, [...photoIds], false);
+    // Hooguit één uitgestelde ronde per lid (heraudit N1).
+    const row = await jobsOf(ctx, userId);
+    if (row && (await isPending(ctx, row.roundJob))) return null;
+    const next = lastRound + ROUND_GAP_MS;
+    const jobId = await ctx.scheduler.runAt(next, internal.faces.reassessUser, {
+      userId,
+      rescan: true,
+      ...(except ? { except } : {}),
+      slot: next,
+    });
+    await setJobs(ctx, userId, row, { roundJob: jobId });
+    return null;
+  },
+});
+
+/**
+ * Besluit 20, FG2: de schakelaar ging aan. Foto's van de groep die de service
+ * nooit had, gaan open voor de eerste verwerking; de rest wordt in Convex
+ * opnieuw beoordeeld, en foto's met gezichten zonder kenmerken krijgen een
+ * ronde met de poort van besluit 15 (hooguit één per 24 uur, samen met de rest).
+ */
+export const switchedOn = internalMutation({
+  args: { groupId: v.id("groups"), slot: v.optional(v.number()) },
+  returns: v.null(),
+  handler: async (ctx, { groupId, slot }) => {
+    if ((await ctx.db.get(groupId))?.faceRecognition !== true) return null;
+    const photoIds = [...new Set(await photosInGroup(ctx, groupId))];
+    if (slot === undefined) {
+      for (const photoId of photoIds) {
+        const scan = await ctx.db
+          .query("faceScans")
+          .withIndex("by_photo", (q) => q.eq("photoId", photoId))
+          .first();
+        if (scan && scan.firstResultAt === undefined && !scan.todo) await ctx.db.patch(scan._id, { todo: true });
+      }
+    }
+    const now = Date.now();
+    const lastRound = await lastRoundStart(ctx);
+    const allowed =
+      lastRound === undefined || now - lastRound >= ROUND_GAP_MS || (slot !== undefined && lastRound >= slot);
+    if (allowed) {
+      await scheduleReassess(ctx, photoIds, true, now);
+      return null;
+    }
+    if (slot === undefined) await scheduleReassess(ctx, photoIds, false);
+    // Hooguit één uitgestelde switchedOn per groep (fix-cyclus 6). Zeldzaam
+    // pad (binnen 24 uur na een ronde), dus de geplande functies doorzoeken mag.
+    const jobs = await ctx.db.system.query("_scheduled_functions").collect();
+    const already = jobs.some(
+      (j) =>
+        j.state.kind === "pending" &&
+        j.name.endsWith("switchedOn") &&
+        j.scheduledTime > now &&
+        JSON.stringify(j.args).includes(groupId),
+    );
+    if (already) return null;
+    const next = lastRound + ROUND_GAP_MS;
+    await ctx.scheduler.runAt(next, internal.faces.switchedOn, { groupId, slot: next });
+    return null;
+  },
+});
+
+/** Een nieuw lid met toestemming: de foto's van de groep, in Convex (besluit 15). */
+export const reassessGroup = internalMutation({
+  args: { groupId: v.id("groups") },
+  returns: v.null(),
+  handler: async (ctx, { groupId }) => {
+    await scheduleReassess(ctx, [...new Set(await photosInGroup(ctx, groupId))], false);
+    return null;
+  },
+});
+
+/**
+ * FC1 in stappen: wat niet in de eerste transactie paste. Daarna gaat de
+ * rij met `wiping` weg, en kan het lid weer aanzetten (A-keuze 17).
+ */
+export const wipeUser = internalMutation({
+  args: { userId: v.id("users") },
+  returns: v.null(),
+  handler: async (ctx, { userId }) => {
+    await wipeStep(ctx, userId);
+    return null;
+  },
+});
+
+async function wipeStep(ctx: MutationCtx, userId: Id<"users">): Promise<void> {
+  if (await wipeFacesOfUser(ctx, userId, WIPE_BATCH)) {
+    await ctx.scheduler.runAfter(0, internal.faces.wipeUser, { userId });
+    return;
+  }
+  const rows = await ctx.db
+    .query("faceConsents")
+    .withIndex("by_user", (q) => q.eq("userId", userId))
+    .collect();
+  for (const r of rows) await ctx.db.delete(r._id);
+}
+
+// --- toestemming (A8) -------------------------------------------------------------
+
+export const myConsent = query({
+  args: {},
+  returns: v.boolean(),
+  handler: async (ctx) => {
+    const user = await requireCurrentUser(ctx);
+    return await hasConsent(ctx, user._id);
+  },
+});
+
+/**
+ * Alleen voor de caller zelf (invariant 15). Uit: de toestemming, alle
+ * beslissingen over hem en de koppeling en kenmerken van zijn gezichten gaan
+ * meteen weg (FC1); wat niet in deze transactie past, direct daarna. Tot dat
+ * klaar is, staat de rij op `wiping` en weigert aanzetten met CONSENT_WIPING
+ * (A-keuze 17): zo komt er van vóór het uitzetten niets terug.
+ */
+export const setConsent = mutation({
+  args: { on: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, { on }) => {
+    const user = await requireCurrentUser(ctx);
+    const row = await ctx.db
+      .query("faceConsents")
+      .withIndex("by_user", (q) => q.eq("userId", user._id))
+      .first();
+    if (on) {
+      if (row?.wiping) throw new ConvexError({ code: "CONSENT_WIPING" });
+      if (!row) await ctx.db.insert("faceConsents", { userId: user._id, since: Date.now() });
+      return null;
+    }
+    const now = Date.now();
+    if (row && !row.wiping) await ctx.db.patch(row._id, { wiping: true, wipingSince: now });
+    else if (!row) await ctx.db.insert("faceConsents", { userId: user._id, since: now, wiping: true, wipingSince: now });
+    await wipeStep(ctx, user._id);
+    return null;
+  },
+});
+
+// --- met de hand (A8) ----------------------------------------------------------------
+
+/**
+ * Wie mag beslissen over `userId` op deze foto: het lid zelf (toegang en
+ * toestemming), of de oprichter van een groep waarin de foto in een album
+ * staat, over een lid van die groep met toestemming. Elk ander geval:
+ * NOT_MEMBER (invariant 15); de caller zonder toestemming: NO_CONSENT.
+ */
+async function requireDecider(
+  ctx: MutationCtx,
+  photoId: Id<"photos">,
+  userId: Id<"users">,
+): Promise<{ by: "member" | "founder"; photo: Doc<"photos">; groupId?: Id<"groups"> }> {
+  const caller = await requireCurrentUser(ctx);
+  const photo = await ctx.db.get(photoId);
+  if (!photo) throw new ConvexError(NOT_MEMBER);
+  if (userId === caller._id) {
+    // Besluit 20: alleen op een foto in een groep met de schakelaar aan waar hij lid van is.
+    if (!(await seesFacesOn(ctx, caller._id, photoId))) throw new ConvexError(NOT_MEMBER);
+    if (!(await hasConsent(ctx, caller._id))) throw new ConvexError({ code: "NO_CONSENT" });
+    return { by: "member", photo };
+  }
+  for (const groupId of await activeGroupsOfPhoto(ctx, photoId)) {
+    const group = await ctx.db.get(groupId);
+    if (!group || group.createdBy !== caller._id) continue;
+    if (!(await getMembership(ctx, caller._id, groupId))) continue;
+    if (!(await getMembership(ctx, userId, groupId))) continue;
+    if (!(await hasConsent(ctx, userId))) continue;
+    return { by: "founder", photo, groupId };
+  }
+  throw new ConvexError(NOT_MEMBER);
+}
+
+/** Schrijft de beslissing van (foto, lid, door); een oprichter vervangt die van een andere oprichter. */
+async function writeDecision(
+  ctx: MutationCtx,
+  photoId: Id<"photos">,
+  userId: Id<"users">,
+  by: "member" | "founder",
+  on: boolean,
+  box: Box | undefined,
+  extra: { scope?: string } = {},
+): Promise<void> {
+  const { member, founder } = await decisionOf(ctx, photoId, userId);
+  const existing = by === "member" ? member : founder;
+  const doc = {
+    photoId,
+    userId,
+    on,
+    by,
+    at: Date.now(),
+    ...(box ? { box } : {}),
+    ...(by === "founder" && extra.scope ? { scope: extra.scope } : {}),
+  };
+  if (existing) await ctx.db.replace(existing._id, doc);
+  else await ctx.db.insert("photoPeople", doc);
+}
+
+async function decide(
+  ctx: MutationCtx,
+  photoId: Id<"photos">,
+  userId: Id<"users">,
+  on: boolean,
+  faceId: Id<"faces"> | undefined,
+): Promise<void> {
+  const { by, groupId } = await requireDecider(ctx, photoId, userId);
+  let face: Doc<"faces"> | null = null;
+  if (faceId !== undefined) {
+    face = await ctx.db.get(faceId);
+    if (!face || face.photoId !== photoId) throw new ConvexError(NOT_MEMBER);
+    // Besluit 16b en 18 (en 12): een gezicht dat nu bij een ander lid hoort,
+    // automatisch of met de hand, claimt niemand. Eerst zegt dat lid "dit ben
+    // ik niet", of haalt de oprichter een automatische toewijzing weg.
+    // Besluit 19: dat verraadt alleen "dit gezicht is van iemand".
+    if (face.userId !== undefined && face.userId !== userId) {
+      throw new ConvexError({ code: "MEMBER_DECIDED" });
+    }
+  }
+  if (by === "founder" && (await decisionOf(ctx, photoId, userId)).member) {
+    throw new ConvexError({ code: "MEMBER_DECIDED" });
+  }
+  const before = referencesOn(await facesOfPhoto(ctx, photoId));
+  await writeDecision(ctx, photoId, userId, by, on, face?.box, groupId ? { scope: groupId } : {});
+  // Het aangewezen gezicht heeft geen kenmerken meer (termijn voorbij, "geen
+  // lid", eerder lid kwijt): de foto gaat opnieuw door de service, zodat het
+  // een referentie wordt (besluit 11).
+  if (face && face.hasEmbedding !== true) await markForService(ctx, photoId);
+  // Opnieuw aanwijzen = opnieuw beoordelen (ook een aanwijzing van vóór het oordeel, R4).
+  const after = await classify(ctx, photoId, "reassess", [], new Map(), face?._id);
+  await afterReferenceChange(ctx, before, after, photoId);
+}
+
+/** "Staat erop"; met `faceId`: dit gezicht is dat lid (A8). Haalt "geen lid" weg. */
+export const assign = mutation({
+  args: { photoId: v.id("photos"), userId: v.id("users"), faceId: v.optional(v.id("faces")) },
+  returns: v.null(),
+  handler: async (ctx, { photoId, userId, faceId }) => {
+    await decide(ctx, photoId, userId, true, faceId);
+    return null;
+  },
+});
+
+/** "Staat er niet op": het lid gaat van de hele foto af, ook van een gezicht (A8). */
+export const unassign = mutation({
+  args: { photoId: v.id("photos"), userId: v.id("users") },
+  returns: v.null(),
+  handler: async (ctx, { photoId, userId }) => {
+    await decide(ctx, photoId, userId, false, undefined);
+    return null;
+  },
+});
+
+// --- lezen (A8, A16) ------------------------------------------------------------------
+
+/**
+ * Het lid van een gezicht zoals het nu geldt, zonder te letten op wie het
+ * leest: met toestemming, en automatisch alleen zolang de foto in een groep
+ * van het lid staat (besluit 13).
+ */
+async function currentUserOfFace(
+  ctx: QueryCtx,
+  face: Doc<"faces">,
+  decisions: Map<Id<"users">, Doc<"photoPeople">>,
+): Promise<Id<"users"> | null> {
+  const userId = face.userId;
+  if (userId === undefined) return null;
+  if (!(await hasConsent(ctx, userId))) return null;
+  if (decisions.get(userId)?.on === false) return null;
+  if (isManual(face.how)) return userId;
+  return (await inCircle(ctx, userId, face.photoId)) ? userId : null;
+}
+
+/** Wie er nu op de foto staat (A4), per gezicht en als lijst. */
+async function peopleOf(
+  ctx: QueryCtx,
+  photoId: Id<"photos">,
+): Promise<{
+  faces: { face: Doc<"faces">; userId: Id<"users"> | null }[];
+  people: Map<Id<"users">, { how: How; score?: number }>;
+}> {
+  const decisions = await decisionsOf(ctx, photoId);
+  const people = new Map<Id<"users">, { how: How; score?: number }>();
+  for (const [userId, d] of decisions) {
+    if (d.on && (await hasConsent(ctx, userId))) people.set(userId, { how: d.by });
+  }
+  const faces: { face: Doc<"faces">; userId: Id<"users"> | null }[] = [];
+  for (const face of (await facesOfPhoto(ctx, photoId)).sort((a, b) => a._creationTime - b._creationTime)) {
+    const userId = await currentUserOfFace(ctx, face, decisions);
+    faces.push({ face, userId });
+    if (userId !== null) {
+      const known = people.get(userId);
+      people.set(userId, { how: known?.how ?? face.how ?? "auto", score: face.score });
+    }
+  }
+  return { faces, people };
+}
+
+const personView = v.object({ _id: v.id("users"), name: v.optional(v.string()) });
+
+async function personOf(ctx: QueryCtx, userId: Id<"users">): Promise<Infer<typeof personView> | null> {
+  const user = await ctx.db.get(userId);
+  if (!user) return null;
+  return user.name !== undefined ? { _id: user._id, name: user.name } : { _id: user._id };
+}
+
+export const onPhoto = query({
+  args: { photoId: v.id("photos") },
+  returns: v.object({
+    scanned: v.boolean(),
+    faces: v.array(v.object({ _id: v.id("faces"), box: boxValidator, userId: v.union(v.id("users"), v.null()) })),
+    people: v.array(personView),
+  }),
+  handler: async (ctx, { photoId }) => {
+    const caller = await requireCurrentUser(ctx);
+    const photo = await ctx.db.get(photoId);
+    if (!photo || !(await canAccessPhoto(ctx, caller._id, photo))) throw new ConvexError(NOT_MEMBER);
+    // Besluit 20, A-keuze 21: niets, tenzij de foto in een groep met de
+    // schakelaar aan staat waar de caller zelf lid van is.
+    if (!(await seesFacesOn(ctx, caller._id, photoId))) return { scanned: false, faces: [], people: [] };
+    const scan = await ctx.db
+      .query("faceScans")
+      .withIndex("by_photo", (q) => q.eq("photoId", photoId))
+      .first();
+    const { faces, people } = await peopleOf(ctx, photoId);
+    const visible = new Map<Id<"users">, boolean>();
+    const sees = async (userId: Id<"users">) => {
+      if (!visible.has(userId)) visible.set(userId, await sharesGroup(ctx, caller._id, userId));
+      return visible.get(userId)!;
+    };
+    const facesOut = [];
+    for (const { face, userId } of faces) {
+      const { x, y, w, h } = face.box;
+      facesOut.push({ _id: face._id, box: { x, y, w, h }, userId: userId !== null && (await sees(userId)) ? userId : null });
+    }
+    const peopleOut = [];
+    for (const userId of people.keys()) {
+      if (!(await sees(userId))) continue;
+      const person = await personOf(ctx, userId);
+      if (person) peopleOut.push(person);
+    }
+    return { scanned: scan?.firstResultAt !== undefined, faces: facesOut, people: peopleOut };
+  },
+});
+
+/** De foto's waarop het lid nu staat, met hoe (A4); zonder te letten op wie het leest. */
+async function photosWith(
+  ctx: QueryCtx,
+  userId: Id<"users">,
+): Promise<{ photo: Doc<"photos">; how: How; score?: number }[]> {
+  if (!(await hasConsent(ctx, userId))) return [];
+  const ids = new Set<Id<"photos">>();
+  for (const d of await ctx.db
+    .query("photoPeople")
+    .withIndex("by_user", (q) => q.eq("userId", userId))
+    .collect()) {
+    ids.add(d.photoId);
+  }
+  for (const f of await ctx.db
+    .query("faces")
+    .withIndex("by_user", (q) => q.eq("userId", userId))
+    .collect()) {
+    ids.add(f.photoId);
+  }
+  const out: { photo: Doc<"photos">; how: How; score?: number }[] = [];
+  for (const photoId of ids) {
+    const photo = await ctx.db.get(photoId);
+    if (!photo) continue;
+    // Besluit 20: een beslissing of toewijzing slaapt zolang de foto in geen
+    // groep met de schakelaar aan staat.
+    if ((await activeGroupsOfPhoto(ctx, photoId)).length === 0) continue;
+    const found = (await peopleOf(ctx, photoId)).people.get(userId);
+    if (found) out.push({ photo, ...found });
+  }
+  return out.sort((a, b) => (b.photo.takenAt ?? b.photo.createdAt) - (a.photo.takenAt ?? a.photo.createdAt));
+}
+
+/**
+ * De foto's van een lid, nieuwste eerst (A8). Alleen foto's waar de caller nu
+ * toegang toe heeft; een lid dat hij niet mag zien, zonder toestemming of
+ * onbekend: `[]` (A-keuze 11).
+ */
+export const photosOf = query({
+  args: { userId: v.id("users") },
+  returns: v.array(v.id("photos")),
+  handler: async (ctx, { userId }) => {
+    const caller = await requireCurrentUser(ctx);
+    if (!(await sharesGroup(ctx, caller._id, userId))) return [];
+    const out: Id<"photos">[] = [];
+    for (const { photo } of await photosWith(ctx, userId)) {
+      // Besluit 20: alleen foto's in een groep met de schakelaar aan waar de caller lid van is.
+      if (await seesFacesOn(ctx, caller._id, photo._id)) out.push(photo._id);
+    }
+    return out;
+  },
+});
+
+/** De leden van de groep met toestemming (A8); geen lid: NOT_MEMBER. */
+export const consentingMembers = query({
+  args: { groupId: v.id("groups") },
+  returns: v.array(personView),
+  handler: async (ctx, { groupId }) => {
+    await requireMemberForRead(ctx, groupId);
+    const members = await ctx.db
+      .query("memberships")
+      .withIndex("by_group", (q) => q.eq("groupId", groupId))
+      .collect();
+    const out: Infer<typeof personView>[] = [];
+    for (const m of members) {
+      if (!(await hasConsent(ctx, m.userId))) continue;
+      const person = await personOf(ctx, m.userId);
+      if (person) out.push(person);
+    }
+    return out;
+  },
+});
+
+// --- groepjes, alleen de oprichter (besluit 9, 10; A4 Groepjes) -------------------------
+
+/**
+ * De open gezichten van alle groepjes op foto's in een album van de groep
+ * (voor `clusters`). Leest alleen de gezichten van de foto's van die groep
+ * (via de publicaties), en nooit kenmerken (A6).
+ */
+async function openFacesInGroup(ctx: QueryCtx, groupId: Id<"groups">): Promise<Doc<"faces">[]> {
+  const now = Date.now();
+  const out: Doc<"faces">[] = [];
+  for (const photoId of new Set(await photosInGroup(ctx, groupId))) {
+    for (const f of await facesOfPhoto(ctx, photoId)) {
+      if (
+        f.open !== true ||
+        f.userId !== undefined ||
+        f.notMember === true ||
+        f.hasEmbedding !== true ||
+        f.cluster === undefined ||
+        (f.expiresAt ?? 0) <= now
+      ) {
+        continue;
+      }
+      out.push(f);
+    }
+  }
+  return out.sort((a, b) => a._creationTime - b._creationTime);
+}
+
+/**
+ * Het deel van één groepje in de groep (A4 Groepjes 5, heraudit N4): de
+ * gezichten van dat groepje via de index, per gezicht of zijn foto in een
+ * album van de groep staat. Nooit kenmerken.
+ */
+async function openFacesInCluster(
+  ctx: QueryCtx,
+  groupId: Id<"groups">,
+  clusterId: string,
+): Promise<Doc<"faces">[]> {
+  const now = Date.now();
+  const rows = await ctx.db
+    .query("faces")
+    .withIndex("by_cluster", (q) => q.eq("cluster", clusterId))
+    .collect();
+  const published = new Map<Id<"photos">, boolean>();
+  const out: Doc<"faces">[] = [];
+  for (const f of rows) {
+    if (f.open !== true || f.userId !== undefined || f.notMember === true || f.hasEmbedding !== true) continue;
+    if ((f.expiresAt ?? 0) <= now) continue;
+    if (!published.has(f.photoId)) {
+      published.set(f.photoId, (await groupsOfPhoto(ctx, f.photoId)).includes(groupId));
+    }
+    if (published.get(f.photoId)) out.push(f);
+  }
+  return out.sort((a, b) => a._creationTime - b._creationTime);
+}
+
+export const clusters = query({
+  args: { groupId: v.id("groups") },
+  returns: v.array(
+    v.object({
+      clusterId: v.string(),
+      faces: v.array(v.object({ _id: v.id("faces"), photoId: v.id("photos"), box: boxValidator })),
+    }),
+  ),
+  handler: async (ctx, { groupId }) => {
+    const { group } = await requireFounder(ctx, groupId);
+    if (group.faceRecognition !== true) return []; // besluit 20
+    const byCluster = new Map<string, Doc<"faces">[]>();
+    for (const f of await openFacesInGroup(ctx, groupId)) {
+      const list = byCluster.get(f.cluster!) ?? [];
+      list.push(f);
+      byCluster.set(f.cluster!, list);
+    }
+    return [...byCluster.entries()]
+      .sort((a, b) => b[1].length - a[1].length)
+      .map(([clusterId, faces]) => ({
+        clusterId,
+        faces: faces.map((f) => ({ _id: f._id, photoId: f.photoId, box: { x: f.box.x, y: f.box.y, w: f.box.w, h: f.box.h } })),
+      }));
+  },
+});
+
+/**
+ * Zijn deel van een groepje in één keer aan een lid van de groep met
+ * toestemming (A4 Groepjes 5): per foto een beslissing van de oprichter met
+ * dat gezicht. Een foto waar het lid zelf over besliste, of waar het lid al
+ * op een ander gezicht staat, slaat hij over (A-keuze 14).
+ */
+export const assignCluster = mutation({
+  args: { groupId: v.id("groups"), clusterId: v.string(), userId: v.id("users") },
+  returns: v.object({ assigned: v.number() }),
+  handler: async (ctx, { groupId, clusterId, userId }) => {
+    const { group } = await requireFounder(ctx, groupId);
+    if (group.faceRecognition !== true) return { assigned: 0 }; // besluit 20
+    if (!(await getMembership(ctx, userId, groupId)) || !(await hasConsent(ctx, userId))) refuse("NOT_MEMBER");
+    const perPhoto = new Map<Id<"photos">, Doc<"faces">>();
+    for (const f of await openFacesInCluster(ctx, groupId, clusterId)) {
+      if (!perPhoto.has(f.photoId)) perPhoto.set(f.photoId, f);
+    }
+    let assigned = 0;
+    const cache: ReferenceCache = new Map();
+    // Besluit 15, A4 Groepjes 5: N foto's geven samen één nieuwe beoordeling.
+    const changes: ReferenceChanges = new Map();
+    for (const [photoId, face] of perPhoto) {
+      if ((await decisionOf(ctx, photoId, userId)).member) continue;
+      const faces = await facesOfPhoto(ctx, photoId);
+      if (faces.some((f) => f.userId === userId && f._id !== face._id)) continue;
+      const before = referencesOn(faces);
+      await writeDecision(ctx, photoId, userId, "founder", true, face.box, { scope: groupId });
+      if (face.hasEmbedding !== true) await markForService(ctx, photoId);
+      const after = await classify(ctx, photoId, "reassess", [], cache);
+      if ((await ctx.db.get(face._id))?.userId === userId) assigned++;
+      referenceChanges(before, after, changes);
+    }
+    await scheduleReferenceChanges(ctx, changes, undefined);
+    return { assigned };
+  },
+});
+
+/** Zijn deel van een groepje als "geen lid" (besluit 10): kenmerken meteen weg, het kader blijft. */
+export const markNotMember = mutation({
+  args: { groupId: v.id("groups"), clusterId: v.string() },
+  returns: v.object({ marked: v.number() }),
+  handler: async (ctx, { groupId, clusterId }) => {
+    const { group } = await requireFounder(ctx, groupId);
+    if (group.faceRecognition !== true) return { marked: 0 }; // besluit 20
+    let marked = 0;
+    for (const f of await openFacesInCluster(ctx, groupId, clusterId)) {
+      await dropEmbedding(ctx, f._id);
+      await ctx.db.patch(f._id, {
+        notMember: true,
+        hasEmbedding: undefined,
+        cluster: undefined,
+        expiresAt: undefined,
+        open: undefined,
+      });
+      marked++;
+    }
+    return { marked };
+  },
+});
+
+// --- de wisronde (FC2) -------------------------------------------------------------------
+
+/**
+ * Elk uur (cron "faces forget"): de kenmerken van een gezicht zonder lid
+ * waarvan de 30 dagen voorbij zijn; het kader blijft, zonder groepje. En runs
+ * ouder dan 14 dagen, behalve de laatste geslaagde (die heeft MON1 nodig).
+ */
+export const forgetExpired = internalMutation({
+  args: {},
+  returns: v.null(),
+  handler: async (ctx) => {
+    const now = Date.now();
+    const expired = await ctx.db
+      .query("faces")
+      .withIndex("by_expires", (q) => q.gte("expiresAt", 0).lte("expiresAt", now))
+      .take(FORGET_BATCH);
+    for (const f of expired) {
+      if (f.userId === undefined) await dropEmbedding(ctx, f._id);
+      await ctx.db.patch(f._id, {
+        cluster: undefined,
+        expiresAt: undefined,
+        open: undefined,
+        ...(f.userId === undefined ? { hasEmbedding: undefined } : {}),
+      });
+    }
+    const lastSuccess = await ctx.db
+      .query("faceRuns")
+      .withIndex("by_succeeded", (q) => q.gte("succeededAt", 0))
+      .order("desc")
+      .first();
+    const old = await ctx.db
+      .query("faceRuns")
+      .withIndex("by_started", (q) => q.lt("startedAt", now - RUN_KEEP_MS))
+      .take(FORGET_BATCH);
+    let removed = 0;
+    for (const run of old) {
+      if (run._id === lastSuccess?._id) continue;
+      await ctx.db.delete(run._id);
+      removed++;
+    }
+    const lastRound = await ctx.db.query("faceRounds").withIndex("by_started").order("desc").first();
+    const oldRounds = await ctx.db
+      .query("faceRounds")
+      .withIndex("by_started", (q) => q.lt("startedAt", now - RUN_KEEP_MS))
+      .take(FORGET_BATCH);
+    for (const r of oldRounds) if (r._id !== lastRound?._id) await ctx.db.delete(r._id);
+    if (expired.length === FORGET_BATCH || removed === FORGET_BATCH || oldRounds.length === FORGET_BATCH) {
+      await ctx.scheduler.runAfter(0, internal.faces.forgetExpired, {});
+    }
+    return null;
+  },
+});
+
+// --- de runs en de routes van de service (A7) ---------------------------------------------
+
+/** Een gezicht dat het vangnet wist: automatisch toegewezen of in een groepje, met kenmerken. */
+function sweepable(f: Doc<"faces">): boolean {
+  return f.hasEmbedding === true && (f.how === "auto" || (f.userId === undefined && f.open === true));
+}
+
+type SweepCursor = { phase: "groups" | "loose"; groupId?: Id<"groups">; after: number };
+
+/**
+ * De foto's die het vangnet en MON1 lezen (FG3): die van groepen met de
+ * schakelaar uit (via hun publicaties) en die in geen groep. Een groep met de
+ * schakelaar aan leest hij niet. Geeft per foto het tijdstip sinds wanneer
+ * hij buiten elke groep met de schakelaar aan kan staan. Met `budget` stopt
+ * hij na zoveel gelezen gezichten en geeft hij een cursor terug.
+ */
+async function photosOutsideSwitch(
+  ctx: { db: QueryCtx["db"] },
+  start: SweepCursor | null,
+  budget: number | null,
+  visit: (photoId: Id<"photos">, since: number, faces: Doc<"faces">[]) => Promise<void>,
+): Promise<SweepCursor | null> {
+  const db = ctx.db;
+  let read = 0;
+  const seen = new Set<Id<"photos">>();
+  const handle = async (photoId: Id<"photos">): Promise<void> => {
+    if (seen.has(photoId)) return;
+    seen.add(photoId);
+    let since = 0;
+    for (const ap of await db
+      .query("albumPhotos")
+      .withIndex("by_photo", (q) => q.eq("photoId", photoId))
+      .collect()) {
+      const g = await db.get(ap.groupId);
+      if (g?.faceRecognition === true) return; // in een groep die aan staat: niet aanraken
+      since = Math.max(since, g?.faceRecognitionAt ?? 0);
+    }
+    const faces = await db
+      .query("faces")
+      .withIndex("by_photo", (q) => q.eq("photoId", photoId))
+      .collect();
+    read += faces.length;
+    await visit(photoId, since, faces);
+  };
+  const full = () => budget !== null && read >= budget;
+
+  if (!start || start.phase === "groups") {
+    const off = (await db.query("groups").collect())
+      .filter((g) => g.faceRecognition !== true)
+      .sort((a, b) => (a._id < b._id ? -1 : a._id > b._id ? 1 : 0));
+    for (const g of off) {
+      if (start?.groupId && g._id < start.groupId) continue;
+      let after = start?.groupId === g._id ? start.after : -1;
+      for (;;) {
+        const aps = await db
+          .query("albumPhotos")
+          .withIndex("by_group", (q) => q.eq("groupId", g._id).gt("_creationTime", after))
+          .take(100);
+        if (aps.length === 0) break;
+        for (const ap of aps) {
+          await handle(ap.photoId);
+          after = ap._creationTime;
+          if (full()) return { phase: "groups", groupId: g._id, after };
+        }
+      }
+    }
+    start = null;
+  }
+
+  // Foto's in geen groep: alleen die zonder publicatie lezen hun gezichten.
+  let after = start?.phase === "loose" ? start.after : -1;
+  for (;;) {
+    const photos = await db
+      .query("photos")
+      .withIndex("by_creation_time", (q) => q.gt("_creationTime", after))
+      .take(200);
+    if (photos.length === 0) break;
+    for (const p of photos) {
+      after = p._creationTime;
+      const published = await db
+        .query("albumPhotos")
+        .withIndex("by_photo", (q) => q.eq("photoId", p._id))
+        .first();
+      if (!published) await handle(p._id);
+      if (full()) return { phase: "loose", after };
+    }
+  }
+  return null;
+}
+
+const sweepCursor = v.object({
+  phase: v.union(v.literal("groups"), v.literal("loose")),
+  groupId: v.optional(v.id("groups")),
+  after: v.number(),
+});
+
+/**
+ * FG3 (besluit 20, vangnet): dagelijks (cron "faces switch sweep"). Wist de
+ * kenmerken van automatisch toegewezen gezichten en gezichten in een groepje
+ * op foto's in geen groep met de schakelaar aan (FG1 bleef hangen, of data van
+ * vóór de schakelaar); automatische toewijzingen daar vervallen. Beslissingen
+ * met de hand niet. Hooguit SWEEP_BATCH gezichten per aanroep, dan opnieuw
+ * gepland met een cursor.
+ */
+export const sweepSwitchedOff = internalMutation({
+  args: { cursor: v.optional(sweepCursor) },
+  returns: v.null(),
+  handler: async (ctx, { cursor }) => {
+    const next = await photosOutsideSwitch(ctx, cursor ?? null, SWEEP_BATCH, async (_photoId, _since, faces) => {
+      for (const f of faces) {
+        if (!sweepable(f)) continue;
+        await dropEmbedding(ctx, f._id);
+        await ctx.db.patch(f._id, {
+          hasEmbedding: undefined,
+          cluster: undefined,
+          expiresAt: undefined,
+          open: undefined,
+          ...(f.how === "auto" ? { userId: undefined, how: undefined } : {}),
+        });
+      }
+    });
+    if (next) await ctx.scheduler.runAfter(0, internal.faces.sweepSwitchedOff, { cursor: next });
+    return null;
+  },
+});
+
+/** De run met deze sleutel als hij loopt; een run die 10 minuten stil was, is gestopt. */
+async function liveRun(ctx: MutationCtx, key: string, touch: boolean): Promise<Doc<"faceRuns"> | null> {
+  const run = await ctx.db
+    .query("faceRuns")
+    .withIndex("by_key", (q) => q.eq("key", key))
+    .first();
+  if (!run || run.endedAt !== undefined) return null;
+  const now = Date.now();
+  if (now - run.lastSeenAt > RUN_IDLE_MS) {
+    await ctx.db.patch(run._id, { endedAt: now });
+    return null;
+  }
+  if (touch) await ctx.db.patch(run._id, { lastSeenAt: now });
+  return { ...run, lastSeenAt: touch ? now : run.lastSeenAt };
+}
+
+async function isLive(ctx: QueryCtx, key: string, cache: Map<string, boolean>): Promise<boolean> {
+  if (!cache.has(key)) {
+    const run = await ctx.db
+      .query("faceRuns")
+      .withIndex("by_key", (q) => q.eq("key", key))
+      .first();
+    cache.set(key, !!run && run.endedAt === undefined && Date.now() - run.lastSeenAt <= RUN_IDLE_MS);
+  }
+  return cache.get(key)!;
+}
+
+export const startRun = internalMutation({
+  args: {},
+  returns: v.union(v.object({ runId: v.string() }), v.object({ busy: v.literal(true) })),
+  handler: async (ctx) => {
+    const now = Date.now();
+    const latest = await ctx.db.query("faceRuns").withIndex("by_started").order("desc").first();
+    if (latest && latest.endedAt === undefined) {
+      if (now - latest.lastSeenAt <= RUN_IDLE_MS) return { busy: true as const };
+      await ctx.db.patch(latest._id, { endedAt: now });
+    }
+    const seq = (latest?.seq ?? 0) + 1;
+    const key = `r${seq.toString(36)}${now.toString(36)}${Math.random().toString(36).slice(2, 12)}`;
+    // Besluit 17: stond er bij het begin werk open? Dan telt de run alleen als
+    // geslaagd als hij iets claimde.
+    const workAtStart = (await hasNewPhotoToScan(ctx)) || (await collectClaimable(ctx, 1, null)).length > 0;
+    await ctx.db.insert("faceRuns", {
+      key,
+      seq,
+      startedAt: now,
+      lastSeenAt: now,
+      finished: false,
+      workAtStart,
+      claimed: 0,
+      stored: 0,
+      failed: 0,
+      skipped: 0,
+    });
+    return { runId: key };
+  },
+});
+
+/** Of er een nieuwe foto (nog zonder rij in `faceScans`) te verwerken is; schrijft niets. */
+async function hasNewPhotoToScan(ctx: MutationCtx): Promise<boolean> {
+  const last = await ctx.db.query("faceScans").withIndex("by_photoCreated").order("desc").first();
+  const after = last?.photoCreatedAt ?? -1;
+  const fresh = await ctx.db
+    .query("photos")
+    .withIndex("by_creation_time", (q) => q.gt("_creationTime", after))
+    .take(REGISTER_BATCH);
+  for (const p of fresh) {
+    if (p.video !== undefined || !(await hasCompleteFormats(ctx, p))) continue;
+    if ((await activeGroupsOfPhoto(ctx, p._id)).length === 0) continue;
+    const existing = await ctx.db
+      .query("faceScans")
+      .withIndex("by_photo", (q) => q.eq("photoId", p._id))
+      .first();
+    if (!existing) return true;
+  }
+  return false;
+}
+
+/** Foto's die nog geen rij in `faceScans` hebben (nieuw sinds de vorige keer), met een rij. */
+async function registerNewPhotos(ctx: MutationCtx): Promise<boolean> {
+  const last = await ctx.db.query("faceScans").withIndex("by_photoCreated").order("desc").first();
+  const after = last?.photoCreatedAt ?? -1;
+  const fresh = await ctx.db
+    .query("photos")
+    .withIndex("by_creation_time", (q) => q.gt("_creationTime", after))
+    .take(REGISTER_BATCH);
+  for (const p of fresh) {
+    const existing = await ctx.db
+      .query("faceScans")
+      .withIndex("by_photo", (q) => q.eq("photoId", p._id))
+      .first();
+    if (existing) continue;
+    await ctx.db.insert("faceScans", {
+      photoId: p._id,
+      photoCreatedAt: p._creationTime,
+      todo: p.video === undefined,
+      failures: 0,
+    });
+  }
+  return fresh.length === REGISTER_BATCH;
+}
+
+async function candidateScans(ctx: MutationCtx): Promise<Doc<"faceScans">[]> {
+  const rows = [
+    ...(await ctx.db
+      .query("faceScans")
+      .withIndex("by_todo", (q) => q.eq("todo", true))
+      .collect()),
+    // Een ander model dan nu: alles opnieuw (A1.6).
+    ...(await ctx.db
+      .query("faceScans")
+      .withIndex("by_model", (q) => q.gt("model", "").lt("model", FACES_MODEL))
+      .collect()),
+    ...(await ctx.db
+      .query("faceScans")
+      .withIndex("by_model", (q) => q.gt("model", FACES_MODEL))
+      .collect()),
+  ];
+  const seen = new Set<Id<"faceScans">>();
+  return rows
+    .filter((r) => (seen.has(r._id) ? false : (seen.add(r._id), true)))
+    .sort((a, b) => a.photoCreatedAt - b.photoCreatedAt);
+}
+
+/**
+ * `claim` (A7): foto's die verwerkt moeten worden, op naam van de run. Geen
+ * filmpje, met formaten, nog niet verwerkt voor de huidige stand en het
+ * huidige model, niet al drie keer mislukt voor die stand, niet al op naam
+ * van een lopende run.
+ */
+export const claimPhotos = internalMutation({
+  args: { run: v.string(), limit: v.number() },
+  returns: v.union(
+    v.null(),
+    v.array(v.object({ photoId: v.id("photos"), orientation: v.number() })),
+  ),
+  handler: async (ctx, { run: key, limit }) => {
+    const run = await liveRun(ctx, key, true);
+    if (!run) return null;
+    const out = await collectClaimable(ctx, limit, key);
+    if (out.length > 0) await ctx.db.patch(run._id, { claimed: run.claimed + out.length });
+    return out;
+  },
+});
+
+/**
+ * De foto's die nu te verwerken zijn, hooguit `limit`. Met een run-sleutel
+ * komen ze op naam van die run; met `null` wordt er alleen gekeken (besluit 17).
+ */
+async function collectClaimable(
+  ctx: MutationCtx,
+  limit: number,
+  key: string | null,
+): Promise<{ photoId: Id<"photos">; orientation: number }[]> {
+  {
+    const out: { photoId: Id<"photos">; orientation: number }[] = [];
+    const live = new Map<string, boolean>();
+    for (let round = 0; round < 20 && out.length < limit; round++) {
+      // Alleen kijken (key null): niets schrijven, ook geen nieuwe rijen.
+      const more = key !== null ? await registerNewPhotos(ctx) : false;
+      for (const scan of await candidateScans(ctx)) {
+        if (out.length >= limit) break;
+        if (out.some((x) => x.photoId === scan.photoId)) continue;
+        const photo = await ctx.db.get(scan.photoId);
+        if (!photo) continue;
+        if (photo.video) {
+          if (scan.todo && key !== null) await ctx.db.patch(scan._id, { todo: false });
+          continue;
+        }
+        if (!(await hasCompleteFormats(ctx, photo))) continue;
+        // Besluit 20: alleen een foto in een groep met de schakelaar aan. Gaat
+        // er een aan (FG2) of komt de foto in zo'n groep, dan gaat hij weer open.
+        if ((await activeGroupsOfPhoto(ctx, photo._id)).length === 0) {
+          if (scan.todo && key !== null) await ctx.db.patch(scan._id, { todo: false });
+          continue;
+        }
+        const orientation = orientationOf(photo);
+        const done = scan.firstResultAt !== undefined && scan.orientation === orientation && scan.model === FACES_MODEL;
+        if (done && scan.again !== true) {
+          if (scan.todo && key !== null) await ctx.db.patch(scan._id, { todo: false });
+          continue;
+        }
+        if (scan.failedOrientation === orientation && scan.failures >= MAX_ATTEMPTS) {
+          if (scan.todo && key !== null) await ctx.db.patch(scan._id, { todo: false });
+          continue;
+        }
+        if (scan.claim && scan.claim.orientation === orientation && (await isLive(ctx, scan.claim.run, live))) continue;
+        if (key !== null) await ctx.db.patch(scan._id, { claim: { run: key, orientation }, todo: true });
+        out.push({ photoId: photo._id, orientation });
+      }
+      if (!more) break;
+    }
+    return out;
+  }
+}
+
+/** Op naam van deze lopende run en nog dezelfde stand: de scan-rij en de foto. */
+async function claimedBy(
+  ctx: MutationCtx,
+  key: string,
+  photoIdText: string,
+): Promise<{ scan: Doc<"faceScans">; photo: Doc<"photos"> } | null> {
+  const photoId = ctx.db.normalizeId("photos", photoIdText);
+  if (!photoId) return null;
+  const photo = await ctx.db.get(photoId);
+  if (!photo || photo.video) return null;
+  const scan = await ctx.db
+    .query("faceScans")
+    .withIndex("by_photo", (q) => q.eq("photoId", photoId))
+    .first();
+  if (!scan?.claim || scan.claim.closed || scan.claim.run !== key || scan.claim.orientation !== orientationOf(photo)) {
+    return null;
+  }
+  // Besluit 20: de groep ging intussen uit; geen beeld, geen resultaat.
+  if ((await activeGroupsOfPhoto(ctx, photo._id)).length === 0) return null;
+  return { scan, photo };
+}
+
+/** `image` (A7): het storage-id van *groot*, alleen voor een foto op naam van deze run. */
+export const imageFor = internalMutation({
+  args: { run: v.string(), photo: v.string() },
+  returns: v.union(v.id("_storage"), v.null()),
+  handler: async (ctx, { run: key, photo: photoIdText }) => {
+    if (!(await liveRun(ctx, key, true))) return null;
+    const found = await claimedBy(ctx, key, photoIdText);
+    return found?.photo.formats?.groot ?? null;
+  },
+});
+
+const resultFace = v.object({ box: boxValidator, score: v.number(), embedding: v.array(v.float64()) });
+const resultOutcome = v.union(
+  v.object({ kind: v.literal("faces"), faces: v.array(resultFace), near: v.array(v.id("faceEmbeddings")) }),
+  v.object({ kind: v.literal("error") }),
+);
+
+/**
+ * `result` (A7): alleen voor een foto die nog bestaat, op naam van deze
+ * lopende run staat en dezelfde stand heeft (A-invariant 5); anders
+ * `skipped`. De gezichten vervangen de vorige; daarna het indelen (A4).
+ * `near`: open gezichten uit de vector-index, dichtbij de nieuwe gezichten.
+ */
+export const storeResult = internalMutation({
+  args: {
+    run: v.string(),
+    photo: v.string(),
+    outcome: resultOutcome,
+  },
+  returns: v.union(v.literal("stored"), v.literal("skipped")),
+  handler: async (ctx, { run: key, photo: photoIdText, outcome }) => {
+    const run = await liveRun(ctx, key, true);
+    if (!run) return "skipped" as const;
+    const found = await claimedBy(ctx, key, photoIdText);
+    if (!found) {
+      await ctx.db.patch(run._id, { skipped: run.skipped + 1 });
+      return "skipped" as const;
+    }
+    const { scan, photo } = found;
+    const orientation = orientationOf(photo);
+    const now = Date.now();
+
+    if (outcome.kind === "error") {
+      const failures = (scan.failedOrientation === orientation ? scan.failures : 0) + 1;
+      await ctx.db.patch(scan._id, {
+        failures,
+        failedOrientation: orientation,
+        // Niet nog eens in deze run (A7: "niet al op naam van een lopende run, ook deze").
+        claim: { ...scan.claim!, closed: true },
+        todo: failures < MAX_ATTEMPTS,
+      });
+      await ctx.db.patch(run._id, { failed: run.failed + 1 });
+      return "stored" as const;
+    }
+
+    const old = await facesOfPhoto(ctx, photo._id);
+    const before = new Set(referencesOn(old).keys());
+    const marked = old.filter((f) => f.notMember === true).map((f) => f.box);
+    // N3: "nooit een referentie" gaat ook mee naar het gezicht op dezelfde plek.
+    const neverRef = old.filter((f) => f.neverRef === true).map((f) => f.box);
+    for (const f of old) {
+      await dropEmbedding(ctx, f._id);
+      await ctx.db.delete(f._id);
+    }
+    for (const f of outcome.faces) {
+      const notMember = marked.some((b) => overlap(b, f.box) >= MIN_OVERLAP);
+      const never = neverRef.some((b) => overlap(b, f.box) >= MIN_OVERLAP);
+      const faceId = await ctx.db.insert("faces", {
+        photoId: photo._id,
+        box: f.box,
+        score: f.score,
+        ...(notMember ? { notMember: true } : { hasEmbedding: true }),
+        ...(never ? { neverRef: true } : {}),
+      });
+      // Een gezicht met "geen lid" krijgt geen kenmerken (besluit 10).
+      if (!notMember) await ctx.db.insert("faceEmbeddings", { faceId, embedding: f.embedding });
+    }
+    const first = scan.firstResultAt === undefined;
+    await ctx.db.patch(scan._id, {
+      todo: false,
+      orientation,
+      model: FACES_MODEL,
+      firstResultAt: scan.firstResultAt ?? now,
+      failures: 0,
+      failedOrientation: undefined,
+      claim: undefined,
+      again: undefined,
+    });
+    const after = await classify(ctx, photo._id, first ? "first" : "again", outcome.near);
+    await afterReferenceChange(ctx, before, after, photo._id);
+    await ctx.db.patch(run._id, { stored: run.stored + 1 });
+    return "stored" as const;
+  },
+});
+
+/**
+ * `finish` (A7): geslaagd als niet elke aangeboden foto mislukte, en hij iets
+ * claimde als er bij het begin werk openstond (A11, besluit 17).
+ */
+export const finishRun = internalMutation({
+  args: { run: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { run: key }) => {
+    const run = await liveRun(ctx, key, false);
+    if (!run) return null;
+    const now = Date.now();
+    const succeeded = (run.stored > 0 || run.failed === 0) && (run.workAtStart !== true || run.claimed > 0);
+    await ctx.db.patch(run._id, {
+      endedAt: now,
+      lastSeenAt: now,
+      finished: true,
+      ...(succeeded ? { succeededAt: now } : {}),
+    });
+    return null;
+  },
+});
+
+// --- de HTTP-routes (convex/http.ts) ------------------------------------------------------
+
+const SECRET_HEADER = "X-Faces-Secret";
+
+// Eén weigering voor elke oorzaak (invariant 11, A7.1): zelfde status, body en
+// headers. Noemt geen geheim, env-var of header.
+const refused = () => Response.json({ error: "Forbidden" }, { status: 403 });
+const notFound = () => Response.json({ error: "Not found" }, { status: 404 });
+const invalid = (error: string) => Response.json({ error }, { status: 400 });
+const tooLarge = () => Response.json({ error: "body: groter dan 256 KiB" }, { status: 413 });
+const notRunning = () => Response.json({ error: "not running" }, { status: 409 });
+
+/**
+ * Of het verzoek het geheim heeft. Weigert bij elke oorzaak: geen of een te
+ * kort `FACES_SECRET`, geen `X-Faces-Secret`, een fout of onvolledig geheim
+ * (ook met `Bearer ` ervoor), het geheim alleen in `Authorization`. De
+ * vergelijking stopt niet vroeg. Er wordt niets van het verzoek bekeken.
+ */
+function hasAccess(request: Request): boolean {
+  const expected = process.env.FACES_SECRET ?? "";
+  const given = request.headers.get(SECRET_HEADER) ?? "";
+  const equal = constantTimeEqual(given, expected);
+  return equal && given.length > 0 && expected.length >= MIN_SECRET_LENGTH;
+}
+
+type Parsed = { ok: true; value: unknown } | { ok: false; response: Response };
+
+/** De grootte (413) vóór de vorm (400); een kapotte body boven de grens is ook 413. */
+async function readJson(request: Request): Promise<Parsed> {
+  const declared = Number(request.headers.get("Content-Length") ?? "");
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return { ok: false, response: tooLarge() };
+  let bytes: Uint8Array;
+  try {
+    bytes = new Uint8Array(await request.arrayBuffer());
+  } catch {
+    return { ok: false, response: invalid("body: niet volledig ontvangen") };
+  }
+  if (bytes.byteLength > MAX_BODY_BYTES) return { ok: false, response: tooLarge() };
+  if (bytes.byteLength === 0) return { ok: true, value: {} };
+  try {
+    return { ok: true, value: JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) };
+  } catch {
+    return { ok: false, response: invalid("body: geen geldige JSON") };
+  }
+}
+
+function isObject(x: unknown): x is Record<string, unknown> {
+  return typeof x === "object" && x !== null && !Array.isArray(x);
+}
+
+function isId(x: unknown): x is string {
+  return typeof x === "string" && x.length > 0 && x.length <= 200;
+}
+
+const finite = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
+const EPS = 1e-9;
+
+function parseBox(x: unknown): Box | null {
+  if (!isObject(x)) return null;
+  const { x: bx, y, w, h } = x;
+  if (!finite(bx) || !finite(y) || !finite(w) || !finite(h)) return null;
+  if (bx < 0 || y < 0 || w <= 0 || h <= 0 || bx + w > 1 + EPS || y + h > 1 + EPS) return null;
+  return { x: bx, y, w, h };
+}
+
+type ResultBody =
+  | { runId: string; photoId: string; kind: "faces"; faces: Infer<typeof resultFace>[] }
+  | { runId: string; photoId: string; kind: "error" };
+
+/** A7: de vorm van een resultaat. De reden noemt nooit een waarde uit de body. */
+function parseResult(raw: unknown): { ok: true; value: ResultBody } | { ok: false; error: string } {
+  if (!isObject(raw)) return { ok: false, error: "body: geen object" };
+  if (!isId(raw.runId)) return { ok: false, error: "runId: ontbreekt" };
+  if (!isId(raw.photoId)) return { ok: false, error: "photoId: ontbreekt" };
+  const base = { runId: raw.runId, photoId: raw.photoId };
+  if ("error" in raw) {
+    if ("faces" in raw || "model" in raw) return { ok: false, error: "error: niet samen met faces of model" };
+    if (typeof raw.error !== "string" || raw.error.length > MAX_ERROR_LENGTH) {
+      return { ok: false, error: `error: tekst van hooguit ${MAX_ERROR_LENGTH} tekens` };
+    }
+    return { ok: true, value: { ...base, kind: "error" } };
+  }
+  if (raw.model !== FACES_MODEL) return { ok: false, error: "model: ontbreekt of onbekend" };
+  if (!Array.isArray(raw.faces)) return { ok: false, error: "faces: geen lijst" };
+  if (raw.faces.length > MAX_FACES) return { ok: false, error: `faces: meer dan ${MAX_FACES}` };
+  const faces: Infer<typeof resultFace>[] = [];
+  for (let i = 0; i < raw.faces.length; i++) {
+    const f: unknown = raw.faces[i];
+    if (!isObject(f)) return { ok: false, error: `faces[${i}]: geen object` };
+    const box = parseBox(f.box);
+    if (!box) return { ok: false, error: `faces[${i}].box: ongeldig of buiten het beeld` };
+    if (!finite(f.score) || f.score < 0 || f.score > 1) return { ok: false, error: `faces[${i}].score: niet tussen 0 en 1` };
+    const e = f.embedding;
+    if (!Array.isArray(e) || e.length !== DIM || !e.every(finite)) {
+      return { ok: false, error: `faces[${i}].embedding: niet precies ${DIM} getallen` };
+    }
+    faces.push({ box, score: f.score, embedding: e as number[] });
+  }
+  return { ok: true, value: { ...base, kind: "faces", faces } };
+}
+
+/** `POST /faces/runs`: 200 `{ runId }`, of 409 als er al een run loopt. */
+export async function facesRunsRoute(ctx: ActionCtx, request: Request): Promise<Response> {
+  if (!hasAccess(request)) return refused();
+  const body = await readJson(request);
+  if (!body.ok) return body.response;
+  const started = await ctx.runMutation(internal.faces.startRun, {});
+  if ("busy" in started) return Response.json({ error: "busy" }, { status: 409 });
+  return Response.json({ runId: started.runId }, { status: 200 });
+}
+
+/** `POST /faces/claim`: body `{ runId, limit? }`. */
+export async function facesClaimRoute(ctx: ActionCtx, request: Request): Promise<Response> {
+  if (!hasAccess(request)) return refused();
+  const body = await readJson(request);
+  if (!body.ok) return body.response;
+  const raw = body.value;
+  if (!isObject(raw) || !isId(raw.runId)) return invalid("runId: ontbreekt");
+  let limit = CLAIM_DEFAULT;
+  if (raw.limit !== undefined) {
+    if (!finite(raw.limit) || !Number.isInteger(raw.limit) || raw.limit < 1) {
+      return invalid("limit: geen geheel getal vanaf 1");
+    }
+    limit = Math.min(raw.limit, CLAIM_MAX);
+  }
+  const photos = await ctx.runMutation(internal.faces.claimPhotos, { run: raw.runId, limit });
+  if (photos === null) return notRunning();
+  return Response.json({ photos }, { status: 200 });
+}
+
+/** `GET /faces/image?run=…&photo=…`: de bytes van *groot*; al het andere dezelfde 404. */
+export async function facesImageRoute(ctx: ActionCtx, request: Request): Promise<Response> {
+  if (!hasAccess(request)) return refused();
+  const params = new URL(request.url).searchParams;
+  const run = params.get("run") ?? "";
+  const photo = params.get("photo") ?? "";
+  if (!isId(run) || !isId(photo)) return notFound();
+  const storageId = await ctx.runMutation(internal.faces.imageFor, { run, photo });
+  if (!storageId) return notFound();
+  const blob = await ctx.storage.get(storageId);
+  if (!blob) return notFound();
+  return new Response(blob, {
+    status: 200,
+    headers: {
+      "Content-Type": "image/jpeg",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
+/** `POST /faces/result`: 200 `{ result: "stored" | "skipped" }`, 400 vorm, 413 te groot. */
+export async function facesResultRoute(ctx: ActionCtx, request: Request): Promise<Response> {
+  if (!hasAccess(request)) return refused();
+  const body = await readJson(request);
+  if (!body.ok) return body.response;
+  const parsed = parseResult(body.value);
+  if (!parsed.ok) return invalid(parsed.error);
+  const value = parsed.value;
+  let outcome: Infer<typeof resultOutcome> = { kind: "error" };
+  if (value.kind === "faces") {
+    // Buren in open groepjes (A4 Groepjes 1). Alleen een voorselectie: de
+    // mutation kijkt na of ze nog open zijn en rekent de cosinus zelf.
+    const near = new Set<Id<"faceEmbeddings">>();
+    for (const f of value.faces) {
+      const hits = await ctx.vectorSearch("faceEmbeddings", "by_open_embedding", {
+        vector: f.embedding,
+        limit: NEIGHBOURS,
+        filter: (q) => q.eq("open", true),
+      });
+      for (const hit of hits) if (hit._score >= THRESHOLD - 0.05) near.add(hit._id);
+    }
+    outcome = { kind: "faces", faces: value.faces, near: [...near] };
+  }
+  const result = await ctx.runMutation(internal.faces.storeResult, {
+    run: value.runId,
+    photo: value.photoId,
+    outcome,
+  });
+  return Response.json({ result }, { status: 200 });
+}
+
+/** `POST /faces/finish`: body `{ runId }`; 200, ook als de run al gestopt was. */
+export async function facesFinishRoute(ctx: ActionCtx, request: Request): Promise<Response> {
+  if (!hasAccess(request)) return refused();
+  const body = await readJson(request);
+  if (!body.ok) return body.response;
+  const raw = body.value;
+  if (!isObject(raw) || !isId(raw.runId)) return invalid("runId: ontbreekt");
+  await ctx.runMutation(internal.faces.finishRun, { run: raw.runId });
+  return Response.json({ ok: true }, { status: 200 });
+}
+
+// --- bewaking (A11, MON1) -------------------------------------------------------------------
+
+/**
+ * De regels voor de dagelijkse controle (convex/monitoring.ts,
+ * collectDriftLines). Alleen met `FACES_SECRET` op de deployment: geen
+ * geslaagde run in 48 uur, en foto's die drie keer mislukten voor hun huidige
+ * stand. Altijd: kenmerken zonder lid die ouder zijn dan 31 dagen.
+ */
+export async function faceDriftLines(ctx: { db: QueryCtx["db"] }): Promise<string[]> {
+  const now = Date.now();
+  const lines: string[] = [];
+  if ((process.env.FACES_SECRET ?? "") !== "") {
+    const last = await ctx.db
+      .query("faceRuns")
+      .withIndex("by_succeeded", (q) => q.gte("succeededAt", 0))
+      .order("desc")
+      .first();
+    if (!last || now - last.succeededAt! > NO_SUCCESS_MS) {
+      const when = last ? new Date(last.succeededAt!).toISOString() : "nooit";
+      lines.push(`gezichtsherkenning: geen geslaagde run in 48 uur (laatste: ${when})`);
+    }
+    const failing = await ctx.db
+      .query("faceScans")
+      .withIndex("by_failures", (q) => q.gte("failures", MAX_ATTEMPTS))
+      .collect();
+    for (const scan of failing) {
+      const photo = await ctx.db.get(scan.photoId);
+      if (!photo || scan.failedOrientation !== orientationOf(photo)) continue;
+      lines.push(`photos/${photo._id}: gezichten mislukt (${scan.failures} pogingen)`);
+    }
+  }
+  // Heraudit N3: een toestemming die langer dan een uur op "wissen" staat
+  // (FC1 blijft hangen); het lid kan dan niet aanzetten (A-keuze 17).
+  for (const c of await ctx.db.query("faceConsents").collect()) {
+    if (c.wiping !== true || now - (c.wipingSince ?? c.since) <= WIPE_STUCK_MS) continue;
+    const since = new Date(c.wipingSince ?? c.since).toISOString();
+    lines.push(`toestemming: wissen loopt al langer dan een uur voor lid ${c.userId} (sinds ${since})`);
+  }
+  // Besluit 20: kenmerken buiten een groep met de schakelaar aan, al meer dan
+  // twee uur (FC2 loopt niet of FG1 bleef hangen).
+  // Zonder grens (geen blinde vlek), en net als FG3 alleen wat uit staat.
+  let stuck = 0;
+  await photosOutsideSwitch(ctx, null, null, async (_photoId, since, faces) => {
+    for (const f of faces) {
+      if (sweepable(f) && now - Math.max(since, f._creationTime) > SWITCH_STUCK_MS) stuck++;
+    }
+  });
+  if (stuck > 0) {
+    lines.push(
+      `gezichtskenmerken: ${stuck} gezicht(en) met kenmerken op foto's zonder groep met de schakelaar aan (faces:sweepSwitchedOff)`,
+    );
+  }
+  const overdue = await ctx.db
+    .query("faces")
+    .withIndex("by_expires", (q) => q.gte("expiresAt", 0).lt("expiresAt", now - OVERDUE_MS))
+    .collect();
+  const kept = overdue.filter((f) => f.userId === undefined && f.hasEmbedding === true).length;
+  if (kept > 0) {
+    lines.push(`gezichtskenmerken: ${kept} gezicht(en) zonder lid langer dan 31 dagen bewaard (faces:forgetExpired)`);
+  }
+  return lines;
+}
+
+// --- de testfunctie (A9, intern) ----------------------------------------------------------------
+
+/** Tellingen voor `npx convex run faces:status`. Geen kenmerken (invariant 12). */
+export const status = internalQuery({
+  args: {},
+  returns: v.object({
+    photos: v.number(),
+    todo: v.number(),
+    scanned: v.number(),
+    failed: v.number(),
+    faces: v.number(),
+    assigned: v.number(),
+    consenting: v.number(),
+    openClusters: v.number(),
+    unassignedWithEmbedding: v.number(),
+    oldestUnassignedExpiresAt: v.union(v.number(), v.null()),
+    notMember: v.number(),
+    lastRun: v.union(
+      v.null(),
+      v.object({
+        startedAt: v.number(),
+        endedAt: v.union(v.number(), v.null()),
+        finished: v.boolean(),
+        succeeded: v.boolean(),
+        claimed: v.number(),
+        stored: v.number(),
+        failed: v.number(),
+        skipped: v.number(),
+      }),
+    ),
+  }),
+  handler: async (ctx) => {
+    const photos = (await ctx.db.query("photos").collect()).filter((p) => !p.video);
+    const scans = new Map((await ctx.db.query("faceScans").collect()).map((s) => [s.photoId, s]));
+    let todo = 0;
+    let scanned = 0;
+    let failed = 0;
+    for (const p of photos) {
+      const s = scans.get(p._id);
+      const o = orientationOf(p);
+      if (s?.failedOrientation === o && s.failures >= MAX_ATTEMPTS) failed++;
+      else if (!s || s.firstResultAt === undefined || s.orientation !== o || s.model !== FACES_MODEL || s.todo) todo++;
+      if (s?.firstResultAt !== undefined) scanned++;
+    }
+    const faces = await ctx.db.query("faces").collect();
+    const open = faces.filter((f) => f.userId === undefined && f.hasEmbedding === true);
+    const expiries = open.map((f) => f.expiresAt ?? 0);
+    const lastRun = await ctx.db.query("faceRuns").withIndex("by_started").order("desc").first();
+    return {
+      photos: photos.length,
+      todo,
+      scanned,
+      failed,
+      faces: faces.length,
+      assigned: faces.filter((f) => f.userId !== undefined).length,
+      consenting: (await ctx.db.query("faceConsents").collect()).length,
+      openClusters: new Set(open.filter((f) => f.open === true).map((f) => f.cluster)).size,
+      unassignedWithEmbedding: open.length,
+      oldestUnassignedExpiresAt: expiries.length > 0 ? Math.min(...expiries) : null,
+      notMember: faces.filter((f) => f.notMember === true).length,
+      lastRun: lastRun
+        ? {
+            startedAt: lastRun.startedAt,
+            endedAt: lastRun.endedAt ?? null,
+            finished: lastRun.finished,
+            succeeded: lastRun.succeededAt !== undefined,
+            claimed: lastRun.claimed,
+            stored: lastRun.stored,
+            failed: lastRun.failed,
+            skipped: lastRun.skipped,
+          }
+        : null,
+    };
+  },
+});
+
+/** De foto's van een lid voor de steekproef (gate-stap 1). Geen kenmerken. */
+export const inspect = internalQuery({
+  args: { userId: v.id("users") },
+  returns: v.object({
+    userId: v.id("users"),
+    consent: v.boolean(),
+    photos: v.array(
+      v.object({
+        photoId: v.id("photos"),
+        albums: v.array(v.object({ albumId: v.id("albums"), name: v.string() })),
+        takenAt: v.union(v.number(), v.null()),
+        how: v.union(v.literal("auto"), v.literal("member"), v.literal("founder")),
+        score: v.union(v.number(), v.null()),
+      }),
+    ),
+  }),
+  handler: async (ctx, { userId }) => {
+    const out = [];
+    for (const { photo, how, score } of await photosWith(ctx, userId)) {
+      const aps = await ctx.db
+        .query("albumPhotos")
+        .withIndex("by_photo", (q) => q.eq("photoId", photo._id))
+        .collect();
+      const albums = [];
+      for (const ap of aps) {
+        const album = await ctx.db.get(ap.albumId);
+        if (album) albums.push({ albumId: album._id, name: album.name });
+      }
+      out.push({ photoId: photo._id, albums, takenAt: photo.takenAt ?? null, how, score: score ?? null });
+    }
+    return { userId, consent: await hasConsent(ctx, userId), photos: out };
+  },
+});
+
+/** De foto's voor de steekproef (zie `sample`), met het storage-id van *groot*. */
+export const sampleItems = internalQuery({
+  args: { userId: v.id("users"), limit: v.number() },
+  returns: v.array(
+    v.object({
+      photoId: v.id("photos"),
+      groot: v.union(v.id("_storage"), v.null()),
+      orientation: v.number(),
+      box: v.union(boxValidator, v.null()),
+      how: v.union(v.literal("auto"), v.literal("member"), v.literal("founder")),
+    }),
+  ),
+  handler: async (ctx, { userId, limit }) => {
+    const out = [];
+    for (const { photo, how } of (await photosWith(ctx, userId)).slice(0, limit)) {
+      const decisions = await decisionsOf(ctx, photo._id);
+      let box: Box | null = null;
+      for (const f of await facesOfPhoto(ctx, photo._id)) {
+        if ((await currentUserOfFace(ctx, f, decisions)) === userId) {
+          box = { x: f.box.x, y: f.box.y, w: f.box.w, h: f.box.h };
+          break;
+        }
+      }
+      out.push({ photoId: photo._id, groot: photo.formats?.groot ?? null, orientation: orientationOf(photo), box, how });
+    }
+    return out;
+  },
+});
+
+/**
+ * Voor het steekproef-script (A9, gate-stap 1; scripts/wp43/steekproef.py):
+ * van de nieuwste `limit` foto's van een lid de bytes van *groot* (base64), de
+ * stand en de plek van zijn gezicht (in ruwe pixels). Intern, dus alleen met
+ * `npx convex run` (dashboard-rechten). Geen kenmerken en geen storage-link
+ * (besluit 17): deze action leest de bytes zelf.
+ */
+const sampleOut = v.object({
+  photoId: v.id("photos"),
+  image: v.union(v.string(), v.null()),
+  orientation: v.number(),
+  box: v.union(boxValidator, v.null()),
+  how: v.union(v.literal("auto"), v.literal("member"), v.literal("founder")),
+});
+type SampleItem = {
+  photoId: Id<"photos">;
+  groot: Id<"_storage"> | null;
+  orientation: number;
+  box: Box | null;
+  how: How;
+};
+
+export const sample = internalAction({
+  args: { userId: v.id("users"), limit: v.optional(v.number()) },
+  returns: v.array(sampleOut),
+  handler: async (ctx, { userId, limit }): Promise<Infer<typeof sampleOut>[]> => {
+    // R3: hooguit 10 foto's per aanroep.
+    const n = Math.max(1, Math.min(10, Math.floor(limit ?? 10)));
+    const items: SampleItem[] = await ctx.runQuery(internal.faces.sampleItems, { userId, limit: n });
+    const out: Infer<typeof sampleOut>[] = [];
+    for (const { groot, ...rest } of items) {
+      const blob = groot ? await ctx.storage.get(groot) : null;
+      out.push({ ...rest, image: blob ? base64(new Uint8Array(await blob.arrayBuffer())) : null });
+    }
+    return out;
+  },
+});
+
+function base64(bytes: Uint8Array): string {
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(text);
+}

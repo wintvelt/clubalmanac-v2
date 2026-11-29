@@ -28,7 +28,7 @@ import {
   albumPhoto,
   albumPhotoFields,
   group,
-  groupFields,
+  groupView,
   photo,
   pick,
   publicProfile,
@@ -38,6 +38,7 @@ import { avatarFieldsOf } from "./lib/profilePhoto";
 import { photoView } from "./lib/formatSet";
 import { afterUnpublish } from "./lib/unpublish";
 import { detachProjectsFromAlbum } from "./lib/filmOriginals";
+import { afterPublish } from "./lib/faceCascade";
 
 // WP23: toegang tot een album. Eén weigering voor "album bestaat niet" en
 // "geen lid van de groep" (invariant 4: geen bestaans-orakel). Sinds WP28
@@ -111,7 +112,7 @@ export const getWithGroup = query({
   handler: async (ctx, { albumId }) => {
     const { album: row } = await requireAlbumAccessForRead(ctx, albumId);
     const g = await ctx.db.get(row.groupId);
-    return { ...pick(row, albumFields), group: g ? pick(g, groupFields) : null };
+    return { ...pick(row, albumFields), group: g ? groupView(g) : null };
   },
 });
 
@@ -536,6 +537,9 @@ export const addPhoto = mutation({
       addedAt: Date.now(),
       addedBy: user._id,
     });
+    // WP43 A4.4 (besluit 13): de foto staat nu in een groep; de leden met
+    // toestemming daar zijn kandidaat. Opnieuw beoordelen.
+    await afterPublish(ctx, photoId);
   },
 });
 

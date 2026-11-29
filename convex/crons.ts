@@ -101,4 +101,24 @@ crons.daily(
   {},
 );
 
+// WP43 FC2 (besluit 9): elk uur de kenmerken van gezichten zonder lid waarvan
+// de 30 dagen voorbij zijn, en runs ouder dan 14 dagen. MON1 meldt het als
+// er kenmerken van meer dan 31 dagen blijven staan.
+crons.hourly(
+  "faces forget",
+  { minuteUTC: 40 },
+  internal.faces.forgetExpired,
+  {},
+);
+
+// WP43 FG3 (besluit 20, vangnet): dagelijks de kenmerken van automatische
+// toewijzingen en groepjes op foto's in geen groep met de schakelaar aan.
+// 04:15 UTC, net vóór MON1 (04:30). Leest alleen wat uit staat.
+crons.daily(
+  "faces switch sweep",
+  { hourUTC: 4, minuteUTC: 15 },
+  internal.faces.sweepSwitchedOff,
+  {},
+);
+
 export default crons;

@@ -4,6 +4,7 @@ import {
   type ObjectType,
   type PropertyValidators,
 } from "convex/values";
+import type { Doc } from "../_generated/dataModel";
 
 // WP23: vormen voor publieke reads. Eén bron per vorm: het veld-object is
 // tegelijk de return-validator (Convex weigert een response met een veld
@@ -88,7 +89,7 @@ export const ownProfile = v.object({ ...ownProfileFields, ...avatarFields });
 
 // ── groups / memberships ──────────────────────────────────────────
 
-export const groupFields = {
+const groupRowFields = {
   _id: v.id("groups"),
   name: v.string(),
   description: v.optional(v.string()),
@@ -97,7 +98,15 @@ export const groupFields = {
   createdBy: v.id("users"),
   createdAt: v.number(),
 };
+// WP43 besluit 20: de schakelaar voor gezichtsherkenning, altijd een boolean
+// (een leeg veld is uit).
+export const groupFields = { ...groupRowFields, faceRecognition: v.boolean() };
 export const group = v.object(groupFields);
+
+/** De groep-vorm van een rij (whitelist plus `faceRecognition`). */
+export function groupView(row: Doc<"groups">): ObjectType<typeof groupFields> {
+  return { ...pick(row, groupRowFields), faceRecognition: row.faceRecognition === true };
+}
 
 export const membershipFields = {
   _id: v.id("memberships"),

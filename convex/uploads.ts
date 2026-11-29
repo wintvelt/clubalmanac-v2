@@ -8,6 +8,7 @@ import {
 import { getMembership } from "./groups";
 import { internal } from "./_generated/api";
 import { VIDEO_UPLOAD_OPEN_MS } from "./lib/constants";
+import { afterPublish } from "./lib/faceCascade";
 
 // Internal helpers voor de POST /upload httpAction (convex/http.ts) en
 // voor de dagelijkse cleanup-cron (convex/crons.ts).
@@ -137,6 +138,8 @@ export async function placeInAlbum(
       addedAt: Date.now(),
       addedBy: ownerId,
     });
+    // WP43 A4.4: een bestaande foto in een album van een (nieuwe) groep.
+    await afterPublish(ctx, photoId);
   }
   return true;
 }

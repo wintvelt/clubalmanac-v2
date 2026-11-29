@@ -435,6 +435,31 @@ Het clubboek (lokaal, alleen 127.0.0.1) zet een afrekening met **Zet in de app**
 
   De foto staat in Convex-storage en gaat mee weg bij opnieuw sturen, Haal uit de app, het verwijderen van de groep en een migratie-reset. MON1 en `verify` tellen hem als verwezen storage, dus niet als wees.
 
+## Gezichtsherkenning (WP43)
+
+De service (`services/faces/`, een container op de Macserver) haalt foto's op die verwerkt moeten worden en stuurt per foto de gezichten terug. Convex deelt in; de service bewaart niets. Routes op de Convex-site (`https://<deployment>.<region>.convex.site`): `POST /faces/runs`, `POST /faces/claim`, `GET /faces/image`, `POST /faces/result` en `POST /faces/finish`, met de header `X-Faces-Secret: <FACES_SECRET>`. Het geheim in `Authorization` telt niet (403). Geen CORS: niet voor een browser. Zie [WP43](../work-packages/WP43-gezichtsherkenning.md) §A7.
+
+Installeren, bijwerken, stoppen en verhuizen: [runbook](../runbooks/gezichtsherkenning.md). Op de Macserver met Apple `container`; **geteste versie: 1.7.1** (2026-11-27) (Wouter vult in bij de installatie, gate-stap 2).
+
+### Env-vars per deployment (dev en prod)
+
+| Env-var | Waarde | Bij ontbreken of fout |
+|---|---|---|
+| `FACES_SECRET` | 32 willekeurige bytes, hex (64 tekens): `openssl rand -hex 32`. Per deployment een eigen waarde | elk verzoek krijgt dezelfde 403 (fail-closed, geen standaardwaarde). Korter dan 32 tekens telt als geen geheim |
+
+- **Het geheim weegt zwaar:** het geeft het beeld *groot* van elke foto die nog verwerkt moet worden; tijdens de backfill zijn dat alle foto's. Geen kenmerken, geen namen, geen toewijzingen.
+- **Op de host** draait de LaunchAgent het startscript van `~/.local/bin/clubalmanac-faces.sh` en de image `clubalmanac-faces:latest`, niet een checkout; bijwerken is opnieuw bouwen en kopiëren (runbook). Hetzelfde geheim staat met het Convex-adres in een bestand buiten de repo (alleen leesbaar voor de eigenaar), niet in de image. Wouter vult het zelf in.
+- **Aanzetten:** eerst `FACES_SECRET` op de deployment (dashboard → Settings → Environment Variables), dan de service op de host. Vanaf dan meldt MON1 het als er 48 uur geen geslaagde run was. Op prod pas na de gate (A14).
+- **Per groep (besluit 20):** gezichtsherkenning staat in elke groep uit tot de oprichter hem aanzet (`groups.setFaceRecognition`; in de app volgt dat in een volgend WP). De service krijgt alleen foto's uit groepen waar hij aan staat. Na de deploy staat alles uit; het dagelijkse vangnet (cron `faces switch sweep`, 04:15 UTC) wist de kenmerken van automatische toewijzingen en groepjes in groepen die uit staan, de beslissingen met de hand blijven en tellen weer als de schakelaar aan gaat. Zie het runbook voor de eerste deploy.
+- **Roteren:** een nieuwe waarde met `openssl rand -hex 32`, op de deployment en in het bestand op de host. Convex leest env-vars per aanroep, dus direct actief; een lopende run krijgt 403 en stopt, de volgende gaat verder waar hij was. Roteer ook als het geheim ergens anders terecht is gekomen (een chat, een log, een schermafbeelding).
+- **Stoppen:** de service op de host uitzetten en `FACES_SECRET` van de deployment halen. Zonder geheim meldt MON1 geen "geen run" meer; gezichten en beslissingen blijven staan. De wisronde na 30 dagen (cron `faces forget`) loopt altijd, en MON1 meldt ook zonder geheim kenmerken zonder lid die ouder zijn dan 31 dagen.
+- **Na een migratie-reset:** de tooling leegt `faceConsents`, `faceJobs`, `faceScans`, `faces`, `faceEmbeddings` en `photoPeople` (de import vult ze niet). `faceRuns` en `faceRounds` hebben geen verwijzing en blijven staan (zoals `videoUploadRequests`); ze gaan na 14 dagen vanzelf weg. De service doet daarna de backfill opnieuw; toestemming en beslissingen met de hand zijn weg.
+- **Kosten (besluit 15):** na de backfill krijgt de service alleen nieuwe foto's, plus hooguit één ronde per dag over oude foto's, en die alleen na een toewijzing met de hand in de app. Een run zonder werk kost 3 aanroepen en geen beeld. Het begin van de laatste ronde staat in `faceRounds`.
+- **Logs:** de routes loggen niets (geen geheim, header, body of kenmerken). Een weigering staat als 403 op `/faces/...`; een vormfout als 400 met het pad van het veld.
+- **Wissen blijft hangen:** meldt MON1 "toestemming: wissen loopt al langer dan een uur voor lid …", dan kan dat lid zijn toestemming niet aanzetten (`CONSENT_WIPING`). Kijk in het dashboard (Logs, Scheduled functions) of `faces:wipeUser` faalt.
+- **Bekijken op dev:** `npx convex run faces:status` (tellingen, laatste run) en `npx convex run faces:inspect '{"userId":"<id>"}'` (de foto's van een lid). Geen van beide geeft kenmerken. De steekproef (`faces:sample`, een interne action) geeft de bytes zelf, geen storage-link (besluit 17).
+- **Image:** de base-image staat op digest en de pip-pakketten op hash (besluit 17); bijwerken staat in de kop van `services/faces/Containerfile` en `requirements.txt`.
+
 ## Clubboek → Declaraties (WP45)
 
 Een lid meldt in de app een voorschot; het clubboek haalt de declaraties op, besluit en ruimt op. Het clubboek vraagt; Convex stuurt nooit iets. Routes op de Convex-site: `GET /claims`, `POST /claims/decision` en `POST /claims/window` (WP49) met `X-Clubboek-Secret: <CLAIMS_SECRET>`, en `POST /claims/purge` met `X-Clubboek-Secret: <CLAIMS_PURGE_SECRET>`. Het geheim in `Authorization` telt niet (403). Geen CORS. Elke weigering is dezelfde 403. Zie [WP45](../work-packages/WP45-declaraties.md).

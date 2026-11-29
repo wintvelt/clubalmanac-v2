@@ -48,6 +48,15 @@ const EXPECTED_PUBLIC_QUERIES = [
   // heeft; leden, anders NOT_MEMBER; een andere groep null
   // (tests/expenseClaims/overview.test.ts).
   "expenseClaims:overview",
+  // WP43 §A8, §A16: toestemming van de caller, de gezichten en leden op een
+  // foto, de foto's van een lid (alleen met toegang en gedeelde groep), de
+  // leden met toestemming van een groep, en de groepjes (alleen de oprichter,
+  // besluit 9). Nooit kenmerken (tests/faces/).
+  "faces:clusters",
+  "faces:consentingMembers",
+  "faces:myConsent",
+  "faces:onPhoto",
+  "faces:photosOf",
   "features:getById",
   "features:hasUpvoted",
   "features:list",

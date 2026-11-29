@@ -2,6 +2,7 @@ import type { MutationCtx } from "../_generated/server";
 import type { Doc } from "../_generated/dataModel";
 import { isPublishedInAlbum, isPublishedInGroup } from "./photoAccess";
 import { wipeLostForPhotos } from "./profilePhoto";
+import { afterUnpublishFaces } from "./faceCascade";
 
 // WP28 A-invariant 3: een publicatie die verdwijnt, neemt de cover mee,
 // langs elke weg. WP27 besluit 7: en de profielfoto van wie daarna geen
@@ -48,6 +49,10 @@ export async function afterUnpublish(
   // WP27 besluit 7 (A-invariant 11): wie een van deze foto's als profielfoto
   // had en er geen toegang meer toe heeft, krijgt de letter.
   await wipeLostForPhotos(ctx, photoIds);
+
+  // WP43 besluit 17: een automatisch gezicht buiten de kring van zijn lid
+  // verliest zijn kenmerken.
+  await afterUnpublishFaces(ctx, photoIds);
 }
 
 function groupBy<T, K>(rows: T[], key: (row: T) => K): Map<K, T[]> {

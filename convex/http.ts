@@ -16,6 +16,13 @@ import { stripJpegMetadata } from "./lib/jpegMeta";
 import { UPLOAD_PREFLIGHT, webPreflightResponse, withWebCors } from "./lib/webCors";
 import { videoUploadRoute } from "./videos";
 import { deleteSettlementRoute, postSettlementRoute } from "./settlements";
+import {
+  facesClaimRoute,
+  facesFinishRoute,
+  facesImageRoute,
+  facesResultRoute,
+  facesRunsRoute,
+} from "./faces";
 import { getClaimsRoute, postDecisionRoute, postPurgeRoute, postWindowRoute } from "./expenseClaims";
 
 // Cascade matrix IB1: Mailjet bounce-webhook → internal.invites.handleBounce.
@@ -450,6 +457,41 @@ http.route({
   path: "/settlements",
   method: "DELETE",
   handler: httpAction(async (ctx, request) => await deleteSettlementRoute(ctx, request)),
+});
+
+// WP43 §A7: de service voor gezichtsherkenning (convex/faces.ts). Alleen met
+// `X-Faces-Secret: <FACES_SECRET>`; één weigering (403) voor elke oorzaak,
+// vóór de body. Dan 413 boven 256 KiB, dan 400 bij een fout in de vorm.
+//   POST /faces/runs      200 `{ runId }`, 409 `{ error: "busy" }`
+//   POST /faces/claim     `{ runId, limit? }` → 200 `{ photos }`, 409 run loopt niet
+//   GET  /faces/image     `?run=&photo=` → de bytes van *groot*, anders 404
+//   POST /faces/result    200 `{ result: "stored" | "skipped" }`
+//   POST /faces/finish    `{ runId }` → 200
+// Geen CORS en geen OPTIONS: niet voor een browser. Andere methodes: 404.
+http.route({
+  path: "/faces/runs",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => await facesRunsRoute(ctx, request)),
+});
+http.route({
+  path: "/faces/claim",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => await facesClaimRoute(ctx, request)),
+});
+http.route({
+  path: "/faces/image",
+  method: "GET",
+  handler: httpAction(async (ctx, request) => await facesImageRoute(ctx, request)),
+});
+http.route({
+  path: "/faces/result",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => await facesResultRoute(ctx, request)),
+});
+http.route({
+  path: "/faces/finish",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => await facesFinishRoute(ctx, request)),
 });
 
 // WP45: de declaraties voor het clubboek (convex/expenseClaims.ts). Alleen het

@@ -6,6 +6,7 @@ import { internal } from "./_generated/api";
 import { getWebmasterEmails } from "./lib/auth";
 import { INFO_SENDER, sendMailjetMessage } from "./lib/mailjet";
 import { ACCOUNT_DELETION_REPORT_AFTER_MS } from "./lib/constants";
+import { faceDriftLines } from "./faces";
 import {
   monitorDriftAlertTemplate,
   monitorHeartbeatTemplate,
@@ -95,6 +96,22 @@ export const MONITORED_FKS: Array<{
   // een losse verwijzing is drift. De import vult de tabel niet; een reset
   // leegt hem (daarna stuurt het clubboek ze opnieuw).
   { table: "settlements", field: "groupId", required: true },
+  // WP43 §A11: gezichtsherkenning. Foto weg (P12) en account weg (U20) halen
+  // ze mee, dus een losse verwijzing is drift. `faces.userId` is optioneel:
+  // een gezicht zonder lid is een plek zonder toewijzing. De import vult deze
+  // tabellen niet; een reset leegt ze (daarna doet de service de backfill
+  // opnieuw). `faceRuns` heeft geen verwijzing en staat er niet in.
+  { table: "faceConsents", field: "userId", required: true },
+  { table: "faceScans", field: "photoId", required: true },
+  { table: "faces", field: "photoId", required: true },
+  { table: "faces", field: "userId", required: false },
+  { table: "photoPeople", field: "photoId", required: true },
+  { table: "photoPeople", field: "userId", required: true },
+  // WP43 fix-cyclus 1: de kenmerken staan apart, met een verwijzing naar hun gezicht.
+  { table: "faceEmbeddings", field: "faceId", required: true },
+  // WP43 A6 "Planning apart": de planning per lid; toestemming uit en account
+  // weg ruimen de rij op.
+  { table: "faceJobs", field: "userId", required: true },
   // WP45: de declaraties. Groep weg (G7) en account weg (U19) halen ze mee,
   // dus een losse verwijzing is drift. Uit de groep gaan laat verzonden
   // declaraties staan; de gebruiker bestaat dan nog. De import vult de tabel
@@ -317,7 +334,12 @@ export async function collectDriftLines(ctx: {
     }
   }
 
-  return driftRows.map((r) => `${r.table}/${r.id}: ${r.detail}`).sort();
+  // ── WP43 §A11: gezichtsherkenning ──────────────────────────────────
+  // Met FACES_SECRET: geen geslaagde run in 48 uur, foto's die drie keer
+  // mislukten. Altijd: kenmerken zonder lid van meer dan 31 dagen (FC2).
+  const faceLines = await faceDriftLines(ctx);
+
+  return [...driftRows.map((r) => `${r.table}/${r.id}: ${r.detail}`), ...faceLines].sort();
 }
 
 export const integrityCheck = internalMutation({

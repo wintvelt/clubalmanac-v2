@@ -74,6 +74,20 @@ export const MONITORED_FK_ORACLE: FkOracleEntry[] = [
   // WP41 §A9: de afrekeningen uit het clubboek. Groep weg haalt ze mee (G6),
   // dus een losse verwijzing is drift.
   { table: "settlements", field: "groupId", target: "groups", required: true },
+  // WP43 §A6, §A11: gezichtsherkenning. Foto weg (P12) en account weg (U20)
+  // halen ze mee, dus een losse verwijzing is drift. `faces.userId` is
+  // optioneel: een gezicht zonder lid is een plek zonder toewijzing.
+  // `faceRuns` heeft geen verwijzing en staat er dus niet in.
+  { table: "faceConsents", field: "userId", target: "users", required: true },
+  { table: "faceScans", field: "photoId", target: "photos", required: true },
+  { table: "faces", field: "photoId", target: "photos", required: true },
+  { table: "faces", field: "userId", target: "users", required: false },
+  { table: "photoPeople", field: "photoId", target: "photos", required: true },
+  { table: "photoPeople", field: "userId", target: "users", required: true },
+  // WP43 fix-cyclus 1 (audit WP43a): de kenmerken in een eigen tabel.
+  { table: "faceEmbeddings", field: "faceId", target: "faces", required: true },
+  // WP43 heraudit fix-cyclus 2: de planning per lid, los van faceConsents.
+  { table: "faceJobs", field: "userId", target: "users", required: true },
   // WP45 §A11: de declaraties. Groep weg (G7) en account weg (U19) halen ze
   // mee, dus een losse verwijzing is drift. Uit de groep gaan laat verzonden
   // declaraties staan; de gebruiker bestaat dan nog.
@@ -107,6 +121,12 @@ export const MONITORED_TABLE_ORACLE: string[] = [
   "filmProjects",
   "filmOriginals",
   "settlements",
+  "faceConsents",
+  "faceScans",
+  "faces",
+  "photoPeople",
+  "faceEmbeddings",
+  "faceJobs",
   "expenseClaims",
   "claimWindows",
 ];
@@ -116,6 +136,7 @@ export const MONITORED_TABLE_ORACLE: string[] = [
  * tussen "tellen en leegmaken" en "invoegen" is een besluit, geen afleiding.
  * WP38: filmprojecten en inzendingen bestonden niet in v1.
  * WP41: afrekeningen komen uit het clubboek, niet uit v1.
+ * WP43: gezichten, toestemming en beslissingen bestonden niet in v1.
  * WP45: declaraties bestonden niet in v1.
  * WP49: de stand van de declaraties zet het clubboek; na een reset is hij leeg
  * (dicht) tot het clubboek hem opnieuw zet.
@@ -125,6 +146,14 @@ export const NOT_LOADED_BY_IMPORT = [
   "filmProjects",
   "filmOriginals",
   "settlements",
+  // WP43: v1 had geen gezichtsherkenning; na een reset doet de service de backfill.
+  "faceConsents",
+  "faceScans",
+  "faces",
+  "photoPeople",
+  "faceEmbeddings",
+  "faceJobs",
+  "faceJobs",
   "expenseClaims",
   "claimWindows",
 ];
