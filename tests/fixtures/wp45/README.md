@@ -18,9 +18,14 @@ Joris dat het clubboek nooit ziet:
 | `…t05` | Berk | `rejected` (met toelichting) | 3 |
 | `…t01` | Berk | `submitted` | 2 |
 
+Vooraf, op 2026-10-01 08:00 UTC, zet het clubboek declaraties open (WP49
+§A3): `window.request.json` → `window.response.json`. Zonder stand kan geen
+lid versturen.
+
 De bestanden, in deze volgorde uitgevoerd op 2026-11-27 12:00 (Nederland):
 
-- `claims.response.json`: `GET /claims`, oudste `submittedAt` eerst.
+- `claims.response.json`: `GET /claims`, oudste `submittedAt` eerst, met de
+  stand in `window` (WP49 §A4).
 - `decision.request.json` → `decision.response.json`: `…t01` verwerkt.
 - `decision.changed.request.json` → `decision.changed.response.json`: daarna
   een ander besluit met de oude `revision`: 409 `changed` met de stand nu.

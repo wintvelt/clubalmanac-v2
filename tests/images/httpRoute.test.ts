@@ -74,7 +74,7 @@ async function snapshot(res: Response) {
 const holds = (body: string, bytes: Uint8Array) => body.includes(Array.from(bytes).join(","));
 
 describe("routes (inventaris http-paden)", () => {
-  it("de bestaande routes blijven, plus alleen de vijf beeldpaden (WP19b: uitnodiging, WP38: inzending, WP41c: afrekening), hun preflight (WP35), de twee clubboek-routes (WP41) en de drie declaratie-routes (WP45)", () => {
+  it("de bestaande routes blijven, plus alleen de vijf beeldpaden (WP19b: uitnodiging, WP38: inzending, WP41c: afrekening), hun preflight (WP35), de twee clubboek-routes (WP41) en de vier declaratie-routes (WP45, WP49)", () => {
     const routes = http.getRoutes().map(([path, method]) => `${method} ${path}`);
     const others = routes.filter((r) => !r.includes("/beeld/")).sort();
     expect(others).toEqual(
@@ -95,6 +95,9 @@ describe("routes (inventaris http-paden)", () => {
         "GET /claims",
         "POST /claims/decision",
         "POST /claims/purge",
+        // WP49 §A3: het clubboek zet declaraties open of dicht, met het
+        // lees-geheim; geen preflight (tests/expenseClaims/window.test.ts).
+        "POST /claims/window",
       ].sort(),
     );
     expect(http.lookup(photoPath("abc"), "GET")).not.toBeNull();
@@ -135,6 +138,7 @@ describe("routes (inventaris http-paden)", () => {
       "/claims",
       "/claims/decision",
       "/claims/purge",
+      "/claims/window",
     ]) {
       expect(http.lookup(path, "OPTIONS")).toBeNull();
     }

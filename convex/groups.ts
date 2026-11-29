@@ -32,7 +32,7 @@ import { afterUnpublish } from "./lib/unpublish";
 import { wipeIfLost } from "./lib/profilePhoto";
 import { removeOriginalsOfMemberInGroup, removeProjectsOfGroup } from "./lib/filmOriginals";
 import { deleteSettlementImage } from "./lib/settlementImage";
-import { deleteClaimsOfGroup, deleteDraftsOfMemberInGroup } from "./expenseClaims";
+import { deleteClaimsOfGroup, deleteDraftsOfMemberInGroup, deleteWindowOfGroup } from "./expenseClaims";
 
 const ROLE = v.union(v.literal("admin"), v.literal("member"));
 
@@ -442,6 +442,8 @@ export async function deleteGroupCascade(
   // WP45 (G7): de declaraties van de groep, elke status. Die van andere
   // groepen blijven.
   await deleteClaimsOfGroup(ctx, groupId);
+  // WP49 (G8): de stand van de declaraties (open of dicht) van de groep.
+  await deleteWindowOfGroup(ctx, groupId);
 
   await ctx.db.delete(groupId);
 

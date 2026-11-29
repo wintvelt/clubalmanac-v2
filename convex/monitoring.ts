@@ -101,6 +101,10 @@ export const MONITORED_FKS: Array<{
   // niet; een reset leegt hem.
   { table: "expenseClaims", field: "groupId", required: true },
   { table: "expenseClaims", field: "memberId", required: true },
+  // WP49: de stand van de declaraties per groep. Groep weg haalt hem mee
+  // (G8), dus een losse verwijzing is drift. De import vult de tabel niet;
+  // een reset leegt hem (daarna dicht tot het clubboek hem opnieuw zet).
+  { table: "claimWindows", field: "groupId", required: true },
   // Bewust niet hier (WP38 fix-cyclus 2, cascade-matrix U17 en U18):
   // `videoUploadRequests` en `originalRequests`, dus ook niet in de reset van
   // de migratie-tooling. Het zijn tellers voor een daggrens: een tijdstip per

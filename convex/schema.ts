@@ -450,6 +450,17 @@ export default defineSchema({
     // De daggrens: verzendingen van de laatste 24 uur.
     .index("by_member_group_and_submittedAt", ["memberId", "groupId", "submittedAt"]),
 
+  // WP49: de stand van de declaraties per groep (open met een einddatum, of
+  // dicht). Alleen het clubboek zet hem, via `POST /claims/window`; ten
+  // hoogste één rij per groep. `openUntil` is `jjjj-mm-dd` (open tot en met
+  // die dag, datum in Nederland) of `null` (dicht); geen rij is ook dicht.
+  // `setAt` in ms. Cascade G8; MON1 bewaakt `groupId`.
+  claimWindows: defineTable({
+    groupId: v.id("groups"),
+    openUntil: v.union(v.string(), v.null()),
+    setAt: v.number(),
+  }).index("by_group", ["groupId"]),
+
   // ──────────────────────────────────────────────────────────────────
   // Album last-seen (per user × album)
   // ──────────────────────────────────────────────────────────────────

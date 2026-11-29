@@ -44,6 +44,10 @@ const EXPECTED_PUBLIC_QUERIES = [
   // anders NOT_MEMBER (tests/expenseClaims/isEnabled.test.ts).
   "expenseClaims:isEnabled",
   "expenseClaims:listMine",
+  // WP49 §A5: open of dicht, tot wanneer, en of het lid eigen declaraties
+  // heeft; leden, anders NOT_MEMBER; een andere groep null
+  // (tests/expenseClaims/overview.test.ts).
+  "expenseClaims:overview",
   "features:getById",
   "features:hasUpvoted",
   "features:list",
