@@ -56,6 +56,13 @@ Alles als gebruiker `macserver`, in een terminal (SSH of Scherm delen). Eerst de
 
 **Lukt `container` niet** (gate-stap 2): Colima als terugval. `brew install colima docker`, `brew services start colima`, de image bouwen met `docker build`, en in de plist onder `EnvironmentVariables` `FACES_RUNTIME` = `docker` toevoegen.
 
+## Eerste deploy met de schakelaar per groep (besluit 20)
+
+Na die deploy staat gezichtsherkenning in elke groep uit. Op een deployment met bestaande gezichten (dev, en prod als daar al iets staat), direct na de deploy en vóór 04:15 UTC:
+1. Zet de schakelaar aan in elke groep waarvan de groepjes moeten blijven (het commando staat bij de steekproef). Om 04:15 UTC wist het vangnet (FG3) de kenmerken van automatische toewijzingen en groepjes in groepen die dan nog uit staan; de beslissingen met de hand blijven.
+2. Zet je hem later aan, dan zijn die groepjes weg en geeft het aanzetten een volledige ronde over de foto's van de groep: prod ±1500 foto's (±0,5 GB, ±€0,20, 15 tot 45 minuten), dev ±1063.
+3. Staan er bij de controle van 04:30 nog kenmerken bij een groep die uit staat, dan komt er één keer een mail met een regel over `gezichtskenmerken` en de schakelaar. Na deze deploy is dat verwacht.
+
 ## Bijwerken
 
 Na een wijziging in `services/faces/` die op `main` staat: stap 2 opnieuw (pull, image bouwen, startscript kopiëren). De volgende run gebruikt de nieuwe image en het nieuwe script. Zonder die stap verandert er niets, ook niet als een checkout van branch wisselt.

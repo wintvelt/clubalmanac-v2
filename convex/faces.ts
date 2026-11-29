@@ -72,8 +72,8 @@ const REGISTER_BATCH = 500;
 const REASSESS_BATCH = 25;
 const FORGET_BATCH = 500;
 const WIPE_BATCH = 500;
-/** Besluit 20: zoveel gezichten bekijkt het vangnet per soort per ronde. */
-const SWEEP_BATCH = 4000;
+/** FG3: zoveel gezichten bekijkt het vangnet per aanroep; is er meer, dan plant hij zichzelf opnieuw. */
+export const SWEEP_BATCH = 2000;
 /** A11 (besluit 20): zo lang mogen kenmerken buiten een groep met de schakelaar aan blijven. */
 const SWITCH_STUCK_MS = 2 * 60 * 60 * 1000;
 /** Besluit 15: hooguit één ronde over oude foto's per 24 uur, voor alle leden samen. */
@@ -798,6 +798,17 @@ export const switchedOn = internalMutation({
       return null;
     }
     if (slot === undefined) await scheduleReassess(ctx, photoIds, false);
+    // Hooguit één uitgestelde switchedOn per groep (fix-cyclus 6). Zeldzaam
+    // pad (binnen 24 uur na een ronde), dus de geplande functies doorzoeken mag.
+    const jobs = await ctx.db.system.query("_scheduled_functions").collect();
+    const already = jobs.some(
+      (j) =>
+        j.state.kind === "pending" &&
+        j.name.endsWith("switchedOn") &&
+        j.scheduledTime > now &&
+        JSON.stringify(j.args).includes(groupId),
+    );
+    if (already) return null;
     const next = lastRound + ROUND_GAP_MS;
     await ctx.scheduler.runAt(next, internal.faces.switchedOn, { groupId, slot: next });
     return null;
@@ -1322,19 +1333,6 @@ export const forgetExpired = internalMutation({
         ...(f.userId === undefined ? { hasEmbedding: undefined } : {}),
       });
     }
-    // Besluit 20, vangnet: kenmerken van automatische toewijzingen en
-    // groepjes op foto's in geen groep met de schakelaar aan (FG1 bleef
-    // hangen, of data van vóór de schakelaar). Beslissingen met de hand niet.
-    for (const f of await facesOutsideSwitch(ctx)) {
-      await dropEmbedding(ctx, f._id);
-      await ctx.db.patch(f._id, {
-        hasEmbedding: undefined,
-        cluster: undefined,
-        expiresAt: undefined,
-        open: undefined,
-        ...(f.how === "auto" ? { userId: undefined, how: undefined } : {}),
-      });
-    }
     const lastSuccess = await ctx.db
       .query("faceRuns")
       .withIndex("by_succeeded", (q) => q.gte("succeededAt", 0))
@@ -1365,48 +1363,129 @@ export const forgetExpired = internalMutation({
 
 // --- de runs en de routes van de service (A7) ---------------------------------------------
 
-/**
- * Besluit 20: automatisch toegewezen gezichten en gezichten in een groepje,
- * met kenmerken, op een foto in geen groep met de schakelaar aan. Met per
- * gezicht sinds wanneer dat zo kan zijn (de laatste wijziging van de
- * schakelaar van zijn groepen, of het gezicht zelf), voor MON1.
- */
-async function facesOutsideSwitch(
-  ctx: { db: QueryCtx["db"] },
-): Promise<(Doc<"faces"> & { since: number })[]> {
-  const rows = [
-    ...(await ctx.db
-      .query("faces")
-      .withIndex("by_how", (q) => q.eq("how", "auto"))
-      .take(SWEEP_BATCH)),
-    ...(await ctx.db
-      .query("faces")
-      .withIndex("by_expires", (q) => q.gte("expiresAt", 0))
-      .take(SWEEP_BATCH)),
-  ];
-  const perPhoto = new Map<Id<"photos">, { active: boolean; since: number }>();
-  const out: (Doc<"faces"> & { since: number })[] = [];
-  const seen = new Set<Id<"faces">>();
-  for (const f of rows) {
-    if (seen.has(f._id) || f.hasEmbedding !== true) continue;
-    seen.add(f._id);
-    if (f.how !== "auto" && f.userId !== undefined) continue;
-    let info = perPhoto.get(f.photoId);
-    if (!info) {
-      let active = false;
-      let since = 0;
-      for (const groupId of await groupsOfPhoto(ctx as QueryCtx, f.photoId)) {
-        const g = await ctx.db.get(groupId);
-        if (g?.faceRecognition === true) active = true;
-        since = Math.max(since, g?.faceRecognitionAt ?? 0);
-      }
-      info = { active, since };
-      perPhoto.set(f.photoId, info);
-    }
-    if (!info.active) out.push({ ...f, since: Math.max(info.since, f._creationTime) });
-  }
-  return out;
+/** Een gezicht dat het vangnet wist: automatisch toegewezen of in een groepje, met kenmerken. */
+function sweepable(f: Doc<"faces">): boolean {
+  return f.hasEmbedding === true && (f.how === "auto" || (f.userId === undefined && f.open === true));
 }
+
+type SweepCursor = { phase: "groups" | "loose"; groupId?: Id<"groups">; after: number };
+
+/**
+ * De foto's die het vangnet en MON1 lezen (FG3): die van groepen met de
+ * schakelaar uit (via hun publicaties) en die in geen groep. Een groep met de
+ * schakelaar aan leest hij niet. Geeft per foto het tijdstip sinds wanneer
+ * hij buiten elke groep met de schakelaar aan kan staan. Met `budget` stopt
+ * hij na zoveel gelezen gezichten en geeft hij een cursor terug.
+ */
+async function photosOutsideSwitch(
+  ctx: { db: QueryCtx["db"] },
+  start: SweepCursor | null,
+  budget: number | null,
+  visit: (photoId: Id<"photos">, since: number, faces: Doc<"faces">[]) => Promise<void>,
+): Promise<SweepCursor | null> {
+  const db = ctx.db;
+  let read = 0;
+  const seen = new Set<Id<"photos">>();
+  const handle = async (photoId: Id<"photos">): Promise<void> => {
+    if (seen.has(photoId)) return;
+    seen.add(photoId);
+    let since = 0;
+    for (const ap of await db
+      .query("albumPhotos")
+      .withIndex("by_photo", (q) => q.eq("photoId", photoId))
+      .collect()) {
+      const g = await db.get(ap.groupId);
+      if (g?.faceRecognition === true) return; // in een groep die aan staat: niet aanraken
+      since = Math.max(since, g?.faceRecognitionAt ?? 0);
+    }
+    const faces = await db
+      .query("faces")
+      .withIndex("by_photo", (q) => q.eq("photoId", photoId))
+      .collect();
+    read += faces.length;
+    await visit(photoId, since, faces);
+  };
+  const full = () => budget !== null && read >= budget;
+
+  if (!start || start.phase === "groups") {
+    const off = (await db.query("groups").collect())
+      .filter((g) => g.faceRecognition !== true)
+      .sort((a, b) => (a._id < b._id ? -1 : a._id > b._id ? 1 : 0));
+    for (const g of off) {
+      if (start?.groupId && g._id < start.groupId) continue;
+      let after = start?.groupId === g._id ? start.after : -1;
+      for (;;) {
+        const aps = await db
+          .query("albumPhotos")
+          .withIndex("by_group", (q) => q.eq("groupId", g._id).gt("_creationTime", after))
+          .take(100);
+        if (aps.length === 0) break;
+        for (const ap of aps) {
+          await handle(ap.photoId);
+          after = ap._creationTime;
+          if (full()) return { phase: "groups", groupId: g._id, after };
+        }
+      }
+    }
+    start = null;
+  }
+
+  // Foto's in geen groep: alleen die zonder publicatie lezen hun gezichten.
+  let after = start?.phase === "loose" ? start.after : -1;
+  for (;;) {
+    const photos = await db
+      .query("photos")
+      .withIndex("by_creation_time", (q) => q.gt("_creationTime", after))
+      .take(200);
+    if (photos.length === 0) break;
+    for (const p of photos) {
+      after = p._creationTime;
+      const published = await db
+        .query("albumPhotos")
+        .withIndex("by_photo", (q) => q.eq("photoId", p._id))
+        .first();
+      if (!published) await handle(p._id);
+      if (full()) return { phase: "loose", after };
+    }
+  }
+  return null;
+}
+
+const sweepCursor = v.object({
+  phase: v.union(v.literal("groups"), v.literal("loose")),
+  groupId: v.optional(v.id("groups")),
+  after: v.number(),
+});
+
+/**
+ * FG3 (besluit 20, vangnet): dagelijks (cron "faces switch sweep"). Wist de
+ * kenmerken van automatisch toegewezen gezichten en gezichten in een groepje
+ * op foto's in geen groep met de schakelaar aan (FG1 bleef hangen, of data van
+ * vóór de schakelaar); automatische toewijzingen daar vervallen. Beslissingen
+ * met de hand niet. Hooguit SWEEP_BATCH gezichten per aanroep, dan opnieuw
+ * gepland met een cursor.
+ */
+export const sweepSwitchedOff = internalMutation({
+  args: { cursor: v.optional(sweepCursor) },
+  returns: v.null(),
+  handler: async (ctx, { cursor }) => {
+    const next = await photosOutsideSwitch(ctx, cursor ?? null, SWEEP_BATCH, async (_photoId, _since, faces) => {
+      for (const f of faces) {
+        if (!sweepable(f)) continue;
+        await dropEmbedding(ctx, f._id);
+        await ctx.db.patch(f._id, {
+          hasEmbedding: undefined,
+          cluster: undefined,
+          expiresAt: undefined,
+          open: undefined,
+          ...(f.how === "auto" ? { userId: undefined, how: undefined } : {}),
+        });
+      }
+    });
+    if (next) await ctx.scheduler.runAfter(0, internal.faces.sweepSwitchedOff, { cursor: next });
+    return null;
+  },
+});
 
 /** De run met deze sleutel als hij loopt; een run die 10 minuten stil was, is gestopt. */
 async function liveRun(ctx: MutationCtx, key: string, touch: boolean): Promise<Doc<"faceRuns"> | null> {
@@ -1976,7 +2055,13 @@ export async function faceDriftLines(ctx: { db: QueryCtx["db"] }): Promise<strin
   }
   // Besluit 20: kenmerken buiten een groep met de schakelaar aan, al meer dan
   // twee uur (FC2 loopt niet of FG1 bleef hangen).
-  const stuck = (await facesOutsideSwitch(ctx)).filter((f) => now - f.since > SWITCH_STUCK_MS).length;
+  // Zonder grens (geen blinde vlek), en net als FG3 alleen wat uit staat.
+  let stuck = 0;
+  await photosOutsideSwitch(ctx, null, null, async (_photoId, since, faces) => {
+    for (const f of faces) {
+      if (sweepable(f) && now - Math.max(since, f._creationTime) > SWITCH_STUCK_MS) stuck++;
+    }
+  });
   if (stuck > 0) {
     lines.push(
       `gezichtskenmerken: ${stuck} gezicht(en) met kenmerken op foto's zonder groep met de schakelaar aan (faces:forgetExpired)`,
