@@ -14,6 +14,7 @@ import {
   newDraft,
   newSubmitted,
   newT,
+  OPEN_UNTIL,
   processClaim,
   read,
   reject,
@@ -32,12 +33,16 @@ import {
 useClaimsEnv();
 
 describe("§A6: de vorm", () => {
-  it("geen declaraties: { v: 1, claims: [] }", async () => {
+  it("geen declaraties: { v: 1, window, claims: [] } (WP49 §A4: het veld window erbij)", async () => {
     const t = newT();
     await seedWorld(t);
     const { status, body } = await read(await getClaims(t));
     expect(status).toBe(200);
-    expect(body).toEqual({ v: 1, claims: [] });
+    expect(body).toEqual({
+      v: 1,
+      window: { openUntil: OPEN_UNTIL, open: true, setAt: new Date(FIXED_NOW).toISOString() },
+      claims: [],
+    });
   });
 
   it("antwoordt met JSON", async () => {

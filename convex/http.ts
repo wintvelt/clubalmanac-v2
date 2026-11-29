@@ -23,7 +23,7 @@ import {
   facesResultRoute,
   facesRunsRoute,
 } from "./faces";
-import { getClaimsRoute, postDecisionRoute, postPurgeRoute } from "./expenseClaims";
+import { getClaimsRoute, postDecisionRoute, postPurgeRoute, postWindowRoute } from "./expenseClaims";
 
 // Cascade matrix IB1: Mailjet bounce-webhook → internal.invites.handleBounce.
 // Voltooit IB1 cascade per docs/cascade-matrix.md (bounce → status=expired
@@ -499,10 +499,13 @@ http.route({
 // de deployment (`CLAIMS_GROUP_ID`). Lezen en besluiten met het lees-geheim,
 // opruimen met een eigen geheim; tijdens rotatie geldt ook de vorige waarde.
 // Elke JSON-body heeft `"v": 1`.
-//   GET  /claims           403, 200 `{ claims }` (alles behalve concepten)
+//   GET  /claims           403, 200 `{ window, claims }` (alles behalve concepten;
+//                          `window` de stand, WP49)
 //   POST /claims/decision  403, 413 boven 8 KiB, 400 vorm, 404, 409 withdrawn,
 //                          400 bedrag, 200 (zelfde besluit), 409 changed, 200
 //   POST /claims/purge     403, 413 boven 32 KiB, 400 vorm, 200 `{ deleted, skipped }`
+//   POST /claims/window    WP49, lees-geheim: 403, 413 boven 1 KiB, 400 vorm of
+//                          datum, 200 `{ ok, window }` (open tot een datum of dicht)
 // Geen CORS en geen OPTIONS: niet voor een browser. Andere methodes: 404.
 http.route({
   path: "/claims",
@@ -520,6 +523,12 @@ http.route({
   path: "/claims/purge",
   method: "POST",
   handler: httpAction(async (ctx, request) => await postPurgeRoute(ctx, request)),
+});
+
+http.route({
+  path: "/claims/window",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => await postWindowRoute(ctx, request)),
 });
 
 // WP17a: het beeldpad (besluit 1: vorm B). Bij elk verzoek de toegangsregel

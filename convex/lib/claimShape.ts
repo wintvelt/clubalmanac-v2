@@ -4,6 +4,8 @@ import { hasForbiddenChar } from "./names";
 // WP45 — de vorm van een declaratie: statussen, invoerregels (§A3), grenzen
 // (§A4, §A9) en het lezen van de verzoeken van het clubboek (§A7, §A8).
 // Spec: docs/work-packages/WP45-declaraties.md.
+// WP49: de datumregel van de stand en de vorm van `POST /claims/window`
+// (docs/work-packages/WP49-declaraties-open-dicht.md §A2, §A3).
 
 export const claimStatus = v.union(
   v.literal("draft"),
@@ -106,6 +108,41 @@ export function isExpenseDate(value: string, now: number): boolean {
   return isIsoDate(value) && value >= MIN_DATE && value <= dateInNetherlands(now);
 }
 
+// --- de stand: open of dicht (WP49) -------------------------------------------------
+
+export const WINDOW_MAX_BODY_BYTES = 1024;
+/** WP49 A-keuze 4: hooguit zoveel kalenderdagen na vandaag in Nederland. */
+export const WINDOW_MAX_DAYS_AHEAD = 366;
+
+/** `jjjj-mm-dd` plus een aantal kalenderdagen. */
+function addDays(date: string, days: number): string {
+  const [y, m, d] = date.split("-").map(Number) as [number, number, number];
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+/**
+ * WP49 §A2, de datumregel: open als er een einddatum is en vandaag in
+ * Nederland er niet na valt (open tot en met die dag, tot 24:00). Een
+ * `openUntil` die geen echte datum `jjjj-mm-dd` is (drift), is dicht (H6).
+ */
+export function isWindowOpen(openUntil: string | null, now: number): boolean {
+  return openUntil !== null && isIsoDate(openUntil) && dateInNetherlands(now) <= openUntil;
+}
+
+/**
+ * WP49 §A3: wat er mis is met een einddatum, of `null` als hij mag: een echte
+ * datum, niet vóór vandaag in Nederland en hooguit 366 kalenderdagen erna
+ * (A-keuze 4). Voor de route en de interne mutation, elk met zijn eigen klok
+ * (fix-cyclus 1, H3). De reden noemt de waarde niet.
+ */
+export function windowDateProblem(openUntil: string, now: number): string | null {
+  if (!isIsoDate(openUntil)) return "geen echte datum jjjj-mm-dd";
+  const today = dateInNetherlands(now);
+  if (openUntil < today) return "ligt vóór vandaag";
+  if (openUntil > addDays(today, WINDOW_MAX_DAYS_AHEAD)) return `meer dan ${WINDOW_MAX_DAYS_AHEAD} dagen na vandaag`;
+  return null;
+}
+
 // --- de verzoeken van het clubboek -----------------------------------------------------
 
 export type ParseResult<T> = { ok: true; value: T } | { ok: false; reason: string };
@@ -119,6 +156,8 @@ export type DecisionRequest = {
 };
 
 export type PurgeRequest = { claims: Array<{ id: string; revision: number }> };
+
+export type WindowRequest = { openUntil: string | null };
 
 class Invalid extends Error {}
 
@@ -207,6 +246,27 @@ export function parsePurgeRequest(raw: unknown): ParseResult<PurgeRequest> {
       return { id: item.id, revision: item.revision };
     });
     return { ok: true, value: { claims } };
+  } catch (error) {
+    if (error instanceof Invalid) return { ok: false, reason: error.message };
+    throw error;
+  }
+}
+
+/**
+ * WP49 §A3: de vorm van `POST /claims/window`. `openUntil` is `null` (dicht)
+ * of een echte datum `jjjj-mm-dd`, niet vóór vandaag in Nederland en niet meer
+ * dan 366 kalenderdagen erna (A-keuze 4).
+ */
+export function parseWindowRequest(raw: unknown, now: number): ParseResult<WindowRequest> {
+  try {
+    if (!isPlainObject(raw)) fail("body", "moet een object zijn");
+    exactKeys(raw, ["openUntil"], "body");
+    const openUntil = raw.openUntil;
+    if (openUntil === null) return { ok: true, value: { openUntil: null } };
+    if (typeof openUntil !== "string") fail("openUntil", "moet tekst of null zijn");
+    const problem = windowDateProblem(openUntil, now);
+    if (problem !== null) fail("openUntil", problem);
+    return { ok: true, value: { openUntil } };
   } catch (error) {
     if (error instanceof Invalid) return { ok: false, reason: error.message };
     throw error;

@@ -9,6 +9,7 @@ import {
   getClaims,
   newDraft,
   newT,
+  postWindow,
   purge,
   read,
   READ_SECRET,
@@ -20,6 +21,8 @@ import {
 // WP45 — het contract met het clubboek, gepind met de voorbeelden in
 // tests/fixtures/wp45 (zie de README daar). De routes geven precies die
 // antwoorden, met de echte ids in plaats van de verzonnen.
+// WP49 §A3, §A4: het clubboek zet eerst declaraties open (window.request.json
+// → window.response.json); GET /claims toont die stand in het veld window.
 
 useClaimsEnv();
 
@@ -55,6 +58,9 @@ async function build(t: T): Promise<{ toReal: Map<string, string>; toFixture: Ma
   await seedMember(t, { groupId: group, userId: berk, role: "admin" });
   await seedMember(t, { groupId: group, userId: joris, role: "member" });
   configureClaims(group);
+  // WP49: zonder stand is versturen dicht; het clubboek zet hem eerst open.
+  const opened = await read(await postWindow(t, fixture("window.request.json")));
+  expect(opened).toMatchObject({ status: 200, body: fixture("window.response.json") });
   const asBerk = withUser(t, "user_berk");
   const asJoris = withUser(t, "user_joris");
 
@@ -161,6 +167,7 @@ describe("het contract met het clubboek (tests/fixtures/wp45)", () => {
   it("de voorbeelden zelf: elk antwoord heeft v: 1; ids en revisions zijn consistent", () => {
     for (const name of [
       "claims.response.json",
+      "window.response.json",
       "decision.response.json",
       "decision.changed.response.json",
       "decision.withdrawn.response.json",
@@ -173,5 +180,17 @@ describe("het contract met het clubboek (tests/fixtures/wp45)", () => {
     const byId = new Map(claims.map((c) => [c.id as string, c]));
     expect(fixture("decision.request.json").revision).toBe(byId.get(C(1))!.revision);
     expect(fixture("decision.withdrawn.response.json").claim).toEqual(byId.get(C(4)));
+    // WP49: GET /claims toont de stand die window.request.json zette.
+    expect(fixture("claims.response.json").window).toEqual(fixture("window.response.json").window);
+    expect(fixture("window.response.json").window.openUntil).toBe(fixture("window.request.json").openUntil);
+  });
+
+  it("WP49: het antwoord van POST /claims/window is precies window.response.json", async () => {
+    const t = newT();
+    await build(t);
+    // build zette de stand al; nog een keer op hetzelfde moment geeft hetzelfde antwoord.
+    at("2026-10-01T08:00:00.000Z");
+    const again = await read(await postWindow(t, fixture("window.request.json")));
+    expect({ status: again.status, body: again.body }).toEqual({ status: 200, body: fixture("window.response.json") });
   });
 });

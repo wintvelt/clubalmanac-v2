@@ -17,6 +17,8 @@ import http from "../../convex/http";
 //   - Alleen GET /claims, POST /claims/decision en POST /claims/purge; geen
 //     OPTIONS (geen CORS).
 //   - De gate gebruikt de gedeelde vergelijking in constante tijd (WP41 §A8).
+//   - WP49 §A9: plus overview (query) en POST /claims/window; tabel
+//     claimWindows (§A2); geen publieke functie schrijft de stand.
 // Gelezen van de geëxporteerde functie-objecten, zoals tests/settlements/inventory.
 
 type Registered = {
@@ -60,12 +62,13 @@ describe("§A10: inventaris van de paden van een declaratie", () => {
     expect(Object.keys(convexModules)).toContain("../../convex/expenseClaims.ts");
   });
 
-  it("de publieke functies zijn precies saveDraft, deleteDraft, submit, submitNew, withdraw (mutations) en listMine, isEnabled (queries)", () => {
+  it("de publieke functies zijn precies saveDraft, deleteDraft, submit, submitNew, withdraw (mutations) en listMine, isEnabled, overview (queries)", () => {
     const pub = [...allFunctions()].filter(([n, fn]) => n.startsWith("expenseClaims:") && fn.isPublic === true);
     expect(pub.map(([n]) => n).sort()).toEqual([
       "expenseClaims:deleteDraft",
       "expenseClaims:isEnabled",
       "expenseClaims:listMine",
+      "expenseClaims:overview",
       "expenseClaims:saveDraft",
       "expenseClaims:submit",
       "expenseClaims:submitNew",
@@ -76,6 +79,7 @@ describe("§A10: inventaris van de paden van een declaratie", () => {
       "expenseClaims:deleteDraft": "mutation",
       "expenseClaims:isEnabled": "query",
       "expenseClaims:listMine": "query",
+      "expenseClaims:overview": "query",
       "expenseClaims:saveDraft": "mutation",
       "expenseClaims:submit": "mutation",
       "expenseClaims:submitNew": "mutation",
@@ -109,7 +113,7 @@ describe("§A10: inventaris van de paden van een declaratie", () => {
     });
   }
 
-  for (const name of ["listMine", "isEnabled"]) {
+  for (const name of ["listMine", "isEnabled", "overview"]) {
     it(`${name} neemt precies { groupId: v.id('groups') }`, () => {
       const args = argsOf(allFunctions().get(`expenseClaims:${name}`));
       expect(Object.keys(args.value ?? {})).toEqual(["groupId"]);
@@ -132,6 +136,32 @@ describe("§A10: inventaris van de paden van een declaratie", () => {
   it("WP45b §A2: isEnabled geeft een boolean", () => {
     const fn = allFunctions().get("expenseClaims:isEnabled") as (Registered & { exportReturns?: () => string }) | undefined;
     expect(JSON.parse(fn?.exportReturns?.() ?? "null")).toEqual({ type: "boolean" });
+  });
+
+  it("WP49 §A5: overview geeft null of precies { open, openUntil, hasClaims }", () => {
+    const fn = allFunctions().get("expenseClaims:overview") as (Registered & { exportReturns?: () => string }) | undefined;
+    const returns = JSON.parse(fn?.exportReturns?.() ?? "null") as {
+      type: string;
+      value?: Array<{ type: string; value?: Record<string, Field> }>;
+    } | null;
+    expect(returns, "overview heeft geen returns-validator").not.toBeNull();
+    expect(returns!.type).toBe("union");
+    const members = returns!.value ?? [];
+    expect(members.map((m) => m.type).sort()).toEqual(["null", "object"]);
+    const obj = members.find((m) => m.type === "object")!;
+    expect(Object.keys(obj.value ?? {}).sort()).toEqual(["hasClaims", "open", "openUntil"]);
+    expect(obj.value!.open!.fieldType.type).toBe("boolean");
+    expect(obj.value!.hasClaims!.fieldType.type).toBe("boolean");
+    for (const k of ["open", "openUntil", "hasClaims"]) expect(obj.value![k]!.optional, k).toBe(false);
+  });
+
+  it("WP49 invariant 2: geen publieke mutation of action, waar ook in convex/, schrijft de stand (claimWindows)", () => {
+    // De publieke mutations van expenseClaims zijn hierboven vastgelegd; geen
+    // andere module heeft een publieke functie met 'window' in de naam.
+    const found = [...allFunctions()]
+      .filter(([n, fn]) => fn.isPublic === true && (fn.isMutation || fn.isAction) && /window/i.test(n))
+      .map(([n]) => n);
+    expect(found).toEqual([]);
   });
 
   it("draft-invariant 1: geen publieke functie in de module neemt memberId, userId of status aan", () => {
@@ -175,13 +205,14 @@ describe("§A5–A8: de HTTP-routes", () => {
     expect(methodsOn("/claims")).toEqual(["GET"]);
   });
 
-  it("/claims/decision en /claims/purge: alleen POST", () => {
+  it("/claims/decision, /claims/purge en /claims/window (WP49): alleen POST", () => {
     expect(methodsOn("/claims/decision")).toEqual(["POST"]);
     expect(methodsOn("/claims/purge")).toEqual(["POST"]);
+    expect(methodsOn("/claims/window")).toEqual(["POST"]);
   });
 
   it("geen OPTIONS, ook niet via een prefix-route", () => {
-    for (const p of ["/claims", "/claims/decision", "/claims/purge"]) {
+    for (const p of ["/claims", "/claims/decision", "/claims/purge", "/claims/window"]) {
       expect(http.lookup(p, "OPTIONS"), p).toBeNull();
     }
   });
@@ -190,7 +221,9 @@ describe("§A5–A8: de HTTP-routes", () => {
     const extra = http
       .getRoutes()
       .map(([p]) => p)
-      .filter((p) => p.startsWith("/claims") && !["/claims", "/claims/decision", "/claims/purge"].includes(p));
+      .filter(
+        (p) => p.startsWith("/claims") && !["/claims", "/claims/decision", "/claims/purge", "/claims/window"].includes(p),
+      );
     expect(extra).toEqual([]);
   });
 });
@@ -252,6 +285,41 @@ describe("§A12: het schema", () => {
   });
 });
 
+// --- WP49 §A2: de tabel van de stand ---------------------------------------------------
+
+function windowsTable(): TableJson | undefined {
+  const exported = JSON.parse((schema as unknown as { export(): string }).export()) as { tables: TableJson[] };
+  return exported.tables.find((t) => t.tableName === "claimWindows");
+}
+
+describe("WP49 §A2: het schema van claimWindows", () => {
+  it("de tabel bestaat met precies groupId, openUntil en setAt", () => {
+    const table = windowsTable();
+    expect(table, "tabel claimWindows ontbreekt").toBeDefined();
+    expect(Object.keys(table!.documentType.value).sort()).toEqual(["groupId", "openUntil", "setAt"]);
+  });
+
+  it("groupId is een verplicht id van groups; openUntil tekst of null; setAt een getal", () => {
+    const doc = windowsTable()!.documentType.value;
+    expect(doc.groupId!.fieldType).toEqual(GROUP_ID);
+    expect(doc.groupId!.optional).toBe(false);
+    const until = doc.openUntil!.fieldType as { type: string; value?: Array<{ type: string }> };
+    expect(until.type).toBe("union");
+    expect((until.value ?? []).map((m) => m.type).sort()).toEqual(["null", "string"]);
+    expect(doc.openUntil!.optional).toBe(false);
+    expect(doc.setAt!.fieldType.type).toBe("number");
+    expect(doc.setAt!.optional).toBe(false);
+  });
+
+  it("geen any, geen record; een index by_group op groupId", () => {
+    const table = windowsTable()!;
+    const raw = JSON.stringify(table.documentType);
+    expect(raw).not.toMatch(/"type":"any"/);
+    expect(raw).not.toMatch(/"type":"record"/);
+    expect(table.indexes).toContainEqual(expect.objectContaining({ indexDescriptor: "by_group", fields: ["groupId"] }));
+  });
+});
+
 // --- de vergelijking in constante tijd -------------------------------------------
 
 const CONVEX_DIR = fileURLToPath(new URL("../../convex", import.meta.url));
@@ -282,5 +350,32 @@ describe("draft-invariant 11: constante tijd via de gedeelde helper", () => {
         /import\s*\{[^}]*\bconstantTimeEqual\b[^}]*\}\s*from\s*["'](\.\/lib|\.\.?)\/constantTime["']/,
       );
     }
+  });
+});
+
+// --- WP49 fix-cyclus 1, H5: geen andere schrijfweg naar de stand ------------------------
+
+describe("H5: 'claimWindows' staat alleen in de bekende bestanden", () => {
+  it("in convex/ (zonder _generated en zonder commentaar) alleen in expenseClaims.ts, schema.ts, monitoring.ts en migration.ts", () => {
+    const code = (f: string) =>
+      readFileSync(join(CONVEX_DIR, f), "utf8")
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/^\s*\/\/.*$/gm, "")
+        .replace(/\s\/\/.*$/gm, "");
+    const users = sourceFiles(CONVEX_DIR).filter((f) => /\bclaimWindows\b/.test(code(f)));
+    expect(users.length, "geen bestand noemt claimWindows").toBeGreaterThan(0);
+    const allowed = ["expenseClaims.ts", "schema.ts", "monitoring.ts", "migration.ts"];
+    for (const f of users) expect(allowed, f).toContain(f);
+    expect(users).toContain("expenseClaims.ts");
+    expect(users).toContain("schema.ts");
+    expect(users).toContain("monitoring.ts");
+  });
+
+  it("in expenseClaims.ts schrijft alleen een interne mutation of de cascade-helper naar claimWindows", () => {
+    // Een publieke mutation in de module zou een tweede schrijfweg zijn; de
+    // publieke functies staan hierboven vast. Hier: de module heeft een
+    // interne mutation (de route) die de stand zet.
+    const internals = [...allFunctions()].filter(([n, fn]) => n.startsWith("expenseClaims:") && fn.isInternal && fn.isMutation);
+    expect(internals.map(([n]) => n)).toContain("expenseClaims:setWindowFromClubbook");
   });
 });

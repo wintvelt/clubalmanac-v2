@@ -16,6 +16,7 @@ import {
   purge,
   seedWorld,
   snapshot,
+  setWindow,
   useClaimsEnv,
   type ClaimId,
   type Client,
@@ -226,6 +227,8 @@ describe("F1: ten hoogste 200 die geen concept zijn, per lid per groep", () => {
     const w = await seedWorld(t);
     await withdrawnClaims(t, as.alice(t), w.groups.club, 200);
     advance(400 * DAY_MS);
+    // WP49: de stand van seedWorld is dan voorbij; weer open, zodat de grens van 200 telt.
+    await setWindow(t, w.groups.club, "2028-12-31");
     const next = await newDraft(as.alice(t), w.groups.club, { title: "Een jaar later" });
     const before = await snapshot(t);
     await expectCode(as.alice(t).mutation(claimsApi.submit, { claimId: next }), "CLAIMS_LIMIT");

@@ -93,6 +93,9 @@ export const MONITORED_FK_ORACLE: FkOracleEntry[] = [
   // declaraties staan; de gebruiker bestaat dan nog.
   { table: "expenseClaims", field: "groupId", target: "groups", required: true },
   { table: "expenseClaims", field: "memberId", target: "users", required: true },
+  // WP49 §A8: de stand van de declaraties (open of dicht) per groep. Groep
+  // weg haalt hem mee (G8), dus een losse verwijzing is drift.
+  { table: "claimWindows", field: "groupId", target: "groups", required: true },
 ];
 
 /**
@@ -125,6 +128,7 @@ export const MONITORED_TABLE_ORACLE: string[] = [
   "faceEmbeddings",
   "faceJobs",
   "expenseClaims",
+  "claimWindows",
 ];
 
 /**
@@ -134,6 +138,8 @@ export const MONITORED_TABLE_ORACLE: string[] = [
  * WP41: afrekeningen komen uit het clubboek, niet uit v1.
  * WP43: gezichten, toestemming en beslissingen bestonden niet in v1.
  * WP45: declaraties bestonden niet in v1.
+ * WP49: de stand van de declaraties zet het clubboek; na een reset is hij leeg
+ * (dicht) tot het clubboek hem opnieuw zet.
  */
 export const NOT_LOADED_BY_IMPORT = [
   "uploadIdempotency",
@@ -149,6 +155,7 @@ export const NOT_LOADED_BY_IMPORT = [
   "faceJobs",
   "faceJobs",
   "expenseClaims",
+  "claimWindows",
 ];
 
 /** De FK's op tabellen die de import wél vult. */

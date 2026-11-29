@@ -44,6 +44,10 @@ const EXPECTED_PUBLIC_QUERIES = [
   // anders NOT_MEMBER (tests/expenseClaims/isEnabled.test.ts).
   "expenseClaims:isEnabled",
   "expenseClaims:listMine",
+  // WP49 §A5: open of dicht, tot wanneer, en of het lid eigen declaraties
+  // heeft; leden, anders NOT_MEMBER; een andere groep null
+  // (tests/expenseClaims/overview.test.ts).
+  "expenseClaims:overview",
   // WP43 §A8, §A16: toestemming van de caller, de gezichten en leden op een
   // foto, de foto's van een lid (alleen met toegang en gedeelde groep), de
   // leden met toestemming van een groep, en de groepjes (alleen de oprichter,

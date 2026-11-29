@@ -40,6 +40,8 @@ Uitzondering: queries zonder trigger (puur read-tests) leven bij de query-owner.
 
 | Domain | Rules | Status |
 |---|---|---|
+| Users | 19 | ✅ U3-U4, U7-U19; ❌ U1, U2, U5 eliminated, U6 geschrapt |
+| Groups | 8 | ✅ G1-G8 |
 | Users | 20 | ✅ U3-U4, U7-U20; ❌ U1, U2, U5 eliminated, U6 geschrapt |
 | Groups | 7 | ✅ G1-G7 |
 | Albums | 3 | ✅ A1-A3 |
@@ -92,6 +94,7 @@ Uitzondering: queries zonder trigger (puur read-tests) leven bij de query-owner.
 | G5 | (nieuw, WP38) | GB delete | De filmprojecten van de groep met al hun inzendingen; objecten en open uploads in de originelen-bucket | 3 (extern) | `deleteGroupCascade` via `removeProjectsOfGroup` (lib/filmOriginals), ook bij M2-e. R2 best-effort in `internal.filmProjects.deleteOriginalObjects`; MON3 meldt wat blijft | `tests/filmProject/cascade.test.ts` | ✅ |
 | G6 | (nieuw, WP41) | GB delete | De afrekeningen uit het clubboek van de groep (`settlements`), met hun foto's in storage (WP41c); die van andere groepen blijven. Account verwijderen raakt ze niet (geen koppeling met een gebruiker) | 3 | `deleteGroupCascade` via `settlements.by_group`, ook bij M2-e. MON1 bewaakt `settlements.groupId` | `tests/settlements/cascade.test.ts`, `tests/settlements/integrity.test.ts`, `tests/settlements/image.test.ts` | ✅ |
 | G7 | (nieuw, WP45) | GB delete | De declaraties van de groep (`expenseClaims`), elke status, ook van wie eerder vertrok; die van andere groepen blijven. Ze verdwijnen zonder opruimen uit `GET /claims` | 3 | `deleteGroupCascade` via `expenseClaims.by_group_and_submittedAt`, ook bij M2-e. MON1 bewaakt `expenseClaims.groupId` | `tests/expenseClaims/cascade.test.ts`, `tests/expenseClaims/integrity.test.ts` | ✅ |
+| G8 | (nieuw, WP49) | GB delete | De stand van de declaraties van de groep (`claimWindows`: open tot een datum of dicht), ook als hij dicht staat; die van andere groepen blijft. Uit de groep gaan en account verwijderen raken hem niet (geen koppeling met een gebruiker) | 3 | `deleteGroupCascade` via `deleteWindowOfGroup` (`claimWindows.by_group`), ook bij M2-e. MON1 bewaakt `claimWindows.groupId` | `tests/expenseClaims/cascade.test.ts`, `tests/expenseClaims/integrity.test.ts` | ✅ |
 
 ### Trigger: Albums
 

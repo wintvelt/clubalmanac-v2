@@ -439,10 +439,7 @@ Het clubboek (lokaal, alleen 127.0.0.1) zet een afrekening met **Zet in de app**
 
 De service (`services/faces/`, een container op de Macserver) haalt foto's op die verwerkt moeten worden en stuurt per foto de gezichten terug. Convex deelt in; de service bewaart niets. Routes op de Convex-site (`https://<deployment>.<region>.convex.site`): `POST /faces/runs`, `POST /faces/claim`, `GET /faces/image`, `POST /faces/result` en `POST /faces/finish`, met de header `X-Faces-Secret: <FACES_SECRET>`. Het geheim in `Authorization` telt niet (403). Geen CORS: niet voor een browser. Zie [WP43](../work-packages/WP43-gezichtsherkenning.md) §A7.
 
-Installeren, bijwerken, stoppen en verhuizen: [runbook](../runbooks/gezichtsherkenning.md). Op de Macserver met Apple `container`; **geteste versie: nog niet getest** (Wouter vult in bij de installatie, gate-stap 2).
-## Clubboek → Declaraties (WP45)
-
-Een lid meldt in de app een voorschot; het clubboek haalt de declaraties op, besluit en ruimt op. Het clubboek vraagt; Convex stuurt nooit iets. Routes op de Convex-site: `GET /claims` en `POST /claims/decision` met `X-Clubboek-Secret: <CLAIMS_SECRET>`, en `POST /claims/purge` met `X-Clubboek-Secret: <CLAIMS_PURGE_SECRET>`. Het geheim in `Authorization` telt niet (403). Geen CORS. Elke weigering is dezelfde 403. Zie [WP45](../work-packages/WP45-declaraties.md).
+Installeren, bijwerken, stoppen en verhuizen: [runbook](../runbooks/gezichtsherkenning.md). Op de Macserver met Apple `container`; **geteste versie: 1.7.1** (2026-11-27) (Wouter vult in bij de installatie, gate-stap 2).
 
 ### Env-vars per deployment (dev en prod)
 
@@ -462,19 +459,39 @@ Een lid meldt in de app een voorschot; het clubboek haalt de declaraties op, bes
 - **Wissen blijft hangen:** meldt MON1 "toestemming: wissen loopt al langer dan een uur voor lid …", dan kan dat lid zijn toestemming niet aanzetten (`CONSENT_WIPING`). Kijk in het dashboard (Logs, Scheduled functions) of `faces:wipeUser` faalt.
 - **Bekijken op dev:** `npx convex run faces:status` (tellingen, laatste run) en `npx convex run faces:inspect '{"userId":"<id>"}'` (de foto's van een lid). Geen van beide geeft kenmerken. De steekproef (`faces:sample`, een interne action) geeft de bytes zelf, geen storage-link (besluit 17).
 - **Image:** de base-image staat op digest en de pip-pakketten op hash (besluit 17); bijwerken staat in de kop van `services/faces/Containerfile` en `requirements.txt`.
-| `CLAIMS_SECRET` | `openssl rand -hex 32`, per deployment een eigen waarde. Lezen en besluiten | `GET /claims` en `POST /claims/decision` 403 (fail-closed); opruimen werkt dan nog met zijn eigen geheim. Korter dan 32 tekens telt als geen geheim |
+
+## Clubboek → Declaraties (WP45)
+
+Een lid meldt in de app een voorschot; het clubboek haalt de declaraties op, besluit en ruimt op. Het clubboek vraagt; Convex stuurt nooit iets. Routes op de Convex-site: `GET /claims`, `POST /claims/decision` en `POST /claims/window` (WP49) met `X-Clubboek-Secret: <CLAIMS_SECRET>`, en `POST /claims/purge` met `X-Clubboek-Secret: <CLAIMS_PURGE_SECRET>`. Het geheim in `Authorization` telt niet (403). Geen CORS. Elke weigering is dezelfde 403. Zie [WP45](../work-packages/WP45-declaraties.md).
+
+### Env-vars per deployment (dev en prod)
+
+| Env-var | Waarde | Bij ontbreken of fout |
+|---|---|---|
+| `CLAIMS_SECRET` | `openssl rand -hex 32`, per deployment een eigen waarde. Lezen en besluiten | `GET /claims`, `POST /claims/decision` en `POST /claims/window` 403 (fail-closed); opruimen werkt dan nog met zijn eigen geheim. Korter dan 32 tekens telt als geen geheim |
 | `CLAIMS_SECRET_PREVIOUS` | alleen tijdens rotatie: de vorige waarde van `CLAIMS_SECRET` | optioneel; werkt alleen naast een geldig `CLAIMS_SECRET` |
 | `CLAIMS_PURGE_SECRET` | `openssl rand -hex 32`, een andere waarde dan `CLAIMS_SECRET`. Opruimen | `POST /claims/purge` 403. Gelijk aan `CLAIMS_SECRET` of `CLAIMS_SECRET_PREVIOUS`: ook 403 |
 | `CLAIMS_PURGE_SECRET_PREVIOUS` | alleen tijdens rotatie: de vorige waarde van `CLAIMS_PURGE_SECRET` | optioneel, zoals `CLAIMS_SECRET_PREVIOUS` |
-| `CLAIMS_GROUP_ID` | het `_id` van de groep (dashboard → Data → `groups`) | alle drie de routes 403, ook als de groep niet (meer) bestaat; leden krijgen `CLAIMS_DISABLED` |
+| `CLAIMS_GROUP_ID` | het `_id` van de groep (dashboard → Data → `groups`) | alle vier de routes 403, ook als de groep niet (meer) bestaat; leden krijgen `CLAIMS_DISABLED` |
 
 - **Los van `FINANCE_*`**: een `FINANCE_SECRET` werkt hier niet, en elk declaratie-geheim (ook een `_PREVIOUS`) moet ervan verschillen. Is er een gelijk, dan is die soort dicht (lezen en besluiten, of opruimen); de andere soort werkt gewoon. Alleen leden van de groep van `CLAIMS_GROUP_ID` kunnen declareren.
 - **Roteren**, per soort geheim: (1) zet de huidige waarde in `_PREVIOUS`; (2) zet een nieuwe waarde (`openssl rand -hex 32`) in het huidige geheim; (3) werk het instellingenbestand van het clubboek bij; (4) haal `_PREVIOUS` weg. Tussen 1 en 4 werken beide waarden. Roteer ook als een geheim ergens anders terecht is gekomen.
-- **Na een migratie-reset of op T0**: de tooling leegt `expenseClaims` (de import vult hem niet) en de groep krijgt een nieuw id. Zet eerst `CLAIMS_GROUP_ID` op het nieuwe id; met de oude waarde geeft elke route 403 en kan geen lid declareren.
+- **Na een migratie-reset of op T0**: de tooling leegt `expenseClaims` en `claimWindows` (de import vult ze niet) en de groep krijgt een nieuw id. Zet eerst `CLAIMS_GROUP_ID` op het nieuwe id; met de oude waarde geeft elke route 403 en kan geen lid declareren. Zet daarna declaraties opnieuw open (hieronder).
 - **Een andere `CLAIMS_GROUP_ID`**: de declaraties van de oude groep blijven in de tabel maar bestaan niet meer voor de routes, en het lid ziet ze niet meer. Ze gaan pas weg met die groep.
 - **Verdwijnen zonder opruimen**: na een verwijderd account (alle declaraties van dat lid) of een verwijderde groep verdwijnen declaraties uit `GET /claims`, ook als ze al verwerkt waren. Dat is geen intrekken en geen fout; wat het clubboek al boekte, blijft daar staan.
 - **Opruimen na de jaarafsluiting**: ingetrokken en besloten declaraties blijven in `GET /claims` tot het clubboek ze opruimt. Per lid per groep bewaart Convex ten hoogste 200 die geen concept zijn; daarna weigert verzenden (`CLAIMS_LIMIT`). Intrekken of een besluit maakt geen plek, alleen opruimen. Ruim dus minstens jaarlijks op.
 - **Logs**: de routes loggen niets (geen geheim, header of body). Een vormfout geeft 400 met het pad van het veld, nooit een waarde uit het verzoek.
+
+### Declaraties open en dicht zetten (WP49)
+
+Alleen zolang declaraties open staan, kan een lid er een versturen. Zie [WP49](../work-packages/WP49-declaraties-open-dicht.md).
+
+- **Openzetten**: `POST /claims/window` met `X-Clubboek-Secret: <CLAIMS_SECRET>` en body `{ "openUntil": "jjjj-mm-dd" }`. Open tot en met die dag, tot 24:00 Nederlandse tijd; daarna vanzelf dicht. De datum mag vandaag zijn, niet eerder, en hooguit 366 dagen later. Antwoord 200 `{ "v": 1, "ok": true, "window": { "openUntil", "open", "setAt" } }`.
+- **Dichtzetten**: dezelfde route met `{ "openUntil": null }`. Dezelfde stand nog een keer sturen mag (200).
+- **Zonder stand dicht**: is er nooit een stand gezet, dan zijn declaraties dicht. Dat geldt ook na een migratie-reset en op T0: zet ze opnieuw open, nadat `CLAIMS_GROUP_ID` goed staat.
+- **De stand nu**: `GET /claims` geeft hem in het veld `window`. Lees `openUntil` als de bron: dat is de bewaarde einddatum, ook als hij voorbij is. `open` is wat Convex op het moment van het verzoek uitrekent.
+- **Een andere `CLAIMS_GROUP_ID`**: zet eerst dicht, dan wisselen. De stand hoort bij de groep; ga je later terug naar de oude groep, dan telt zijn oude stand weer.
+- **Bij dicht**: een lid krijgt bij versturen `CLAIMS_CLOSED`. Intrekken, concepten, besluiten (`POST /claims/decision`) en opruimen gaan door. Geen nieuwe env-vars.
 
 ## Webapp: app.clubalmanac.com (WP35)
 

@@ -1,5 +1,10 @@
 {
   "v": 1,
+  "window": {
+    "openUntil": "2026-12-31",
+    "open": true,
+    "setAt": "2026-10-01T08:00:00.000Z"
+  },
   "claims": [
     {
       "id": "jn7c4q1b8w2v6x0d3f5h9k2m4p6r8t03",
