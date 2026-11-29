@@ -6,13 +6,17 @@ import {
   as,
   claimRows,
   claimsApi,
+  expectCode,
+  newClaimInput,
   newDraft,
   newSubmitted,
   newT,
   processClaim,
   purge,
   seedWorld,
+  setWindow,
   useClaimsEnv,
+  windowRows,
   type T,
 } from "./_claims";
 
@@ -99,5 +103,53 @@ describe("migratie-tooling: tellen en leegmaken (A1.11)", () => {
       ({ remaining } = await t.mutation(internal.migration.clearTable, { table: "expenseClaims", limit: 1 }));
     }
     expect(await claimRows(t)).toEqual([]);
+  });
+});
+
+// --- WP49 §A8: de stand (claimWindows) ---------------------------------------------
+
+describe("MON1 (WP49 §A8): claimWindows", () => {
+  it("groupId staat als verplichte FK in MONITORED_FKS", () => {
+    expect(MONITORED_FKS).toContainEqual({ table: "claimWindows", field: "groupId", required: true });
+  });
+
+  it("een gewone levensloop met open- en dichtzetten blijft schoon, ook na groep weg", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    await setWindow(t, w.groups.club, null);
+    await setWindow(t, w.groups.club, "2026-12-15");
+    expect(await report(t)).toEqual([]);
+    await as.bob(t).mutation(api.groups.remove, { groupId: w.groups.club });
+    expect(await report(t)).toEqual([]);
+  });
+
+  it("een stand waarvan de groep weg is, wordt gemeld", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    await t.run(async (ctx) => {
+      await ctx.db.delete(w.groups.other);
+    });
+    const lines = await report(t);
+    expect(lines.some((l) => l.includes("claimWindows") && l.includes("groupId")), JSON.stringify(lines)).toBe(true);
+  });
+});
+
+describe("migratie-tooling (WP49 §A8, A1.3): de stand tellen en leegmaken", () => {
+  it("tableCounts telt claimWindows", async () => {
+    const t = newT();
+    await seedWorld(t);
+    const counts = await t.query(internal.migration.tableCounts, {});
+    expect((counts.tables as Record<string, number>).claimWindows).toBe(2);
+  });
+
+  it("clearTable('claimWindows') leegt de tabel; daarna zijn declaraties dicht", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    let remaining = true;
+    while (remaining) {
+      ({ remaining } = await t.mutation(internal.migration.clearTable, { table: "claimWindows", limit: 1 }));
+    }
+    expect(await windowRows(t)).toEqual([]);
+    await expectCode(as.alice(t).mutation(claimsApi.submitNew, newClaimInput(w.groups.club)), "CLAIMS_CLOSED");
   });
 });

@@ -82,6 +82,9 @@ export type DraftArgs = {
   amountCents: number;
 };
 
+/** WP49 §A5: wat de app over de declaraties van een groep weet. */
+export type Overview = { open: boolean; openUntil: string | null; hasClaims: boolean };
+
 /** WP45b §A3: maken en versturen in één stap. */
 export type NewClaimArgs = {
   groupId: Id<"groups">;
@@ -101,6 +104,8 @@ export const claimsApi = (
       // WP45b §A2, §A3.
       isEnabled: FunctionReference<"query", "public", { groupId: Id<"groups"> }, boolean>;
       submitNew: FunctionReference<"mutation", "public", NewClaimArgs, ClaimId>;
+      // WP49 §A5.
+      overview: FunctionReference<"query", "public", { groupId: Id<"groups"> }, Overview | null>;
     };
   }
 ).expenseClaims;
@@ -172,8 +177,13 @@ export type World = Awaited<ReturnType<typeof seedWorld>>;
  * Groep "De Heeren" (bob oprichter en admin, alice lid, erik lid) is de groep
  * van CLAIMS_GROUP_ID. Groep "Ander" (dave oprichter, alice ook lid). carol is
  * nergens lid; wm is webmaster en nergens lid. erik heeft geen profielnaam.
+ *
+ * WP49: zonder stand zijn declaraties dicht. Daarom staan ze in beide groepen
+ * open tot OPEN_UNTIL (rechtstreeks in `claimWindows`), zodat de tests van
+ * WP45 en WP45b ook na een wissel van CLAIMS_GROUP_ID kunnen versturen.
+ * `{ windows: false }`: geen stand in de database.
  */
-export async function seedWorld(t: T) {
+export async function seedWorld(t: T, opts: { windows?: boolean } = {}) {
   const alice = await registerUser(t, "user_alice", "alice@x.com", "Alice");
   const bob = await registerUser(t, "user_bob", "bob@x.com", "Bob");
   const carol = await registerUser(t, "user_carol", "carol@x.com", "Carol");
@@ -191,8 +201,65 @@ export async function seedWorld(t: T) {
   await seedMember(t, { groupId: other, userId: alice, role: "member" });
   process.env.WEBMASTER_EMAILS = WEBMASTER_EMAIL;
   configureClaims(club);
+  if (opts.windows !== false) {
+    await setWindow(t, club, OPEN_UNTIL);
+    await setWindow(t, other, OPEN_UNTIL);
+  }
   return { users: { alice, bob, carol, dave, erik, wm }, groups: { club, other } };
 }
+
+// --- de stand (WP49 §A2) ---------------------------------------------------------
+
+/** De einddatum die seedWorld zet: ruim na FIXED_NOW. */
+export const OPEN_UNTIL = "2026-12-31";
+/** Vandaag in Nederland op FIXED_NOW. */
+export const TODAY = "2026-11-27";
+
+/** De tabel van de stand (WP49 A-keuze 1). */
+const WINDOW_TABLE = "claimWindows";
+
+/**
+ * Zet de stand van een groep rechtstreeks in de database, zoals de route hem
+ * bewaart: één rij per groep, `openUntil` een datum of null, `setAt` nu.
+ */
+export async function setWindow(t: T, groupId: Id<"groups">, openUntil: string | null): Promise<void> {
+  await t.run(async (ctx) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const db = ctx.db as any;
+    const rows = (await db.query(WINDOW_TABLE).collect()) as R[];
+    for (const r of rows) if (r.groupId === groupId) await db.delete(r._id);
+    await db.insert(WINDOW_TABLE, { groupId, openUntil, setAt: Date.now() });
+  });
+}
+
+/** Haalt de stand van een groep weg (geen rij: dicht). */
+export async function dropWindow(t: T, groupId: Id<"groups">): Promise<void> {
+  await t.run(async (ctx) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const db = ctx.db as any;
+    const rows = (await db.query(WINDOW_TABLE).collect()) as R[];
+    for (const r of rows) if (r.groupId === groupId) await db.delete(r._id);
+  });
+}
+
+/** Alle rijen van claimWindows, rechtstreeks uit de database. */
+export async function windowRows(t: T): Promise<R[]> {
+  return await t.run(async (ctx) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return (await (ctx.db as any).query(WINDOW_TABLE).collect()) as R[];
+  });
+}
+
+/** Voor "er verandert niets" aan de stand. */
+export async function windowSnapshot(t: T): Promise<R[]> {
+  return (await windowRows(t)).map((r) => ({ ...r })).sort((a, b) => String(a._id).localeCompare(String(b._id)));
+}
+
+/** De stand zonder rij (WP49 §A3). */
+export const NO_WINDOW = { openUntil: null, open: false, setAt: null };
+
+/** De sleutels van `<de stand>` (WP49 §A3). */
+export const WINDOW_KEYS = ["open", "openUntil", "setAt"];
 
 export const as = {
   alice: (t: T) => withUser(t, "user_alice"),
@@ -322,6 +389,18 @@ export async function decide(t: T, body: unknown, access: Access = {}): Promise<
     body: typeof body === "string" ? body : JSON.stringify(body),
   });
 }
+
+/** POST /claims/window (WP49 §A3), met het lees-geheim. */
+export async function postWindow(t: T, body: unknown, access: Access = {}, query = ""): Promise<Response> {
+  return await t.fetch(`/claims/window${query ? `?${query}` : ""}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...headersFor(access, READ_SECRET) },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+}
+
+/** De body van de route is hooguit 1 KiB (WP49 A-keuze 3). */
+export const WINDOW_MAX_BYTES = 1024;
 
 /** POST /claims/purge. */
 export async function purge(t: T, body: unknown, access: Access = {}): Promise<Response> {

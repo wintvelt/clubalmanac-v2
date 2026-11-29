@@ -14,7 +14,9 @@ import {
   newT,
   processClaim,
   seedWorld,
+  setWindow,
   useClaimsEnv,
+  windowRows,
   type T,
 } from "./_claims";
 
@@ -126,5 +128,45 @@ describe("G7 en draft-invariant 13: groep weg", () => {
     await deleteAccount(t, as.dave(t));
     expect(await t.run((ctx) => ctx.db.get(w.groups.other))).toBeNull();
     expect(await ids(t)).toEqual([a.draft, a.sent, a.done, b.draft, b.sent].sort());
+  });
+});
+
+// --- WP49 §A8: de stand (claimWindows) ---------------------------------------------
+
+describe("G8 (WP49 §A8): groep weg → haar stand weg", () => {
+  const windowGroups = async (t: T) => (await windowRows(t)).map((r) => r.groupId as string).sort();
+
+  it("groups.remove: de stand van de groep weg; die van een andere groep blijft", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    expect(await windowGroups(t)).toEqual([w.groups.club, w.groups.other].sort());
+    await as.bob(t).mutation(api.groups.remove, { groupId: w.groups.club });
+    expect(await windowGroups(t)).toEqual([w.groups.other]);
+  });
+
+  it("ook een dichtgezette stand (openUntil null) gaat mee", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    await setWindow(t, w.groups.club, null);
+    await as.bob(t).mutation(api.groups.remove, { groupId: w.groups.club });
+    expect(await windowGroups(t)).toEqual([w.groups.other]);
+  });
+
+  it("M2-e: het laatste lid verwijdert zijn account; de stand van de groep gaat mee", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    await as.alice(t).mutation(api.groups.removeMember, { groupId: w.groups.other, userId: w.users.alice });
+    await deleteAccount(t, as.dave(t));
+    expect(await t.run((ctx) => ctx.db.get(w.groups.other))).toBeNull();
+    expect(await windowGroups(t)).toEqual([w.groups.club]);
+  });
+
+  it("uit de groep gaan en account verwijderen (zonder dat de groep weggaat) raken de stand niet", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    const before = await windowRows(t);
+    await as.erik(t).mutation(api.groups.removeMember, { groupId: w.groups.club, userId: w.users.erik });
+    await deleteAccount(t, as.alice(t));
+    expect(await windowRows(t)).toEqual(before);
   });
 });

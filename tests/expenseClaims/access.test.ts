@@ -9,6 +9,7 @@ import {
   FORBIDDEN_BODY,
   getClaims,
   newSubmitted,
+  postWindow,
   newT,
   processClaim,
   purge,
@@ -22,6 +23,7 @@ import {
   seedWorld,
   snapshot,
   useClaimsEnv,
+  windowSnapshot,
   type Access,
   type T,
   type World,
@@ -38,10 +40,12 @@ import {
 //   A-keuze 2: een purge-geheim gelijk aan een lees-geheim weigert purge.
 //   Fix-cyclus 1, F4: een geheim gelijk aan FINANCE_SECRET sluit de route van
 //   die soort.
+//   WP49 §A3: POST /claims/window hoort bij de soort "lezen en besluiten", met
+//   dezelfde weigering byte voor byte; ook de stand verandert dan niet.
 
 useClaimsEnv();
 
-type RouteName = "GET /claims" | "POST /claims/decision" | "POST /claims/purge";
+type RouteName = "GET /claims" | "POST /claims/decision" | "POST /claims/purge" | "POST /claims/window";
 type Kind = "read" | "purge";
 
 const ROUTES: Array<{ name: RouteName; kind: Kind; call: (t: T, a: Access, body?: unknown) => Promise<Response> }> = [
@@ -52,6 +56,8 @@ const ROUTES: Array<{ name: RouteName; kind: Kind; call: (t: T, a: Access, body?
     call: (t, a, body) => decide(t, body ?? { id: "x", status: "rejected", processedCents: null, note: null, revision: 1 }, a),
   },
   { name: "POST /claims/purge", kind: "purge", call: (t, a, body) => purge(t, body ?? { claims: [] }, a) },
+  // WP49 §A3.
+  { name: "POST /claims/window", kind: "read", call: (t, a, body) => postWindow(t, body ?? { openUntil: null }, a) },
 ];
 
 const right = (kind: Kind) => (kind === "read" ? READ_SECRET : PURGE_SECRET);
@@ -234,6 +240,8 @@ async function liveBody(t: T, name: RouteName, id: string): Promise<unknown> {
   const revision = await revisionOf(t, id);
   if (name === "POST /claims/decision") return { id, status: "rejected", processedCents: null, note: null, revision };
   if (name === "POST /claims/purge") return { claims: [{ id, revision }] };
+  // WP49: dichtzetten verandert de stand (seedWorld zet hem open).
+  if (name === "POST /claims/window") return { openUntil: null };
   return undefined;
 }
 
@@ -245,12 +253,14 @@ describe("§A5: zonder geldige toegang één weigering, en er verandert niets", 
         const t = newT();
         const { w, id } = await world(t);
         const before = await snapshot(t);
+        const windowsBefore = await windowSnapshot(t);
         const access = await c.setup(t, w, route.kind);
         const res = await route.call(t, access, await liveBody(t, route.name, id));
         const { status, body } = await read(res);
         expect(status).toBe(403);
         expect(body).toEqual(FORBIDDEN_BODY);
         expect(await snapshot(t)).toEqual(before);
+        expect(await windowSnapshot(t)).toEqual(windowsBefore);
       });
     }
   }
@@ -299,6 +309,14 @@ describe("draft-invariant 11: zonder toegang wordt de body niet beoordeeld", () 
 // --- rotatie ------------------------------------------------------------------------
 
 describe("rotatie: twee geheimen per soort", () => {
+  it("WP49: de stand zetten werkt met CLAIMS_SECRET en met CLAIMS_SECRET_PREVIOUS", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    configureClaims(w.groups.club, { previous: true });
+    expect((await postWindow(t, { openUntil: null }, { secret: READ_SECRET })).status).toBe(200);
+    expect((await postWindow(t, { openUntil: "2026-12-15" }, { secret: READ_SECRET_OLD })).status).toBe(200);
+  });
+
   it("lezen en besluiten werken met CLAIMS_SECRET en met CLAIMS_SECRET_PREVIOUS", async () => {
     const t = newT();
     const w = await seedWorld(t);
@@ -436,6 +454,12 @@ describe("draft-invariant 11: het geheim komt niet in een antwoord, fout of log"
     responses.push(await decide(t, { id, status: "rejected", processedCents: null, note: null, revision: 2 }));
     responses.push(await purge(t, { claims: [{ id, revision: 3 }] }));
     responses.push(await purge(t, { claims: [{ id, revision: 3 }] }, { secret: READ_SECRET }));
+    // WP49 §A3: de route voor de stand.
+    responses.push(await postWindow(t, { openUntil: "2026-12-15" }));
+    responses.push(await postWindow(t, { openUntil: "2026-12-15" }, { secret: READ_SECRET_OLD }));
+    responses.push(await postWindow(t, { openUntil: "2026-12-15" }, { secret: PURGE_SECRET }));
+    responses.push(await postWindow(t, { openUntil: "kapot" }));
+    responses.push(await postWindow(t, "{ kapot"));
 
     const secrets = [READ_SECRET, READ_SECRET_OLD, PURGE_SECRET, PURGE_SECRET_OLD];
     for (const res of responses) {
