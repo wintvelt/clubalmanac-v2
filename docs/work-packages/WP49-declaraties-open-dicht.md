@@ -177,3 +177,5 @@ Gekozen: `isEnabled` blijft precies zoals WP45b §A2 (ook bij dicht `true` voor 
 ### Open vragen voor Wouter
 
 Geen. A1.10 (de app op `main` toont tot de app-WP "Nieuwe declaratie" ook als het dicht is) raakt geen lid, want WP48 is nog niet uitgebracht. Wordt WP48 toch eerder uitgebracht, dan eerst de app-WP.
+
+**Regie (2026-11-29):** A-keuzes 1–12 aanvaard. `isEnabled` blijft tot de app-WP; daarna haalt een kleine backend-WP hem weg.
