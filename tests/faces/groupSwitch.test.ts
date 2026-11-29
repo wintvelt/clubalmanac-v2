@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { FunctionReference } from "convex/server";
 import { api, internal } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { seedMember } from "../_helpers/membership";
@@ -52,6 +53,10 @@ import {
 //   slapen en tellen weer na aanzetten.
 
 useFacesEnv();
+
+const sweepRef = (
+  internal as unknown as { faces: { sweepSwitchedOff: FunctionReference<"mutation", "internal", Record<string, never>> } }
+).faces.sweepSwitchedOff;
 
 async function setSwitch(t: T, who: Who, groupId: Id<"groups">, on: boolean) {
   await as[who](t).mutation(groupsFaces.setFaceRecognition, { groupId, on });
@@ -334,12 +339,16 @@ describe("bestaande data (A10): schakelaar leeg na de deploy", () => {
     return { ref, auto: auto.photoId };
   }
 
-  it("de wisronde (FC2) wist de kenmerken van automatische toewijzingen en groepjes; de beslissing met de hand blijft", async () => {
+  it("het vangnet (FG3, fix-cyclus 6) wist de kenmerken van automatische toewijzingen en groepjes; de beslissing met de hand blijft", async () => {
     const t = newT();
     const w = await seedWorld(t);
     const service = new FakeService();
     const { ref } = await legacy(t, w, service);
+    // De wisronde van elk uur doet het niet meer.
     await forget(t);
+    expect((await storedVectors(t, [sameAs(7), person(90)])).length).toBeGreaterThan(0);
+    await t.mutation(sweepRef, {});
+    await drain(t);
     expect(await storedVectors(t, [sameAs(7), person(90)])).toEqual([]);
     await setSwitch(t, "bob", w.groups.club, true);
     await drain(t);
