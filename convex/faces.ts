@@ -2064,7 +2064,7 @@ export async function faceDriftLines(ctx: { db: QueryCtx["db"] }): Promise<strin
   });
   if (stuck > 0) {
     lines.push(
-      `gezichtskenmerken: ${stuck} gezicht(en) met kenmerken op foto's zonder groep met de schakelaar aan (faces:forgetExpired)`,
+      `gezichtskenmerken: ${stuck} gezicht(en) met kenmerken op foto's zonder groep met de schakelaar aan (faces:sweepSwitchedOff)`,
     );
   }
   const overdue = await ctx.db
