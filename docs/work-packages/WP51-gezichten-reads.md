@@ -38,4 +38,43 @@ In de schermen van WP50 laadt het raster "foto's met <lid> in <groep>" en de kaa
 
 ## Spec-criticus aanvullingen (A vult in)
 
-(Leeg in draft.)
+> A, 2026-11-29. Bronnen: `convex/faces.ts` (`photosOf`, `clusters`), de rasterreads `albums.listPhotos` en `photos.listMine`, `lib/shapes.ts`, en hoe `AlbumScreen` een tegel tekent. Klein WP: twee reads, geen schema, geen index.
+
+### A1. Wat de tegel echt gebruikt
+
+`AlbumScreen` tekent een tegel uit `albums.listPhotos`. Per tegel leest hij uit de foto-vorm `_id`, `ownerId`, `exifOrientation`, `hasFormats`, `video` (duur), `takenAt` en `createdAt` (datum in het label), en uit `owner` de naam (menu en selectie). `albumPhoto` en `isNew` horen bij een album en hebben hier geen betekenis.
+
+### A2. `faces.photosOf` (invariant 1, 2, 6)
+
+- **Argumenten:** `{ userId: v.id("users"), groupId?: v.id("groups") }`.
+- **Antwoord:** een lijst van `{ photo, owner }`:
+  - `photo`: precies de foto-vorm van `lib/shapes.ts` (`photo`): `photoFields` plus `hasFormats` plus, bij een filmpje, `video: { durationMs }`. Dezelfde vorm als `photos.getById` en `albums.listPhotos` (via `photoView`), dus geen tweede definitie;
+  - `owner`: `publicProfile` (met de velden van de avatar), of `null` als de eigenaar weg is. Zoals `albums.listPhotos`.
+  - Geen `albumPhoto`, geen `isNew` (A1).
+- **Volgorde:** de nieuwste eerst (`takenAt`, anders `createdAt`), zoals nu.
+- **Zonder `groupId`:** de foto's van nu (WP43 A8, besluit 20), in de nieuwe vorm.
+- **Met `groupId`:** alleen foto's in een album van die groep. Is de vrager geen lid van die groep, staat de schakelaar daar uit, of bestaat de groep niet: `[]`. Niets verraadt welke van de drie. De andere regels blijven: het lid is de vrager zelf of deelt nu een groep met hem, heeft toestemming, en de foto doet mee (een groep met de schakelaar aan waar de vrager lid van is; met `groupId` is dat die groep).
+- **Vorm verandert (invariant 6).** Van `Id<"photos">[]` naar objecten. Wie hem nu gebruikt: geen enkel scherm (de app roept `photosOf` nog niet aan; WP50 wordt de eerste), en de tests in `tests/faces/` via de helper `photosOf` in `_faces.ts` (die geeft voortaan de id's uit `photo._id`).
+- **Index:** niet nodig. De groep wordt per foto getoetst met `albumPhotos.by_photo`, zoals de toegang nu al. Het aantal foto's per lid is het aantal van nu.
+
+### A3. `faces.clusters` (invariant 3)
+
+Per gezicht erbij:
+- `exifOrientation: number`: de stand van de foto, leeg wordt 1 (zoals de stand naar de service, A5 van WP43);
+- `hasFormats: boolean`: of de foto een volledige set formaten heeft (dezelfde regel als de foto-vorm).
+
+Per foto één keer gelezen (de gezichten van een foto delen het). Verder niets: geen kenmerken, score, `ref`, `refScope`, `neverRef` of `expiresAt`. De `clusterId` is alleen die van groepjes met een gezicht in het deel van de oprichter, zoals nu.
+
+### A4. Toegang (invariant 4, 5)
+
+Ongewijzigd ten opzichte van WP43; de nieuwe velden komen alleen mee waar het id er nu al staat. De return-validators zijn de bestaande vormen (`photo`, `publicProfile`) en een vorm per gezicht met precies `_id`, `photoId`, `box`, `exifOrientation`, `hasFormats`. Geen `any`, geen `record`, geen spread van een rij.
+
+### A5. Wat B bouwt
+
+- `convex/faces.ts`: `photosOf` met `groupId` en de nieuwe vorm; `clusters` met de twee velden. Hergebruik `photoView` en `avatarFieldsOf`.
+- Geen schema, geen index, geen nieuwe functie.
+
+### A6. Tests
+
+- `tests/faces/wp51.test.ts`: A2 (vorm, volgorde, `groupId`, een groep van een ander, de schakelaar uit, een groep die weg is, een filmpje), A3 (stand en formaten), A4 (de vorm, geen interne velden of kenmerken), de argumenten.
+- Aangepast: de helper `photosOf` in `tests/faces/_faces.ts` en de forward-declaratie van de vorm.
