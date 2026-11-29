@@ -397,10 +397,14 @@ Voor de steekproef (gate-stap 1) een script in `scripts/`. Het schrijft *groot* 
 - **P8 erbij** (draaien of spiegelen): de foto moet opnieuw verwerkt worden, want de stand verandert. Beslissingen met de hand blijven. De oude gezichten blijven zichtbaar tot het nieuwe resultaat er is; hun plek is in ruwe pixels, dus die klopt nog. Terugdraaien naar de verwerkte stand haalt alleen de reden "gedraaid" weg: staat de foto om een andere reden nog open (een nieuwe ronde), dan blijft hij open.
 - **U20** (account weg, WP29): zijn toestemming, zijn beslissingen (ook die een oprichter over hem nam), en de koppeling en kenmerken van zijn gezichten. Zijn gezichten op andermans foto's blijven als plek zonder lid en zonder kenmerken. Beslissingen die hij als oprichter over anderen nam, blijven: er staat geen verwijzing naar hem in.
 - **FC1** (nieuw, toestemming uit): als U20, maar het account blijft. Meteen onzichtbaar. Weg in dezelfde transactie, of in stappen die direct gepland worden; tot die klaar zijn, weigert `setConsent({ on: true })` (A8). Zet hij later weer aan, dan begint hij zonder referenties. Zijn vroegere gezichten komen niet in een groepje (geen eerste verwerking).
-- **FC2** (nieuw, cron elk uur `"faces forget"` → `internal.faces.forgetExpired`): wist de kenmerken van elk gezicht zonder lid waarvan de 30 dagen voorbij zijn; het kader blijft, zonder groepje. Ruimt ook runs ouder dan 14 dagen op. Een gezicht met een met de hand gegeven lid raakt hij niet. Hij wist ook (besluit 20, vangnet) de kenmerken van elk automatisch toegewezen gezicht en elk gezicht in een groepje waarvan de foto in geen album staat van een groep met de schakelaar aan; zie FG1.
+- **FC2** (nieuw, cron elk uur `"faces forget"` → `internal.faces.forgetExpired`): wist de kenmerken van elk gezicht zonder lid waarvan de 30 dagen voorbij zijn; het kader blijft, zonder groepje. Ruimt ook runs ouder dan 14 dagen op. Een gezicht met een met de hand gegeven lid raakt hij niet. (Het vangnet van besluit 20 zit niet meer hier; zie FG3.)
 - **FG1** (nieuw, besluit 20, schakelaar uit of groep weg): automatische toewijzingen en groepjes op foto's van die groep tellen meteen niet meer, en hun kenmerken gaan weg, behalve als de foto nog in een album staat van een andere groep met de schakelaar aan waar die toewijzing of dat groepje geldt. Beslissingen met de hand blijven, met de kenmerken van hun gezicht; ze tellen niet zolang de foto in geen groep met de schakelaar aan staat, en weer zodra dat zo is. In dezelfde transactie, of in stappen die direct gepland worden (zoals FC1).
+- **FG3** (nieuw, vangnet van besluit 20; fix-cyclus 6): cron **dagelijks** 04:15 UTC `"faces switch sweep"` → `internal.faces.sweepSwitchedOff`, net vóór MON1 (04:30). Wist de kenmerken van automatisch toegewezen gezichten en gezichten in een groepje op foto's die in geen album staan van een groep met de schakelaar aan (FG1 bleef hangen, of data van vóór de schakelaar); automatische toewijzingen daar vervallen. Beslissingen met de hand niet.
+  - **Leest alleen wat uit staat:** de foto's van groepen met de schakelaar uit (`albumPhotos.by_group` → `faces.by_photo`) en de foto's in geen groep (via `faceScans`, alleen foto's zonder publicatie lezen hun gezichten). Een groep met de schakelaar aan leest en raakt hij niet, hoeveel gezichten daar ook zijn.
+  - **Geen blinde vlek:** per aanroep hooguit `SWEEP_BATCH` gezichten (geëxporteerd uit `convex/faces.ts`, hooguit 4000); is er meer, dan plant hij zichzelf opnieuw met een cursor tot alles gezien is.
 - **FG2** (nieuw, schakelaar aan): de foto's van de groep worden opnieuw beoordeeld in Convex; foto's die de service nooit had, staan open voor de eerste verwerking (met groepjes, A4); foto's met gezichten zonder kenmerken krijgen een ronde, met de poort van besluit 15 (hooguit één per 24 uur, samen met de rest).
-- **Bestaande data (dev, en prod als daar al iets staat).** Na de deploy staat elke groep uit (veld leeg). Er is geen migratie: FC2 wist binnen het uur de kenmerken van automatische toewijzingen en groepjes (vangnet hierboven); de plekken en de beslissingen met de hand (op dev o.a. 65 toewijzingen) blijven, en tellen weer zodra de oprichter de schakelaar aanzet. Daarna FG2. Het runbook zegt dat bij de gate: eerst de schakelaar aan in de groep van de gate.
+- **Ontdubbelen van FG2:** N keer uit en aan binnen 24 uur geeft per groep hooguit één uitgestelde `switchedOn` (zoals heraudit N1 voor leden).
+- **Bestaande data (dev, en prod als daar al iets staat).** Na de deploy staat elke groep uit (veld leeg). Er is geen migratie: het vangnet (FG3) wist bij zijn eerste dagelijkse ronde de kenmerken van automatische toewijzingen en groepjes; de plekken en de beslissingen met de hand (op dev o.a. 65 toewijzingen) blijven, en tellen weer zodra de oprichter de schakelaar aanzet. Daarna FG2. **Runbook (A17):** direct na de eerste deploy met besluit 20 op een deployment met bestaande data, vóór 04:15 UTC (het eerste vangnet): eerst de schakelaar aan in elke groep waarvan de groepjes moeten blijven. Zet je hem later aan, dan zijn de groepjes weg en geeft het aanzetten een volledige ronde (A14). Staan er kenmerken bij een groep die uit staat op het moment van MON1, dan komt er één keer een mail met de regel van A11; dat is na deze deploy verwacht.
 - **Kring (A4.4):** een foto in een album van een nieuwe groep, langs elk pad dat een publicatie maakt (`albums.addPhoto`; `placeInAlbum` bij een herhaalde upload of een herhaald filmpje; een nieuwe upload in een album krijgt de groep bij zijn eerste verwerking), of een nieuw lid in een groep (uitnodiging aanvaard) zet een nieuwe beoordeling in Convex in gang voor die groep. Geen ronde langs de service (besluit 15).
 - **Bewust niets:**
   - een lid gaat uit een groep (M), een groep gaat weg (G), een foto gaat uit een album (AP): de beslissingen met de hand blijven. Een automatische toewijzing telt dan niet meer als de foto niet meer in een groep van het lid staat (A4.3). Wie wat ziet, volgt uit de toegang van dat moment (A8);
@@ -414,7 +418,7 @@ Alleen als `FACES_SECRET` op de deployment staat:
 
 - **Wissen blijft hangen (heraudit N3):** een toestemming die langer dan een uur op "wissen" staat, geeft een regel met `toestemming` en `wissen` en het lid-id. Het lid kan dan niet aanzetten (A-keuze 17).
 
-- **Schakelaar uit, kenmerken nog niet weg:** een gezicht met kenmerken, automatisch toegewezen of in een groepje, waarvan de foto al meer dan twee uur in geen groep met de schakelaar aan staat: één regel met `gezichtskenmerken` en `schakelaar` (FC2 loopt niet of FG1 bleef hangen).
+- **Schakelaar uit, kenmerken nog niet weg:** een gezicht met kenmerken, automatisch toegewezen of in een groepje, waarvan de foto al meer dan twee uur in geen groep met de schakelaar aan staat: één regel met `gezichtskenmerken` en `schakelaar` (FG3 loopt niet of FG1 bleef hangen). MON1 leest daarvoor, net als FG3, alleen de foto's van groepen met de schakelaar uit en de foto's in geen groep, zonder grens die lager ligt dan wat er is; zo is er geen blinde vlek als er veel gezichten in groepen met de schakelaar aan staan.
 
 Altijd, ook zonder geheim:
 - **Kenmerken te lang bewaard:** één regel met `gezichtskenmerken` en het aantal, als er een gezicht zonder lid is met kenmerken van meer dan 31 dagen oud (de cron van FC2 loopt niet). Besluit 9 is dan geschonden; dat mag niet stil blijven.
@@ -462,6 +466,7 @@ Altijd, ook zonder geheim:
 | Kenmerken van een gezicht zonder lid | hooguit 30 dagen na de eerste verwerking | besluit 9 |
 | Cron die ze wist (FC2) | elk uur | zo is "hooguit 30 dagen" ook echt hooguit 30 dagen plus een uur |
 | Melding "te lang bewaard" (A11) | ouder dan 31 dagen | een dag marge boven de cron |
+| Vangnet van besluit 20 (FG3) | dagelijks 04:15 UTC, `SWEEP_BATCH` ≤ 4000 per aanroep, daarna opnieuw gepland | FG1 werkt direct; het vangnet is alleen voor wat bleef hangen, dus elk uur is onnodig |
 
 ### A14. Backfill: aantal en duur (pre-flight)
 
@@ -470,6 +475,7 @@ Altijd, ook zonder geheim:
 - **Per foto:** ±0,15 s rekenen (A1.8). Daarbij drie verzoeken naar Dublin (beeld van ±0,3 MB, resultaat, claim per 10). Geschat 0,5–1,5 s. Samen ongeveer 1 s per foto, op één kern, één foto tegelijk.
 - **Duur:** dev 10–30 minuten, prod 15–45 minuten. In het slechtste geval het dubbele. Eén run doet alles, want hij stopt pas als er niets meer is. Breekt hij af, dan gaat de volgende verder.
 - **Kosten:** dataverkeer ±0,5 GB per volledige ronde (±€0,20). Function calls ±5.000 per ronde. Opslag ±1,2 KB per gezicht met kenmerken.
+- **Eerste keer de schakelaar aan (besluit 20)** in een groep met al verwerkte foto's: een volledige ronde over die foto's, met de poort van besluit 15. Prod (de foto's van Blob): ±1500 foto's, ±0,5 GB, ±€0,20 en 15–45 minuten; dev ±1063 foto's, hetzelfde bedrag.
 - **Na de backfill (besluit 15):** nieuwe foto's één keer; een ronde over oude foto's alleen na een toewijzing met de hand, hooguit één per dag (in het slechtste geval 30 per maand, ±€6; in de praktijk een paar na een evenement). Een lege run kost 3 aanroepen en geen beeld.
 - **Op prod pas na de gate**, via de normale release. Daarvoor eerst `FACES_SECRET` op prod en de LaunchAgent met de prod-waarden.
 
@@ -544,6 +550,7 @@ Toestemmingslijst:
 - De HTTP-functie van de service is `faces_service.__main__._send(method, url, headers, body)`; die volgt geen redirects.
 
 - Het voorbeeld van de plist (`services/faces/launchd/`) wijst naar het vaste pad van A3, niet naar `~/Code/` (R2).
+- Het runbook zegt bij de eerste deploy met besluit 20: de schakelaar aan in elke groep waarvan de groepjes moeten blijven, vóór 04:15 UTC; de eenmalige MON1-mail; en de kosten van de eerste volledige ronde (A10 "Bestaande data", A14).
 - Het runbook zegt bij gate-stap 1: gezichten die vóór deze deploy met de hand zijn aangewezen, tellen niet als voorbeeld (zonder oordeel van A4.1); wijs ze na de deploy opnieuw aan als ze moeten meetellen (R4).
 
 **Docs** (het runbook en het steekproef-script van A9 horen bij deel b, met de service):
@@ -572,6 +579,7 @@ Toestemmingslijst:
   - `tests/faces/kring.test.ts`: elk pad dat een publicatie maakt (A4.4, A10 Kring);
   - `tests/faces/rounds.test.ts`: besluit 15 (geen ronde zonder toewijzing met de hand, hooguit één per 24 uur, één beoordeling per groepje), P8 terugdraaien;
   - `tests/faces/consentWipe.test.ts`: A-keuze 17;
+- Fix-cyclus 6: `tests/faces/sweep.test.ts` (FG3: dagelijks, alleen wat uit staat, geen blinde vlek, ook in MON1; ontdubbelen van `switchedOn`); `tests/faces/groupSwitch.test.ts` aangepast (het vangnet zit niet meer in FC2).
 - Fix-cyclus 5 (besluit 20): `tests/faces/groupSwitch.test.ts`; de opzet (`seedWorld`) zet de schakelaar aan in beide groepen via `groups.setFaceRecognition`, dus elke test in `tests/faces/` is rood tot die mutation er is. Aangepast: `work.test.ts` en `clusters.test.ts` (een foto in geen album gaat niet meer door de service), `tests/readWhitelist/_world.ts` (de groepsvorm heeft `faceRecognition`) en `tests/groups/beheerInventory.test.ts` (`groups:setFaceRecognition`).
 - Fix-cyclus 4: `tests/faces/claims.test.ts` (besluit 18, N3, N4, N6, R3) en `tests/faces/launchd.test.ts` (R2); `tests/faces/references.test.ts` aangepast aan besluit 18.
 - Fix-cyclus 3 (red-team en audit deel b): `tests/faces/references.test.ts` (besluit 16), `tests/faces/fixCycle3.test.ts` (besluit 17, bodygrens), `services/faces/tests/test_run_errors.py` (A12);
