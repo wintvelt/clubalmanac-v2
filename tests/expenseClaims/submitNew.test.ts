@@ -27,6 +27,7 @@ import {
   seedWorld,
   sendNew,
   snapshot,
+  setWindow,
   useClaimsEnv,
   type ClaimId,
   type Client,
@@ -389,6 +390,8 @@ describe("§A3: dezelfde invoerregels als saveDraft", () => {
     const t = newT();
     const w = await seedWorld(t);
     advance(Date.UTC(2027, 2, 27, 23, 30) - Date.now());
+    // WP49: de stand van seedWorld is dan voorbij; weer open, zodat de datumregel telt.
+    await setWindow(t, w.groups.club, "2027-12-31");
     const id = await sendNew(as.alice(t), w.groups.club, { expenseDate: "2027-03-28" });
     expect((await claimRow(t, id))!.status).toBe("submitted");
     await expectCode(
