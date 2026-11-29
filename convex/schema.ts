@@ -73,6 +73,11 @@ export default defineSchema({
     sortDate: v.optional(v.number()),
     createdBy: v.id("users"),
     createdAt: v.number(),
+    // WP43 besluit 20: gezichtsherkenning aan in deze groep (leeg is uit).
+    // Alleen de oprichter zet het, via groups.setFaceRecognition.
+    // `faceRecognitionAt`: wanneer het laatst gezet is (voor MON1).
+    faceRecognition: v.optional(v.boolean()),
+    faceRecognitionAt: v.optional(v.number()),
   }).index("by_createdBy", ["createdBy"]),
 
   // Lidmaatschap user ↔ group. Vervangt UM records.
@@ -595,7 +600,8 @@ export default defineSchema({
     .index("by_user", ["userId"])
     .index("by_user_how", ["userId", "how"])
     .index("by_expires", ["expiresAt"])
-    .index("by_cluster", ["cluster"]),
+    .index("by_cluster", ["cluster"])
+    .index("by_how", ["how"]),
 
   // De kenmerken (128 getallen) van één gezicht. Verlaten de backend nooit
   // (invariant 12). `open` volgt `faces.open`: de vector-index zoekt alleen in

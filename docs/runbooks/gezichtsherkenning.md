@@ -73,6 +73,12 @@ Daarna `FACES_SECRET` van de deployment halen, anders meldt MON1 na 48 uur dat e
 
 ## De steekproef (gate-stap 1)
 
+Eerst de schakelaar aan in de groep van de gate (besluit 20): standaard staat gezichtsherkenning in elke groep uit, en dan krijgt de service niets. Zolang de app hem nog niet toont, als de oprichter van die groep (zijn Clerk-id staat in `users.subject`):
+```sh
+npx convex run groups:setFaceRecognition '{"groupId":"<groep-id>","on":true}' --identity '{"subject":"<Clerk-id van de oprichter>"}'
+```
+De volgende run verwerkt dan de foto's van die groep.
+
 Alleen op dev; het script weigert met een prod-sleutel. Draai het in een checkout met `.env.local` voor dev en `node_modules` (bv. `~/Code/clubalmanac-v2`). Het schrijft *groot* van de nieuwste foto's van één lid (hooguit 10 per keer), rechtop met het vak van zijn gezicht, naar `scripts/.data/wp43/<lid-id>/`.
 
 Let op: gezichten die vóór deze deploy met de hand zijn aangewezen, tellen niet als voorbeeld; ze hebben geen oordeel van A4.1 (R4). Wijs ze na de deploy opnieuw aan als ze moeten meetellen.

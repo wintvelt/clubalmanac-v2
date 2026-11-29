@@ -28,7 +28,7 @@ import {
   albumPhoto,
   albumPhotoFields,
   group,
-  groupFields,
+  groupView,
   photo,
   pick,
   publicProfile,
@@ -112,7 +112,7 @@ export const getWithGroup = query({
   handler: async (ctx, { albumId }) => {
     const { album: row } = await requireAlbumAccessForRead(ctx, albumId);
     const g = await ctx.db.get(row.groupId);
-    return { ...pick(row, albumFields), group: g ? pick(g, groupFields) : null };
+    return { ...pick(row, albumFields), group: g ? groupView(g) : null };
   },
 });
 

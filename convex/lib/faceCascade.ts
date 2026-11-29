@@ -97,7 +97,13 @@ export async function afterPublish(ctx: MutationCtx, photoId: Id<"photos">): Pro
     .query("faceScans")
     .withIndex("by_photo", (q) => q.eq("photoId", photoId))
     .first();
-  if (scan?.firstResultAt === undefined) return; // nog niet verwerkt: de eerste ronde ziet het album
+  if (!scan) return; // nog geen rij: de eerste claim ziet het album
+  if (scan.firstResultAt === undefined) {
+    // Besluit 20: misschien stond hij dicht (geen groep met de schakelaar aan);
+    // claim kijkt opnieuw.
+    if (!scan.todo) await ctx.db.patch(scan._id, { todo: true });
+    return;
+  }
   await ctx.scheduler.runAfter(0, internal.faces.reassessPhotos, { photoIds: [photoId], rescan: false });
 }
 
@@ -123,6 +129,25 @@ async function scheduleReassessPhotos(ctx: MutationCtx, photoIds: Id<"photos">[]
   for (let i = 0; i < photoIds.length; i += 25) {
     await ctx.scheduler.runAfter(0, internal.faces.reassessPhotos, { photoIds: photoIds.slice(i, i + 25), rescan: false });
   }
+}
+
+/**
+ * Besluit 20. Uit (FG1): de foto's van de groep opnieuw beoordelen in Convex;
+ * wat daar automatisch of in een groepje stond en in geen andere groep met de
+ * schakelaar aan geldt, verliest zijn kenmerken. Aan (FG2): opnieuw
+ * beoordelen, de eerste verwerking voor foto's die de service nooit had, en
+ * een ronde (poort van besluit 15) voor gezichten zonder kenmerken.
+ */
+export async function afterSwitch(ctx: MutationCtx, groupId: Id<"groups">, on: boolean): Promise<void> {
+  if (on) {
+    await ctx.scheduler.runAfter(0, internal.faces.switchedOn, { groupId });
+    return;
+  }
+  const aps = await ctx.db
+    .query("albumPhotos")
+    .withIndex("by_group", (q) => q.eq("groupId", groupId))
+    .collect();
+  await scheduleReassessPhotos(ctx, [...new Set(aps.map((ap) => ap.photoId))]);
 }
 
 /** A4.4: een nieuw lid met toestemming in een groep: de foto's van die groep opnieuw, in Convex (besluit 15). */

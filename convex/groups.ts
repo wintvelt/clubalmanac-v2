@@ -11,6 +11,7 @@ import { getAccessiblePhoto, isPublishedInGroup } from "./lib/photoAccess";
 import {
   group,
   groupFields,
+  groupView,
   membership,
   membershipFields,
   photo,
@@ -32,7 +33,7 @@ import { afterUnpublish } from "./lib/unpublish";
 import { wipeIfLost } from "./lib/profilePhoto";
 import { removeOriginalsOfMemberInGroup, removeProjectsOfGroup } from "./lib/filmOriginals";
 import { deleteSettlementImage } from "./lib/settlementImage";
-import { afterLeave } from "./lib/faceCascade";
+import { afterLeave, afterSwitch } from "./lib/faceCascade";
 import { deleteClaimsOfGroup, deleteDraftsOfMemberInGroup } from "./expenseClaims";
 
 const ROLE = v.union(v.literal("admin"), v.literal("member"));
@@ -241,7 +242,7 @@ export const getById = query({
   handler: async (ctx, { groupId }) => {
     await requireMemberForRead(ctx, groupId);
     const row = await ctx.db.get(groupId);
-    return row ? pick(row, groupFields) : null;
+    return row ? groupView(row) : null;
   },
 });
 
@@ -261,7 +262,7 @@ export const getWithCover = query({
     if (!row) return null;
     const cover = await getAccessiblePhoto(ctx, user._id, row.coverPhotoId);
     return {
-      ...pick(row, groupFields),
+      ...groupView(row),
       cover: cover ? await photoView(ctx, cover) : null,
     };
   },
@@ -291,7 +292,7 @@ export const listMine = query({
         const row = await ctx.db.get(m.groupId);
         if (!row) return null;
         const unreadCount = await sumUnreadInGroup(ctx, user._id, m);
-        return { ...pick(row, groupFields), role: m.role, unreadCount };
+        return { ...groupView(row), role: m.role, unreadCount };
       }),
     );
     return groups.filter((g): g is NonNullable<typeof g> => g !== null);
@@ -644,6 +645,23 @@ async function expireInvitesBy(
 // WP28 A-invariant 1: alleen de oprichter draagt over, aan een ander lid van
 // de groep. Dat lid wordt admin en oprichter; de oude oprichter blijft admin.
 // Gates en schrijven in één mutation (A-invariant 6).
+/**
+ * WP43 besluit 20: gezichtsherkenning aan of uit in deze groep. Alleen de
+ * oprichter (requireFounder: geen lid NOT_MEMBER, lid of admin NOT_ALLOWED).
+ * Twee keer hetzelfde doet niets extra. Uit: FG1; aan: FG2 (lib/faceCascade).
+ */
+export const setFaceRecognition = mutation({
+  args: { groupId: v.id("groups"), on: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, { groupId, on }) => {
+    const { group } = await requireFounder(ctx, groupId);
+    if ((group.faceRecognition === true) === on) return null;
+    await ctx.db.patch(groupId, { faceRecognition: on, faceRecognitionAt: Date.now() });
+    await afterSwitch(ctx, groupId, on);
+    return null;
+  },
+});
+
 export const transferFounder = mutation({
   args: {
     groupId: v.id("groups"),
