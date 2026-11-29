@@ -67,7 +67,9 @@ describe("indelen in groepjes", () => {
     expect(clusters[0]!.faces).toHaveLength(2);
     for (const cl of clusters) {
       expect(typeof cl.clusterId).toBe("string");
-      for (const f of cl.faces) expect(Object.keys(f).sort()).toEqual(["_id", "box", "photoId"]);
+      // WP51 §A3: met de stand en de formaten van de foto.
+      for (const f of cl.faces)
+        expect(Object.keys(f).sort()).toEqual(["_id", "box", "exifOrientation", "hasFormats", "photoId"]);
     }
   });
 

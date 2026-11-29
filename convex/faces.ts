@@ -14,7 +14,9 @@ import { internal } from "./_generated/api";
 import { requireCurrentUser } from "./users";
 import { getMembership, NOT_MEMBER, refuse, requireFounder, requireMemberForRead } from "./groups";
 import { canAccessPhoto } from "./lib/photoAccess";
-import { hasCompleteFormats } from "./lib/formatSet";
+import { hasCompleteFormats, photoView } from "./lib/formatSet";
+import { photo as photoShape, pick, publicProfile, publicProfileFields } from "./lib/shapes";
+import { avatarFieldsOf } from "./lib/profilePhoto";
 import { constantTimeEqual } from "./lib/constantTime";
 import { dropEmbedding, faceOrientation, wipeFacesOfUser } from "./lib/faceCascade";
 
@@ -1132,15 +1134,36 @@ async function photosWith(
  * onbekend: `[]` (A-keuze 11).
  */
 export const photosOf = query({
-  args: { userId: v.id("users") },
-  returns: v.array(v.id("photos")),
-  handler: async (ctx, { userId }) => {
+  args: { userId: v.id("users"), groupId: v.optional(v.id("groups")) },
+  // WP51 §A2: per foto de foto-vorm van het raster en de eigenaar, zoals
+  // albums.listPhotos (photoView, publicProfile met de avatar).
+  returns: v.array(v.object({ photo: photoShape, owner: v.union(publicProfile, v.null()) })),
+  handler: async (ctx, { userId, groupId }) => {
     const caller = await requireCurrentUser(ctx);
     if (!(await sharesGroup(ctx, caller._id, userId))) return [];
-    const out: Id<"photos">[] = [];
+    // WP51 §A2: met een groep alleen als de vrager er lid van is en de
+    // schakelaar aan staat; een groep van een ander, uit of weg: [] (invariant 4).
+    if (groupId !== undefined) {
+      const group = await ctx.db.get(groupId);
+      if (!group || group.faceRecognition !== true || !(await getMembership(ctx, caller._id, groupId))) return [];
+    }
+    const owners = new Map<Id<"users">, Infer<typeof publicProfile> | null>();
+    const ownerOf = async (ownerId: Id<"users">) => {
+      if (!owners.has(ownerId)) {
+        const u = await ctx.db.get(ownerId);
+        owners.set(ownerId, u ? { ...pick(u, publicProfileFields), ...(await avatarFieldsOf(ctx, u)) } : null);
+      }
+      return owners.get(ownerId)!;
+    };
+    const out: { photo: Infer<typeof photoShape>; owner: Infer<typeof publicProfile> | null }[] = [];
     for (const { photo } of await photosWith(ctx, userId)) {
-      // Besluit 20: alleen foto's in een groep met de schakelaar aan waar de caller lid van is.
-      if (await seesFacesOn(ctx, caller._id, photo._id)) out.push(photo._id);
+      if (groupId !== undefined) {
+        if (!(await groupsOfPhoto(ctx, photo._id)).includes(groupId)) continue;
+      } else if (!(await seesFacesOn(ctx, caller._id, photo._id))) {
+        // Besluit 20: alleen foto's in een groep met de schakelaar aan waar de caller lid van is.
+        continue;
+      }
+      out.push({ photo: await photoView(ctx, photo), owner: await ownerOf(photo.ownerId) });
     }
     return out;
   },
@@ -1227,7 +1250,16 @@ export const clusters = query({
   returns: v.array(
     v.object({
       clusterId: v.string(),
-      faces: v.array(v.object({ _id: v.id("faces"), photoId: v.id("photos"), box: boxValidator })),
+      // WP51 §A3: met de stand van de foto (leeg is 1) en of hij formaten heeft.
+      faces: v.array(
+        v.object({
+          _id: v.id("faces"),
+          photoId: v.id("photos"),
+          box: boxValidator,
+          exifOrientation: v.number(),
+          hasFormats: v.boolean(),
+        }),
+      ),
     }),
   ),
   handler: async (ctx, { groupId }) => {
@@ -1239,12 +1271,28 @@ export const clusters = query({
       list.push(f);
       byCluster.set(f.cluster!, list);
     }
-    return [...byCluster.entries()]
-      .sort((a, b) => b[1].length - a[1].length)
-      .map(([clusterId, faces]) => ({
-        clusterId,
-        faces: faces.map((f) => ({ _id: f._id, photoId: f.photoId, box: { x: f.box.x, y: f.box.y, w: f.box.w, h: f.box.h } })),
-      }));
+    // Per foto één keer gelezen; de gezichten van een foto delen het.
+    const perPhoto = new Map<Id<"photos">, { exifOrientation: number; hasFormats: boolean }>();
+    const photoInfo = async (photoId: Id<"photos">) => {
+      if (!perPhoto.has(photoId)) {
+        const p = await ctx.db.get(photoId);
+        perPhoto.set(photoId, {
+          exifOrientation: p ? orientationOf(p) : 1,
+          hasFormats: p ? await hasCompleteFormats(ctx, p) : false,
+        });
+      }
+      return perPhoto.get(photoId)!;
+    };
+    const out = [];
+    for (const [clusterId, faces] of [...byCluster.entries()].sort((a, b) => b[1].length - a[1].length)) {
+      const shown = [];
+      for (const f of faces) {
+        const { x, y, w, h } = f.box;
+        shown.push({ _id: f._id, photoId: f.photoId, box: { x, y, w, h }, ...(await photoInfo(f.photoId)) });
+      }
+      out.push({ clusterId, faces: shown });
+    }
+    return out;
   },
 });
 

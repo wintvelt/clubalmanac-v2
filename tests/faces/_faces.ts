@@ -48,7 +48,13 @@ export type OnPhoto = {
   people: { _id: Id<"users">; name?: string }[];
 };
 
-export type Cluster = { clusterId: string; faces: { _id: string; photoId: Id<"photos">; box: Box }[] };
+export type Cluster = {
+  clusterId: string;
+  faces: { _id: string; photoId: Id<"photos">; box: Box; exifOrientation: number; hasFormats: boolean }[];
+};
+
+/** WP51 §A2: een foto in de lijst van `photosOf`, zoals in het album-raster. */
+export type PhotoOfItem = { photo: R; owner: R | null };
 
 export const facesApi = (
   api as unknown as {
@@ -63,7 +69,12 @@ export const facesApi = (
       >;
       unassign: FunctionReference<"mutation", "public", { photoId: Id<"photos">; userId: Id<"users"> }, unknown>;
       onPhoto: FunctionReference<"query", "public", { photoId: Id<"photos"> }, OnPhoto>;
-      photosOf: FunctionReference<"query", "public", { userId: Id<"users"> }, Id<"photos">[]>;
+      photosOf: FunctionReference<
+        "query",
+        "public",
+        { userId: Id<"users">; groupId?: Id<"groups"> },
+        PhotoOfItem[]
+      >;
       consentingMembers: FunctionReference<
         "query",
         "public",
@@ -441,7 +452,8 @@ export async function onPhoto(t: T, who: Who, photoId: Id<"photos">): Promise<On
 }
 
 export async function photosOf(t: T, who: Who, userId: Id<"users">): Promise<Id<"photos">[]> {
-  return await as[who](t).query(facesApi.photosOf, { userId });
+  // WP51 §A2: de lijst geeft objecten; de tests van WP43 vergelijken id's.
+  return (await as[who](t).query(facesApi.photosOf, { userId })).map((x) => x.photo._id as Id<"photos">);
 }
 
 export async function consent(t: T, who: Who, on = true): Promise<void> {
