@@ -34,15 +34,19 @@ function orientation(o: number | undefined): number {
   return o !== undefined && Number.isInteger(o) && o >= 1 && o <= 8 ? o : 1;
 }
 
-/** Een open gezicht in een groepje: met kenmerken, zonder lid, zonder "geen lid", nog binnen de termijn. */
-function isOpen(f: Doc<"faces">, now: number): boolean {
+/**
+ * Een open gezicht in een groepje: met kenmerken, zonder lid, zonder "geen
+ * lid". Zonder klok (fix-cyclus 1, A2): een verlopen gezicht blijft open tot
+ * `forgetExpired` het wist en het groepje herberekent. Samenvatting, opbouw en
+ * controle delen deze ene definitie.
+ */
+function isOpen(f: Doc<"faces">): boolean {
   return (
     f.open === true &&
     f.userId === undefined &&
     f.notMember !== true &&
     f.hasEmbedding === true &&
-    f.cluster !== undefined &&
-    (f.expiresAt ?? 0) > now
+    f.cluster !== undefined
   );
 }
 
@@ -63,7 +67,6 @@ export async function computeSummary(
   ctx: { db: Db },
   groupId: Id<"groups">,
   cluster: string,
-  now: number,
 ): Promise<Summary | null> {
   const group = await ctx.db.get(groupId);
   if (!group || group.faceRecognition !== true) return null;
@@ -72,7 +75,7 @@ export async function computeSummary(
       .query("faces")
       .withIndex("by_cluster", (q) => q.eq("cluster", cluster))
       .collect()
-  ).filter((f) => isOpen(f, now));
+  ).filter((f) => isOpen(f));
   const inGroup = new Map<Id<"photos">, boolean>();
   const shown: Doc<"faces">[] = [];
   for (const f of faces.sort((a, b) => a._creationTime - b._creationTime)) {
@@ -110,7 +113,7 @@ export function sameSummary(row: Pick<Doc<"clusterSummaries">, "photoCount" | "s
 /** Herberekent één (groep, groepje); schrijft alleen als er iets verandert (minder botsingen). */
 export async function writeSummary(ctx: MutationCtx, groupId: Id<"groups">, cluster: string): Promise<void> {
   const now = Date.now();
-  const summary = await computeSummary(ctx, groupId, cluster, now);
+  const summary = await computeSummary(ctx, groupId, cluster);
   const rows = await ctx.db
     .query("clusterSummaries")
     .withIndex("by_group_cluster", (q) => q.eq("groupId", groupId).eq("cluster", cluster))
@@ -136,13 +139,12 @@ async function groupsOfCluster(db: Db, cluster: string): Promise<Set<Id<"groups"
     .collect()) {
     groups.add(r.groupId);
   }
-  const now = Date.now();
   const photos = new Set<Id<"photos">>();
   for (const f of await db
     .query("faces")
     .withIndex("by_cluster", (q) => q.eq("cluster", cluster))
     .collect()) {
-    if (isOpen(f, now)) photos.add(f.photoId);
+    if (isOpen(f)) photos.add(f.photoId);
   }
   for (const photoId of photos) {
     for (const ap of await db
@@ -197,7 +199,6 @@ export async function clustersOfGroup(db: Db, groupId: Id<"groups">): Promise<st
     .collect()) {
     keys.add(r.cluster);
   }
-  const now = Date.now();
   const photos = new Set<Id<"photos">>();
   for (const ap of await db
     .query("albumPhotos")
@@ -210,7 +211,7 @@ export async function clustersOfGroup(db: Db, groupId: Id<"groups">): Promise<st
       .query("faces")
       .withIndex("by_photo", (q) => q.eq("photoId", photoId))
       .collect()) {
-      if (isOpen(f, now)) keys.add(f.cluster!);
+      if (isOpen(f)) keys.add(f.cluster!);
     }
   }
   return [...keys];

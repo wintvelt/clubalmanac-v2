@@ -1427,17 +1427,20 @@ export const clusterSummaries = query({
 /** WP53 §A1.4: het aantal groepjes van een groep (de rij "Gezichten indelen"). */
 export const clusterCount = query({
   args: { groupId: v.id("groups") },
-  returns: v.number(),
+  // Fix-cyclus 1: hooguit 100 rijen gelezen; meer dan 99 is `{ 99, more }` ("99+").
+  returns: v.object({ count: v.number(), more: v.boolean() }),
   handler: async (ctx, { groupId }) => {
     const { group } = await requireFounder(ctx, groupId);
-    if (group.faceRecognition !== true) return 0;
+    if (group.faceRecognition !== true) return { count: 0, more: false };
     const rows = await ctx.db
       .query("clusterSummaries")
       .withIndex("by_group_count", (q) => q.eq("groupId", groupId))
-      .collect();
-    return rows.length;
+      .take(COUNT_LIMIT + 1);
+    return rows.length > COUNT_LIMIT ? { count: COUNT_LIMIT, more: true } : { count: rows.length, more: false };
   },
 });
+
+const COUNT_LIMIT = 99;
 
 const REBUILD_BATCH = 100;
 
@@ -1468,34 +1471,76 @@ export const rebuildClusterSummaries = internalMutation({
   },
 });
 
+/** Of de samenvattingen van één groep afwijken van een herberekening (A2, zonder klok). */
+async function summariesDiffer(ctx: { db: QueryCtx["db"] }, groupId: Id<"groups">): Promise<boolean> {
+  const rows = new Map(
+    (
+      await ctx.db
+        .query("clusterSummaries")
+        .withIndex("by_group_count", (q) => q.eq("groupId", groupId))
+        .collect()
+    ).map((r) => [r.cluster, r]),
+  );
+  for (const key of await clustersOfGroup(ctx.db, groupId)) {
+    const want = await computeSummary(ctx, groupId, key);
+    const row = rows.get(key);
+    if (!want ? row !== undefined : !row || !sameSummary(row, want)) return true;
+  }
+  return false;
+}
+
+const CHECKS_KEPT = 14;
+const CHECK_STALE_MS = 48 * 60 * 60 * 1000;
+
 /**
- * WP53 §A6, voor MON1: per groep met de schakelaar aan de opgeslagen
- * samenvattingen tegen een herberekening. Een regel per groep met verschil.
+ * WP53 §A6 (fix-cyclus 1): dagelijks (cron "faces summary check", 04:00 UTC)
+ * per groep met de schakelaar aan de opgeslagen samenvattingen tegen een
+ * herberekening. Eén groep per aanroep, dan opnieuw gepland met een cursor.
+ * De uitkomst in `clusterSummaryChecks`; MON1 leest alleen die rij.
+ */
+export const checkClusterSummaries = internalMutation({
+  args: { checkId: v.optional(v.id("clusterSummaryChecks")), after: v.optional(v.string()) },
+  returns: v.null(),
+  handler: async (ctx, { checkId, after }) => {
+    let id = checkId;
+    if (id === undefined) {
+      id = await ctx.db.insert("clusterSummaryChecks", { startedAt: Date.now(), differing: [] });
+      const all = await ctx.db.query("clusterSummaryChecks").withIndex("by_started").order("desc").collect();
+      for (const old of all.slice(CHECKS_KEPT)) await ctx.db.delete(old._id);
+    }
+    const check = await ctx.db.get(id);
+    if (!check) return null;
+    const groups = (await ctx.db.query("groups").collect())
+      .filter((g) => g.faceRecognition === true && (after === undefined || g._id > after))
+      .sort((a, b) => (a._id < b._id ? -1 : a._id > b._id ? 1 : 0));
+    const next = groups[0];
+    if (!next) {
+      await ctx.db.patch(id, { finishedAt: Date.now() });
+      return null;
+    }
+    if (await summariesDiffer(ctx, next._id)) {
+      await ctx.db.patch(id, { differing: [...check.differing, next._id] });
+    }
+    await ctx.scheduler.runAfter(0, internal.faces.checkClusterSummaries, { checkId: id, after: next._id });
+    return null;
+  },
+});
+
+/**
+ * Voor MON1: de uitkomst van de laatste afgeronde controle. Herberekent
+ * niets. Geen "gezicht" in de regels (andere controles filteren erop).
  */
 async function clusterSummaryDriftLines(ctx: { db: QueryCtx["db"] }, now: number): Promise<string[]> {
   const lines: string[] = [];
-  for (const group of await ctx.db.query("groups").collect()) {
-    if (group.faceRecognition !== true) continue;
-    const rows = new Map(
-      (
-        await ctx.db
-          .query("clusterSummaries")
-          .withIndex("by_group_count", (q) => q.eq("groupId", group._id))
-          .collect()
-      ).map((r) => [r.cluster, r]),
-    );
-    let differs = false;
-    for (const key of await clustersOfGroup(ctx.db, group._id)) {
-      const want = await computeSummary(ctx, group._id, key, now);
-      const row = rows.get(key);
-      if (!want ? row !== undefined : !row || !sameSummary(row, want)) {
-        differs = true;
-        break;
-      }
-    }
-    if (differs) {
-      lines.push(`groepjes: samenvatting wijkt af in groep ${group._id} (faces:rebuildClusterSummaries)`);
-    }
+  const recent = await ctx.db.query("clusterSummaryChecks").withIndex("by_started").order("desc").take(CHECKS_KEPT);
+  const last = recent.find((c) => c.finishedAt !== undefined);
+  for (const groupId of last?.differing ?? []) {
+    lines.push(`groepjes: samenvatting wijkt af in groep ${groupId} (faces:rebuildClusterSummaries)`);
+  }
+  const anySummary = await ctx.db.query("clusterSummaries").first();
+  if (anySummary && (!last || now - last.finishedAt! > CHECK_STALE_MS)) {
+    const when = last ? new Date(last.finishedAt!).toISOString() : "nooit";
+    lines.push(`groepjes: controle van de samenvatting liep niet in 48 uur (laatste: ${when}; faces:checkClusterSummaries)`);
   }
   return lines;
 }

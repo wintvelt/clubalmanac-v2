@@ -684,6 +684,16 @@ export default defineSchema({
     .index("by_group_cluster", ["groupId", "cluster"])
     .index("by_cluster", ["cluster"]),
 
+  // WP53 §A6 (fix-cyclus 1): de uitkomst van de dagelijkse controle van de
+  // samenvattingen (`faces:checkClusterSummaries`). `differing`: de groepen
+  // met een verschil, als tekst (geen verwijzing). MON1 leest alleen de
+  // laatste afgeronde rij. Hooguit de laatste 14 blijven.
+  clusterSummaryChecks: defineTable({
+    startedAt: v.number(),
+    finishedAt: v.optional(v.number()),
+    differing: v.array(v.string()),
+  }).index("by_started", ["startedAt"]),
+
   // Eén rij per run van de service. Geen verwijzing; ouder dan 14 dagen gaat
   // weg (behalve de laatste geslaagde, voor MON1). `key` is het `runId` dat de
   // service krijgt. `succeededAt`: afgemeld en niet elke foto mislukt (A11).

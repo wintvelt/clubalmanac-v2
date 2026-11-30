@@ -121,4 +121,14 @@ crons.daily(
   {},
 );
 
+// WP53 §A6 (fix-cyclus 1): dagelijks de samenvatting van de groepjes tegen
+// een herberekening, in stappen per groep; MON1 (04:30) leest de uitkomst.
+// 04:00 UTC, vóór FG3 (04:15) en MON1.
+crons.daily(
+  "faces summary check",
+  { hourUTC: 4, minuteUTC: 0 },
+  internal.faces.checkClusterSummaries,
+  {},
+);
+
 export default crons;
