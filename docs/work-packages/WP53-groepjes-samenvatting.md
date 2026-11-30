@@ -114,6 +114,8 @@ Elke plek die een van deze dingen verandert voor een gezicht met `cluster`: `ope
 
 De vergelijking draait **niet** in `integrityCheck` (dat zou per groepje alle gezichten lezen, binnen de ene transactie van MON1).
 - **De controle:** `internal.faces.checkClusterSummaries({})`, cron dagelijks 04:00 UTC `"faces summary check"` (vóór FG3 en MON1). In stappen per groep met de schakelaar aan, met een cursor (zoals FG3), zichzelf opnieuw plannend. Per groep vergelijkt hij de opgeslagen samenvattingen met een herberekening (de definitie van A2, zonder klok).
+- **Binnen een groep in stappen (fix-cyclus 2):** zoals `rebuildClusterSummaries`. De sleutels van de groepjes van de groep (uit de samenvattingen én uit de open gezichten op foto's van de groep) worden één keer opgebouwd; per aanroep vergelijkt hij hooguit `CHECK_BATCH` groepjes (geëxporteerd uit `convex/faces.ts`, hooguit 100) en plant hij de rest. Zo blijft elke aanroep ver onder de leesgrens, ook in een grote groep.
+- **Eén keer opnieuw kijken (fix-cyclus 2):** een groepje met een verschil telt pas als afwijkend als het verschil er bij een tweede vergelijking, 5 minuten later, nog is. Zo telt een herberekening die al gepland was (FG1, een album weg) niet als afwijking. De controle is pas afgerond als die tweede vergelijkingen gedaan zijn.
 - **De uitkomst** staat in een rij van een nieuwe tabel `clusterSummaryChecks`: wanneer begonnen en afgerond, en de groepen met een verschil (als tekst, geen verwijzing). Hooguit de laatste 14 rijen blijven.
 - **MON1 leest alleen die rij:**
   - per groep met een verschil in de laatste afgeronde controle een regel met `groepjes`, `samenvatting` en het groep-id, met de herstelstap `faces:rebuildClusterSummaries`;
@@ -131,5 +133,7 @@ De vergelijking draait **niet** in `integrityCheck` (dat zou per groepje alle ge
 ### A8. Tests
 
 `tests/faces/wp53.test.ts`: na elke gebeurtenis van A4 een vergelijking tussen alle pagina's van `clusterSummaries` (met kleine pagina's, dus ook de paginering) en wat `clusters` geeft, voor beide groepen; de toegang; de vorm; de volgorde; `clusterCount`; de opbouw op data zonder samenvattingen; de regel in MON1. Aangepast: `tests/migration/fkOracle.ts`, `tests/faces/inventory.test.ts` en `tests/readWhitelist/inventory.test.ts`.
+
+Fix-cyclus 2: `tests/faces/wp53.test.ts` (de controle over meer groepjes dan `CHECK_BATCH`, een afwijking voorbij de eerste stap, en de tweede vergelijking).
 
 Fix-cyclus 1: `tests/faces/wp53.test.ts` aangepast en uitgebreid (het venster tussen verlopen en wisronde, de controle buiten MON1, `clusterCount` als `{ count, more }`, `attachFormats`, geen rijen voor een groep die uit staat); `tests/crons/registration.test.ts` (twaalf crons).
