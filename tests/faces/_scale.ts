@@ -45,7 +45,19 @@ export const newLimitedT = (): T => convexTest({ schema, modules, transactionLim
  * het vangnet in een time-out ("too many system operations") vóór de leesgrens.
  */
 export const newHalfLimitedT = (): T =>
-  convexTest({ schema, modules, transactionLimits: { databaseQueries: 2048, documentsRead: 16_000 } });
+  convexTest({
+    schema,
+    modules,
+    transactionLimits: { databaseQueries: 2048, documentsRead: 16_000, bytesRead: 8 * 1024 * 1024 },
+  });
+
+/** WP55 B1: MON1 zelf blijft onder 75% van de grenzen (§B1.5). */
+export const newThreeQuarterLimitedT = (): T =>
+  convexTest({
+    schema,
+    modules,
+    transactionLimits: { databaseQueries: 3072, documentsRead: 24_000, bytesRead: 12 * 1024 * 1024 },
+  });
 
 export type Key = "A" | "B" | "C";
 export type Kind = "photo" | "video" | "noFormats";
@@ -67,6 +79,8 @@ export type ScaleOpts = {
   on: Key[];
   /** Wanneer de schakelaar van een groep voor het laatst gezet is (standaard 10 dagen geleden). */
   switchedAt?: Partial<Record<Key, number>>;
+  /** Elke foto zijn eigen origineel, klein en groot in storage (zoals prod); standaard één gedeeld beeld. */
+  distinctBlobs?: boolean;
 };
 
 /**
@@ -114,7 +128,10 @@ export async function scaleWorld(t: T, opts: ScaleOpts): Promise<ScaleWorld> {
       });
     }
   });
-  const blob = await t.run(async (ctx) => await ctx.storage.store(new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])])));
+  // Eén gedeeld beeld, tenzij elke foto zijn eigen heeft (dan geen wees in storage).
+  const blob = opts.distinctBlobs
+    ? (null as unknown as Id<"_storage">)
+    : await t.run(async (ctx) => await ctx.storage.store(new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])])));
   const photos: ScalePhoto[] = [];
   const CHUNK = 500;
   for (let start = 0; start < opts.n; start += CHUNK) {
@@ -126,11 +143,20 @@ export async function scaleWorld(t: T, opts: ScaleOpts): Promise<ScaleWorld> {
         const owner = [w.users.alice, w.users.bob, w.users.carol][i % 3]!;
         const photoId = await ctx.db.insert("photos", {
           ownerId: owner,
-          storageId: blob,
+          storageId: opts.distinctBlobs ? await ctx.storage.store(new Blob([new Uint8Array([0xff, 0xd8, i % 256, 1])])) : blob,
           mimeType: "image/jpeg",
           width: 1600,
           height: 1200,
-          ...(kind === "noFormats" ? {} : { formats: { klein: blob, groot: blob } }),
+          ...(kind === "noFormats"
+            ? {}
+            : opts.distinctBlobs
+              ? {
+                  formats: {
+                    klein: await ctx.storage.store(new Blob([new Uint8Array([0xff, 0xd8, i % 256, 2])])),
+                    groot: await ctx.storage.store(new Blob([new Uint8Array([0xff, 0xd8, i % 256, 3])])),
+                  },
+                }
+              : { formats: { klein: blob, groot: blob } }),
           ...(kind === "video" ? { video: { key: `videos/schaal-${i}.mp4`, durationMs: 4000, bytes: 1000 } } : {}),
           createdAt: Date.now(),
         });
@@ -149,6 +175,12 @@ export async function scaleWorld(t: T, opts: ScaleOpts): Promise<ScaleWorld> {
     });
     photos.push(...batch);
   }
+  // photoCount klopt (anders meldt MON1 drift die niets met dit WP te maken heeft).
+  await t.run(async (ctx) => {
+    for (const [k, owner] of [w.users.alice, w.users.bob, w.users.carol].entries()) {
+      await ctx.db.patch(owner, { photoCount: photos.filter((p) => p.i % 3 === k).length });
+    }
+  });
   return { w, groups, albums, photos };
 }
 
@@ -274,8 +306,13 @@ export type SeededFace = {
  * hand aanwees (een referentie, met haar beslissing). Met de velden die
  * WP43 gebruikt (hasEmbedding, cluster, expiresAt, open, how, ref).
  */
-export async function seedFaces(t: T, world: ScaleWorld): Promise<SeededFace[]> {
-  const targets = world.photos.filter((p) => p.kind === "photo" && p.i % 3 === 0);
+export async function seedFaces(
+  t: T,
+  world: ScaleWorld,
+  opts: { every?: number; only?: (p: ScalePhoto) => boolean } = {},
+): Promise<SeededFace[]> {
+  const every = opts.every ?? 3;
+  const targets = world.photos.filter((p) => p.kind === "photo" && p.i % every === 0 && (opts.only?.(p) ?? true));
   const out: SeededFace[] = [];
   const CHUNK = 250;
   for (let start = 0; start < targets.length; start += CHUNK) {
@@ -431,4 +468,76 @@ export async function drainDue(t: T): Promise<void> {
 export async function runSwitchCheck(t: T): Promise<void> {
   await t.mutation(checkSwitchedOffRef, {});
   await drainDue(t);
+}
+
+// --- WP55 B1: de controle van de verwijzingen (forward-declared; bestaat nog niet) ----
+
+export const checkReferencesRef = (
+  internal as unknown as {
+    monitoring: { checkReferences: FunctionReference<"mutation", "internal", Record<string, never>> };
+  }
+).monitoring.checkReferences;
+
+export const integrityCheckRef = (
+  internal as unknown as {
+    monitoring: { integrityCheck: FunctionReference<"mutation", "internal", Record<string, never>> };
+  }
+).monitoring.integrityCheck;
+
+/** De controle van de verwijzingen (B1) starten en zijn stappen laten lopen. */
+export async function runReferencesCheck(t: T): Promise<void> {
+  await t.mutation(checkReferencesRef, {});
+  await drainDue(t);
+}
+
+/**
+ * MON1 één keer (`integrityCheck`), en de regels die hij meldde: de regels
+ * van de drift-mail die hij inplant. Geen mail: geen regels.
+ */
+export async function runMon1(t: T): Promise<string[]> {
+  const before = new Set(
+    await t.run(async (ctx) => (await ctx.db.system.query("_scheduled_functions").collect()).map((j) => j._id as string)),
+  );
+  await t.mutation(integrityCheckRef, {});
+  const jobs = await t.run(async (ctx) =>
+    (await ctx.db.system.query("_scheduled_functions").collect()).map((j) => ({
+      id: j._id as string,
+      name: j.name,
+      args: j.args as unknown[],
+    })),
+  );
+  const mail = jobs.find((j) => !before.has(j.id) && j.name.endsWith("sendMonitoringAlert"));
+  const arg = (mail?.args[0] ?? null) as { kind?: string; lines?: string[] } | null;
+  return arg?.kind === "drift" ? (arg.lines ?? []) : [];
+}
+
+/** Een regel van de controle van de verwijzingen: `<tabel>/<id>: <veld> dangling|ontbreekt`. */
+export const isReferenceLine = (l: string): boolean => /^[A-Za-z_]+\/[^:]+: \w+ (dangling|ontbreekt)$/.test(l);
+/** B1: de controle van de verwijzingen liep niet. */
+export const isReferencesNotRunLine = (l: string): boolean =>
+  /verwijzingen/i.test(l) && /controle/i.test(l) && /liep niet/i.test(l);
+
+/**
+ * De stand na een volledige ronde over Blob bibliotheek (A), ×2: een rij in
+ * `faceScans` per foto, en op elke foto in A twee gezichten met kenmerken
+ * (automatisch en in een groepje), op elke dertigste ook een met de hand.
+ */
+export async function afterBlobRound(t: T, world: ScaleWorld): Promise<SeededFace[]> {
+  const CHUNK = 1000;
+  for (let start = 0; start < world.photos.length; start += CHUNK) {
+    const chunk = world.photos.slice(start, start + CHUNK);
+    await t.run(async (ctx) => {
+      for (const p of chunk) {
+        const done = p.kind === "photo" && p.groups.includes("A");
+        await ctx.db.insert("faceScans", {
+          photoId: p.photoId,
+          photoCreatedAt: FIXED_NOW,
+          todo: false,
+          failures: 0,
+          ...(done ? { orientation: 1, model: "yunet-2023mar+sface-2021dec", firstResultAt: FIXED_NOW } : {}),
+        });
+      }
+    });
+  }
+  return await seedFaces(t, world, { every: 1, only: (p) => p.groups.includes("A") });
 }
