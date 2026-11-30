@@ -68,12 +68,13 @@ Na die deploy staat gezichtsherkenning in elke groep uit. Op een deployment met 
 De leden van Blob bibliotheek gaven buiten de app akkoord. Deze stap zet hun toestemming aan, met als bron dat de oprichter het vastlegde. Wie later lid wordt, zet het zelf aan; wie niet wil, zet het uit in zijn profiel.
 
 - **Wanneer:** één keer per deployment. Op prod pas als de backend van WP43 daar staat.
-- **Het id van de groep:** Convex-dashboard → Data → tabel `groups` → "Blob bibliotheek" → `_id`.
+- **Het id van de groep:** Convex-dashboard → Data → tabel `groups` → "Blob bibliotheek" → `_id`. Het id verschilt per deployment: zoek het voor prod op in het dashboard van prod (het id van dev geeft op prod `GROUP_NOT_FOUND`).
 - **Dev:**
   ```sh
   npx convex run faces:grantConsentForGroup '{"groupId":"<id>","source":"Akkoord buiten de app, vastgelegd door <oprichter> op <datum>"}'
   ```
 - **Prod:** hetzelfde commando met `--prod` erachter.
+- **Na een migratie-reset op dev:** de reset leegt `faceConsents`; draai deze stap dan opnieuw.
 - **Controle:** het antwoord geeft `granted`, `already`, `skippedWiping` en `skippedDeleting`; samen is dat het aantal leden van de groep. Een tweede keer geeft `granted: 0`.
 
 ## Bijwerken
