@@ -1110,7 +1110,17 @@ export function usePickChrome(
   // met de tabbalk op zijn plek (WP46).
   useHideTabBar(picking && !standHidesTabBar);
   usePreventRemove(picking, () => close.current?.());
-  if (!pick) return {};
+  // De opties van de kop worden samengevoegd (setOptions): na de stand moet
+  // elke optie die hij zette expliciet terug, anders blijven titel en
+  // terugknop van de stand staan (simulatorvondst na fix-cyclus 7). Alleen na
+  // een eerste stand: zo blijft de kop daarvoor (en op het web) onaangeroerd.
+  const wasPicking = useRef(false);
+  if (picking) wasPicking.current = true;
+  if (!pick) {
+    return wasPicking.current
+      ? { headerTitle: undefined, headerLeft: undefined, headerBackVisible: true, gestureEnabled: true }
+      : {};
+  }
   const mode = editMode(pick.role);
   // Fix-cyclus 6: de bestaande kop, op de plek van de titel en Acties; in de
   // schermvullende en liggende stand de kop over de foto (FacePickOverlay).
