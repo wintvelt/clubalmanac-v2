@@ -458,6 +458,7 @@ Installeren, bijwerken, stoppen en verhuizen: [runbook](../runbooks/gezichtsherk
 - **Logs:** de routes loggen niets (geen geheim, header, body of kenmerken). Een weigering staat als 403 op `/faces/...`; een vormfout als 400 met het pad van het veld.
 - **Wissen blijft hangen:** meldt MON1 "toestemming: wissen loopt al langer dan een uur voor lid …", dan kan dat lid zijn toestemming niet aanzetten (`CONSENT_WIPING`). Kijk in het dashboard (Logs, Scheduled functions) of `faces:wipeUser` faalt.
 - **Bekijken op dev:** `npx convex run faces:status` (tellingen, laatste run) en `npx convex run faces:inspect '{"userId":"<id>"}'` (de foto's van een lid). Geen van beide geeft kenmerken. De steekproef (`faces:sample`, een interne action) geeft de bytes zelf, geen storage-link (besluit 17).
+- **Samenvatting van de groepjes (WP53):** dagelijks om 04:00 UTC gecontroleerd (cron `faces summary check`); MON1 meldt een afwijking of een controle die niet liep. Herstel en opbouw staan in het runbook.
 - **Image:** de base-image staat op digest en de pip-pakketten op hash (besluit 17); bijwerken staat in de kop van `services/faces/Containerfile` en `requirements.txt`.
 
 ## Clubboek → Declaraties (WP45)

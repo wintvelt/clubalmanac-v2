@@ -109,6 +109,8 @@ export const MONITORED_FKS: Array<{
   { table: "photoPeople", field: "userId", required: true },
   // WP43 fix-cyclus 1: de kenmerken staan apart, met een verwijzing naar hun gezicht.
   { table: "faceEmbeddings", field: "faceId", required: true },
+  // WP53 §A2: de samenvatting van de groepjes; groep weg haalt ze mee.
+  { table: "clusterSummaries", field: "groupId", required: true },
   // WP43 A6 "Planning apart": de planning per lid; toestemming uit en account
   // weg ruimen de rij op.
   { table: "faceJobs", field: "userId", required: true },

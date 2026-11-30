@@ -34,6 +34,7 @@ import { wipeIfLost } from "./lib/profilePhoto";
 import { removeOriginalsOfMemberInGroup, removeProjectsOfGroup } from "./lib/filmOriginals";
 import { deleteSettlementImage } from "./lib/settlementImage";
 import { afterLeave, afterSwitch } from "./lib/faceCascade";
+import { removeSummariesOfGroup } from "./lib/clusterSummaries";
 import { deleteClaimsOfGroup, deleteDraftsOfMemberInGroup, deleteWindowOfGroup } from "./expenseClaims";
 
 const ROLE = v.union(v.literal("admin"), v.literal("member"));
@@ -392,6 +393,9 @@ export async function deleteGroupCascade(
     .withIndex("by_group", (q) => q.eq("groupId", groupId))
     .collect();
   for (const ap of albumPhotos) await ctx.db.delete(ap._id);
+
+  // WP53: de samenvattingen van de groepjes van deze groep (FK, WP10).
+  await removeSummariesOfGroup(ctx, groupId);
 
   const albums = await ctx.db
     .query("albums")

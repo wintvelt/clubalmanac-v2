@@ -85,7 +85,7 @@ describe("convex/crons.ts — cron registration", () => {
   // WP21 besluit 7: "film link check" (05:00 UTC), gepind in tests/films/monitoring.test.ts.
   // WP37 A-invariant 22: "video storage check" (05:15 UTC), gepind in tests/videos/storageCheck.test.ts.
   // WP38 A-invariant 9, 11 en 14: "film originals complete" (elk uur), "film originals expiry" en "film originals check" (dagelijks), gepind in tests/filmProject/inventory.test.ts.
-  it("registreert exact deze elf crons (geen onbedoelde extra registraties)", () => {
+  it("registreert exact deze twaalf crons (geen onbedoelde extra registraties)", () => {
     const ids = Object.keys(crons.crons).sort();
     expect(ids).toEqual(
       [
@@ -105,6 +105,9 @@ describe("convex/crons.ts — cron registration", () => {
         // 20, naar faces:sweepSwitchedOff (tests/faces/sweep.test.ts pint
         // schema en functie).
         "faces switch sweep",
+        // WP53 fix-cyclus 1: dagelijks 04:00 UTC de controle van de samenvatting
+        // van de groepjes (tests/faces/wp53.test.ts pint schema en functie).
+        "faces summary check",
       ].sort(),
     );
   });

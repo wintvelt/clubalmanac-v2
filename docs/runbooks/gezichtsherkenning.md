@@ -63,6 +63,32 @@ Na die deploy staat gezichtsherkenning in elke groep uit. Op een deployment met 
 2. Zet je hem later aan, dan zijn die groepjes weg en geeft het aanzetten een volledige ronde over de foto's van de groep: prod ±1500 foto's (±0,5 GB, ±€0,20, 15 tot 45 minuten), dev ±1063.
 3. Staan er bij de controle van 04:30 nog kenmerken bij een groep die uit staat, dan komt er één keer een mail met een regel over `gezichtskenmerken` en de schakelaar. Na deze deploy is dat verwacht.
 
+## Toestemming voor de huidige leden (WP52)
+
+De leden van Blob bibliotheek gaven buiten de app akkoord. Deze stap zet hun toestemming aan, met als bron dat de oprichter het vastlegde. Wie later lid wordt, zet het zelf aan; wie niet wil, zet het uit in zijn profiel.
+
+- **Wanneer:** één keer per deployment. Op prod pas als de backend van WP43 daar staat.
+- **Het id van de groep:** Convex-dashboard → Data → tabel `groups` → "Blob bibliotheek" → `_id`. Het id verschilt per deployment: zoek het voor prod op in het dashboard van prod (het id van dev geeft op prod `GROUP_NOT_FOUND`).
+- **Dev:**
+  ```sh
+  npx convex run faces:grantConsentForGroup '{"groupId":"<id>","source":"Akkoord buiten de app, vastgelegd door <oprichter> op <datum>"}'
+  ```
+- **Prod:** hetzelfde commando met `--prod` erachter.
+- **Na een migratie-reset op dev:** de reset leegt `faceConsents`; draai deze stap dan opnieuw.
+- **Controle:** het antwoord geeft `granted`, `already`, `skippedWiping` en `skippedDeleting`; samen is dat het aantal leden van de groep. Een tweede keer geeft `granted: 0`.
+
+## Samenvatting van de groepjes opbouwen (WP53)
+
+Het scherm "Gezichten indelen" leest een samenvatting per groepje (`clusterSummaries`). Die wordt bijgehouden bij elke wijziging; voor data van vóór WP53 bouw je hem één keer op:
+- **Dev**, direct na de deploy van WP53:
+  ```sh
+  npx convex run faces:rebuildClusterSummaries '{}'
+  ```
+- **Prod:** hetzelfde met `--prod`, ook als daar nog geen groepjes zijn (dan doet hij niets).
+- Elke dag om 04:00 UTC vergelijkt `faces:checkClusterSummaries` de samenvattingen met een herberekening, in stappen; een verschil telt pas als het 5 minuten later nog is. MON1 meldt de uitkomst.
+- Na een groepje toewijzen in de app staat het lid meteen op de foto's; het herindelen loopt daarna als keten van stappen (`faces:classifyPhotos`, in het dashboard onder Scheduled functions). Een groot groepje is na een paar seconden klaar. Bij "groepjes: samenvatting wijkt af in groep …" herstelt hetzelfde commando het, voor één groep met `'{"groupId":"<id>"}'`.
+- Meldt MON1 "groepjes: controle van de samenvatting liep niet in 48 uur", kijk dan in het dashboard (Scheduled functions, Logs) of `faces:checkClusterSummaries` faalt. Met de hand draaien: `npx convex run faces:checkClusterSummaries '{}'`.
+
 ## Bijwerken
 
 Na een wijziging in `services/faces/` die op `main` staat: stap 2 opnieuw (pull, image bouwen, startscript kopiëren). De volgende run gebruikt de nieuwe image en het nieuwe script. Zonder die stap verandert er niets, ook niet als een checkout van branch wisselt.

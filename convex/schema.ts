@@ -532,6 +532,10 @@ export default defineSchema({
     since: v.number(),
     wiping: v.optional(v.boolean()),
     wipingSince: v.optional(v.number()),
+    // WP52 §A2: de oprichter legde de toestemming vast namens het lid, na
+    // akkoord buiten de app (`grantConsentForGroup`), met de tekst van de
+    // operator en de tijd. Zelf aangezet: geen bron. Geen verwijzing.
+    source: v.optional(v.object({ kind: v.literal("founder"), text: v.string(), at: v.number() })),
   }).index("by_user", ["userId"]),
 
   // Wat er voor een lid gepland staat (A6 "Planning apart"), één rij per lid:
@@ -606,13 +610,18 @@ export default defineSchema({
     // N3: dit gezicht had "geen lid" en wordt nooit een referentie, ook niet
     // na "dit ben ik niet" en opnieuw aanwijzen; gaat mee naar dezelfde plek.
     neverRef: v.optional(v.boolean()),
+    // WP53 A6b: "oordeel volgt". Gegeven door assignCluster; de eerste
+    // beoordeling van de foto beoordeelt dit gezicht volgens besluit 16 (nooit
+    // als oude aanwijzing, R4) en haalt de markering weg.
+    refPending: v.optional(v.boolean()),
   })
     .index("by_photo", ["photoId"])
     .index("by_user", ["userId"])
     .index("by_user_how", ["userId", "how"])
     .index("by_expires", ["expiresAt"])
     .index("by_cluster", ["cluster"])
-    .index("by_how", ["how"]),
+    .index("by_how", ["how"])
+    .index("by_refPending", ["refPending"]),
 
   // De kenmerken (128 getallen) van één gezicht. Verlaten de backend nooit
   // (invariant 12). `open` volgt `faces.open`: de vector-index zoekt alleen in
@@ -654,6 +663,43 @@ export default defineSchema({
   // laatste.
   faceRounds: defineTable({
     startedAt: v.number(),
+  }).index("by_started", ["startedAt"]),
+
+  // WP53 §A2: per (groep, groepje) het aantal foto's in het deel van die groep
+  // met een open gezicht in dat groepje, en hooguit 3 voorbeeldgezichten. Een
+  // groepje zonder open gezichten in de groep heeft geen rij. Herberekend op
+  // de plekken van A4 (lib/clusterSummaries.ts). Geen kenmerken of scores; de
+  // id's in `samples` zijn geen FK voor WP10.
+  clusterSummaries: defineTable({
+    groupId: v.id("groups"),
+    cluster: v.string(),
+    photoCount: v.number(),
+    samples: v.array(
+      v.object({
+        faceId: v.id("faces"),
+        photoId: v.id("photos"),
+        box: v.object({ x: v.number(), y: v.number(), w: v.number(), h: v.number() }),
+        exifOrientation: v.number(),
+        hasFormats: v.boolean(),
+      }),
+    ),
+    updatedAt: v.number(),
+  })
+    .index("by_group_count", ["groupId", "photoCount"])
+    .index("by_group_cluster", ["groupId", "cluster"])
+    .index("by_cluster", ["cluster"]),
+
+  // WP53 §A6 (fix-cyclus 1): de uitkomst van de dagelijkse controle van de
+  // samenvattingen (`faces:checkClusterSummaries`). `differing`: de groepen
+  // met een verschil, als tekst (geen verwijzing). MON1 leest alleen de
+  // laatste afgeronde rij. Hooguit de laatste 14 blijven.
+  clusterSummaryChecks: defineTable({
+    startedAt: v.number(),
+    finishedAt: v.optional(v.number()),
+    differing: v.array(v.string()),
+    // Fix-cyclus 2: groepjes met een verschil bij de eerste vergelijking; ze
+    // tellen pas als afwijkend als het verschil 5 minuten later nog is.
+    suspects: v.optional(v.array(v.object({ groupId: v.string(), cluster: v.string() }))),
   }).index("by_started", ["startedAt"]),
 
   // Eén rij per run van de service. Geen verwijzing; ouder dan 14 dagen gaat
