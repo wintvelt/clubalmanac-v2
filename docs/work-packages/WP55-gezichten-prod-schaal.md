@@ -70,4 +70,122 @@ Het is waarschijnlijk dat MON1 en het vangnet op prod elke nacht falen sinds de 
 
 ## Spec-criticus aanvullingen (A vult in)
 
-(Leeg in draft.)
+> A, 2026-11-30. Bronnen: `convex/faces.ts` (claim, start, vangnet, `faceDriftLines`, `status`, de functies van WP53), `lib/faceCascade.ts`, `lib/clusterSummaries.ts`, `convex/monitoring.ts`, `convex/crons.ts`, de service (`services/faces/faces_service/run.py`), het runbook op `main` (§Prod naast dev, PR #99) en metingen in convex-test. v1 had geen gezichtsherkenning, dus er is geen oude flow.
+
+### A1. Gemeten
+
+- **convex-test tegen prod.** convex-test telt elke `db.get` als index-read, dus iets strenger dan Convex. Het aantal documenten klopt goed: de rest van MON1 leest in een prod-achtige wereld (1840 foto's, 1819 publicaties, 3 groepen, 16 leden) 27.949 documenten, op prod 27.131.
+- **claim.** Per aanroep registreert hij tot 20 keer 500 nieuwe foto's. Elke ronde gaat hij weer alle open rijen langs: per rij de foto, de formaten, de publicaties en de groepen. Met alles uit wordt elke foto pas tijdens het claimen overgeslagen, en na twee rondes staat de teller boven de 4096. Dezelfde fout als op prod.
+- **Vangnet.** Het budget telt alleen gelezen gezichten. Bij alles uit en nul gezichten leest één aanroep alle publicaties, groepen en foto's.
+- **MON1, het gezichtendeel.** In de prod-achtige wereld met alles uit: 9.119 documenten en 7.377 index-reads.
+- **Besluit 17.** `workAtStart` kijkt alleen naar de eerste 500 foto's zonder rij. Staat het werk daarachter, dan telt een run zonder claim als geslaagd.
+
+### A2. Keuzes
+
+1. **Claim: alleen de backend, het contract blijft.** De service stopt bij het eerste lege antwoord en leest alleen `photos` (`run.py`). Een extra veld zou dus een nieuwe image vragen. Daarom:
+   - Een leeg antwoord van `/faces/claim` betekent: na deze aanroep is er niets meer te claimen.
+   - Raakt het budget van één transactie op voordat er een foto is, dan gaat de backend zelf verder in een volgende transactie, binnen dezelfde HTTP-aanroep, tot hij een foto heeft of zeker weet dat er niets is.
+   - Bij 2× prod zijn dat een paar transacties. De vorm van het antwoord blijft gelijk, en de service hoeft niet te veranderen.
+2. **Registreren: alle foto's, zoals nu.** Ook filmpjes, foto's in geen album en foto's in een groep die uit staat. De redenen:
+   - Gate-stap 1 verwacht na een run met alles uit een rij in `faceScans` voor elke foto.
+   - FG2 (`switchedOn`) en `afterPublish` openen alleen een rij die al bestaat. Het registreren loopt verder vanaf de nieuwste geregistreerde foto. Een foto die bij het registreren werd overgeslagen, krijgt later dus nooit meer een rij en wordt nooit verwerkt, ook niet als zijn groep aan gaat.
+   - Het kost één rij per foto, één keer. Wat dat aan MON1 toevoegt, staat in §A7.1.
+3. **De controle: een eigen tabel volgens het patroon van `clusterSummaryChecks`, met een eigen cron.**
+   - Niet in dezelfde tabel als WP53: de inhoud verschilt (een aantal tegenover een lijst groepen), en MON1 neemt van WP53 de laatste afgeronde rij als controle van de samenvatting.
+   - Niet in het vangnet: het vangnet wist wat het vindt. Een gecombineerde ronde zou melden wat net is opgeruimd, niet wat blijft hangen. En als het vangnet faalt, verdwijnt dan ook zijn eigen alarm.
+4. **Ruimte onder de grenzen.** Het vangnet en de controle blijven per stap onder de helft van de grenzen voor index-reads (2048) en documenten (16.000). Op prod liep het vangnet in een time-out ("too many system operations"), nog voordat het de leesgrens haalde. Voor claim en het begin van een run gelden de volle grenzen; die faalden op de leesgrens.
+
+### A3. Claimen en het begin van een run (invariant 1, 2)
+
+- **Voortgang.** Ook werk dat geen foto oplevert telt mee in het budget en blijft bewaard: registreren, en `todo: false` bij een filmpje, een foto buiten een groep die aan staat, een foto die klaar is of een foto die drie keer mislukte. Een volgende transactie doet dat werk niet over.
+- **Foto's zonder formaten.** Ze wachten, en komen vanzelf zodra ze formaten hebben, zonder andere aanleiding (zoals nu, `tests/faces/work.test.ts`). Ze houden de rest niet op, ook niet als er 4000 vóór de rest staan.
+- **Besluit 17.** `workAtStart` is waar als er bij het begin een foto is die de eerste claim zou krijgen, ook als die achter duizenden andere foto's staat. Met alles uit, of als alleen foto's zonder formaten openstaan, is het onwaar. Het begin geeft nog steeds één run, of 409 als er al een loopt.
+- **Vorm.** Het antwoord blijft `{ photos: [{ photoId, orientation }] }`, `limit` werkt zoals nu (standaard 10, hooguit 50), en de routes, het geheim en de foutcodes blijven gelijk.
+- **Gelijktijdigheid (multi-user).**
+  - Binnen een run wordt geen foto twee keer geclaimd, ook niet over transacties heen.
+  - Gaat een foto open tijdens een run (FG2, een publicatie, draaien), dan wordt hij uiterlijk in de volgende run geclaimd, ook als een eerdere stap hem al voorbij was.
+  - Een overgeslagen foto komt alleen terug als hij opnieuw open gaat.
+
+### A4. Het vangnet (invariant 3)
+
+- **Budget.** Het budget telt elke read: publicaties, groepen, foto's zonder gezichten, de lus over foto's in geen album, en het herberekenen van de samenvatting van de geraakte groepjes (WP53, `touchClusters`).
+- **Stappen.** Elke stap blijft onder de helft van de grenzen (§A2.4). Daarna plant het vangnet zichzelf opnieuw met een cursor, tot alles gedaan is. `SWEEP_BATCH` blijft geëxporteerd en hooguit 4000 (`tests/faces/sweep.test.ts`).
+- **Eindresultaat zoals nu.** Op een foto in geen groep die aan staat verliezen automatisch toegewezen gezichten en gezichten in een groepje hun kenmerken. Bij automatisch toegewezen gezichten vervalt ook het lid. Al het andere blijft precies zoals het was: beslissingen met de hand, gezichten op foto's in een groep die aan staat (ook als de foto daarnaast in een groep staat die uit staat), en de plekken zelf.
+- Een foto die tijdens het vangnet bijkomt, kan tot de volgende dag blijven liggen, zoals nu.
+
+### A5. De controle buiten MON1 (invariant 4)
+
+- **Functie en cron.** `internal.faces.checkSwitchedOff({})` (deze naam gebruiken de tests), met de cron `"faces switch check"`, dagelijks na het vangnet (04:15 UTC) en vóór MON1 (04:30 UTC); voorstel 04:20.
+- **Wat hij telt.** Precies de regel van WP43 §A11. Een gezicht telt als het kenmerken heeft, automatisch is toegewezen of in een groepje zit, en op een foto staat die in geen album van een groep met de schakelaar aan staat. Dat moet al langer dan twee uur zo zijn, gerekend vanaf het laatste van deze twee: het moment waarop een groep van de foto uit ging, of het ontstaan van het gezicht. Foto's in een groep die aan staat leest hij niet.
+- **In stappen, alleen lezen.** Elke stap blijft onder de helft van de grenzen, en de controle plant zichzelf opnieuw. Hij schrijft alleen zijn eigen rij.
+- **De uitkomst.** Een rij per controle: begonnen, afgerond, en het aantal gezichten. Hooguit de laatste 14 rijen blijven. Geen verwijzing, dus niet in `MONITORED_FKS`.
+- **MON1 leest alleen de laatste afgeronde rij.**
+  - Is het aantal groter dan 0, dan komt dezelfde regel als nu, met dezelfde tekst: `gezichtskenmerken: N gezicht(en) met kenmerken op foto's zonder groep met de schakelaar aan (faces:sweepSwitchedOff)`.
+  - Zijn er ergens gezichten die het vangnet zou wissen als hun foto uit stond (kenmerken, en automatisch of in een groepje), en is de laatste afgeronde controle ouder dan 48 uur (of was er nooit een)? Dan komt er één regel met `schakelaar`, `controle`, `liep niet` en `faces:checkSwitchedOff`. In die regel staan geen `gezicht` en geen `groepjes`, want andere controles filteren op die woorden. Zonder zulke gezichten komt er geen regel.
+  - Beide regels komen ook zonder `FACES_SECRET`, zoals nu.
+- **MON1 leest bijna niets voor gezichten.** Het gezichtendeel (`faceDriftLines`, geëxporteerd zoals nu) leest hooguit 100 documenten en 30 index-reads, ongeacht het aantal foto's. MON1 herstelt niets en rekent niet zelf.
+- **Timing.**
+  - Is een controle om 04:30 nog niet klaar, dan leest MON1 de vorige afgeronde controle.
+  - Loopt het vangnet om 04:20 nog, dan kan de controle gezichten tellen die het vangnet kort daarna wist. Dan staat er die dag één regel te veel. Dat is aanvaard.
+- **Bestaande tests (invariant 6).** Twee tests lieten MON1 zelf de foto's langsgaan. Ze draaien nu eerst de controle; hun verwachting is gelijk gebleven:
+  - `tests/faces/sweep.test.ts` "4100 gezichten … MON1 zien die ene";
+  - `tests/faces/groupSwitch.test.ts` "zonder wisronde: na twee uur een regel in MON1".
+
+  `tests/crons/registration.test.ts` telt nu dertien crons.
+
+### A6. Inventaris (invariant 5)
+
+Functies in `convex/faces.ts` die een hele tabel, alle foto's of alle foto's van een groep of lid langsgaan:
+
+| Functie | Gaat langs | Test (4000 foto's, `transactionLimits`) of reden |
+|---|---|---|
+| `claimPhotos`, `startRun` (met `collectClaimable`, `registerNewPhotos`, `candidateScans`, `hasNewPhotoToScan`) | alle foto's en alle open rijen | invariant 1 en 2: rood |
+| `sweepSwitchedOff` (`photosOutsideSwitch`) | alle foto's buiten een groep die aan staat | invariant 3: rood |
+| `faceDriftLines` (MON1) | hetzelfde, zonder grens | invariant 4: rood |
+| `status` (intern) | `photos`, `faceScans`, `faces` en `faceConsents`, helemaal | groen (±13.000 documenten bij 4000 foto's met gezichten) |
+| `switchedOn` (FG2) en FG1 (via `groups.setFaceRecognition`) | alle publicaties van de groep, per foto de rij | groen; krap: ±4003 index-reads in convex-test |
+| `reassessGroup`, `reassessUser` | alle publicaties van de groep(en) | groen |
+| `rebuildClusterSummaries` (één groep), `checkClusterSummaries` | `clustersOfGroup`: per foto van de groep zijn gezichten | rood: rebuild > 4096; de controle haalt het krap |
+| `clusters` (publiek) | `openFacesInGroup`: per foto van de groep | geen test. De app gebruikt hem niet meer (WP50 leest `clusterSummaries`); vervolg: weghalen (WP53 A1.1). Faalt bij ±4000 foto's in één groep. |
+| `photosOf`, `inspect`, `sampleItems` (`photosWith`) | alle foto's van één lid | geen hele tabel, dus buiten deze invariant; zie §A7.2 |
+| `rebuildClusterSummaries({})` | `groups`, helemaal | klein: het aantal groepen |
+| `switchedOn`, zeldzaam pad (binnen 24 uur na een ronde) | `_scheduled_functions`, helemaal | zie §A7.4 |
+| `forgetExpired`, `wipeUser`, `reassessPhotos`, `classifyPhotos`, de tweede vergelijking van WP53 | vaste stappen (500, 500, 25, 10, `CHECK_BATCH`) | per stap begrensd |
+| `onPhoto`, `assign`, `unassign`, `storeResult`, `imageFor`, `finishRun`; `consentingMembers`, `grantConsentForGroup`; `clusterSummaries`, `clusterCount`, `clusterMembers`, `assignCluster`, `markNotMember` | één foto, één run, de leden van één groep, of één pagina of één groepje | begrensd (WP53, WP54) |
+
+### A7. Risico's voor regie (buiten de scope van dit WP)
+
+1. **De FK-controle van MON1 leest de tabellen van gezichten helemaal, en haalt de gate niet.** Gemeten in de prod-achtige wereld, als documenten voor de rest van MON1 (de grens is 32.000):
+   - nu: 27.949 (87%);
+   - na gate-stap 2 (een rij in `faceScans` per foto): 31.629 (99%);
+   - na Blob bibliotheek met 3000 gezichten met kenmerken: 48.129 (150%), plus 13,7 MB gelezen van de 16 MiB.
+
+   MON1 faalt dus vrijwel zeker in de nacht van gate-punt 2, en zeker na stap 5. Dat komt niet door `faceDriftLines` maar door `MONITORED_FKS` (`faceScans`, `faces` twee keer en `faceEmbeddings`). De rest van MON1 zit nu al boven 75%, dus een vervolg-WP is nodig. Besluit nodig vóór de gate: neemt WP55 de FK-controle van de gezichtstabellen mee (in stappen, zoals §A5), of komt er eerst een apart WP?
+2. **`photosOf` per lid.** In convex-test lukt het bij 250 foto's van één lid, bij 400 niet. Op prod gaat het om het scherm "Foto's van …" na een volledige ronde over Blob bibliotheek. Vervolg-WP, met paginering in de app.
+3. **`clusters`** (§A6): weghalen als vervolg.
+4. **`switchedOn`**: het zeldzame pad leest alle geplande functies.
+5. **Runbook.** De branch `wp55` mist §Prod naast dev (PR #99 staat op `main`). Regie voegt `main` samen vóór B.
+
+### A8. Wat B bouwt
+
+- **Claimen en het begin van een run** volgens §A3: in `convex/faces.ts`, en waar nodig in de routes. Niets aan `services/faces/`.
+- **Het vangnet** volgens §A4.
+- **De controle** volgens §A5: de functie, de tabel, de cron, en de regels in `faceDriftLines`.
+- **`rebuildClusterSummaries` en `checkClusterSummaries`** binnen de grenzen bij 4000 foto's in een groep (§A6).
+- **Runbook** `docs/runbooks/gezichtsherkenning.md`:
+  - de nieuwe controle;
+  - wat MON1 erover meldt;
+  - `npx convex run faces:checkSwitchedOff '{}'` (met `--prod` voor prod);
+  - bij "liep niet": in het dashboard kijken of `faces:checkSwitchedOff` of het vangnet faalt.
+- **`external-services.md`**: dezelfde regels in de sectie over gezichtsherkenning.
+
+### A9. Tests
+
+- **`tests/faces/_scale.ts`.** De wereld op 2× prod (3 groepen; A met driekwart van de foto's; 1% in geen album, 2% filmpjes, 2% zonder formaten), een lichte nep-service die praat zoals `run.py`, gezichten rechtstreeks in de database, en het gezichtendeel van MON1 met wat het las.
+- **`tests/faces/wp55.test.ts`:**
+  - invariant 1: alles uit; één groep met 4000 te doen;
+  - invariant 2: 3950 uit vóór 50 aan; besluit 17 achter de eerste 500; 4000 zonder formaten vóór 50; prod-achtig met B aan; FG2 na een run, en een groep die aan gaat tijdens een run;
+  - invariant 3: het vangnet zonder gezichten en met gezichten, onder de helft van de grenzen. Het eindresultaat is nagerekend tegen de huidige code zonder grenzen;
+  - invariant 4: de cron; dezelfde telling als nu (346 gezichten, nagerekend tegen de huidige MON1); MON1 leest bijna niets; de controle schrijft niets; "liep niet";
+  - invariant 5: `status`, FG2/FG1, `reassessGroup`/`reassessUser`, de samenvatting van WP53.
+- **Aangepast (§A5):** `tests/faces/sweep.test.ts`, `tests/faces/groupSwitch.test.ts` en `tests/crons/registration.test.ts`.
