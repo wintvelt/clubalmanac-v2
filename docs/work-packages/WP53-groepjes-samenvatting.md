@@ -73,11 +73,15 @@ Het scherm "Gezichten indelen" laadt snel, ook in een grote groep: de app krijgt
 
 Indexen: `by_group_count` (`groupId`, `photoCount`) en `by_group_cluster` (`groupId`, `cluster`). Geen kenmerken, score, `ref`, `refScope`, `neverRef` of `expiresAt`. Een groepje zonder open gezichten in de groep heeft **geen** rij (de herberekening haalt hem weg). FK in `MONITORED_FKS`: `clusterSummaries.groupId`; de import vult de tabel niet. De id's in `samples` zijn geen FK voor WP10; de herberekening houdt ze bij.
 
+**Open (fix-cyclus 1).** Samenvatting, opbouw en controle delen één definitie zonder klok: een gezicht is open zolang het in een groepje zit, kenmerken heeft, geen lid en geen "geen lid" heeft. `expiresAt` telt niet mee; een verlopen gezicht is open tot `forgetExpired` (elk uur om :40) het wist, en dan wordt de samenvatting herberekend. Gevolg, bewust: in dat venster toont de read hooguit een uur een verlopen gezicht. De oude `clusters` filtert wel op de klok; in dat venster kunnen ze dus een uur verschillen.
+
+**Een groep met de schakelaar uit heeft geen rijen** (fix-cyclus 1, X14): uitzetten (FG1) en de herberekening halen ze weg; ze worden niet alleen verborgen door de read.
+
 ### A3. De reads (invariant 3, 4)
 
 - `faces.clusterSummaries({ groupId, paginationOpts })`: een gewone pagina (`page`, `isDone`, `continueCursor`) met per groepje `{ clusterId, photoCount, samples: [{ _id, photoId, box, exifOrientation, hasFormats }] }` (`_id` is het gezicht, zoals in `clusters`). Grootste eerst.
-- `faces.clusterCount({ groupId })`: `number`, het aantal groepjes.
-- **Toegang**, precies als `clusters`: geen lid of onbekende groep `NOT_MEMBER`; lid of admin `NOT_ALLOWED`; de oprichter met de schakelaar uit: een lege pagina (`page: []`, `isDone: true`) en `0`.
+- `faces.clusterCount({ groupId })`: `{ count: number, more: boolean }`. Leest hooguit 100 samenvattingsrijen. Zijn er 99 of minder: `count` is het aantal, `more` is `false`. Zijn er meer: `count` is 99 en `more` is `true`; de app toont dan "99+" (fix-cyclus 1). WP50 is nog niet over, dus de vorm mag nog veranderen.
+- **Toegang**, precies als `clusters`: geen lid of onbekende groep `NOT_MEMBER`; lid of admin `NOT_ALLOWED`; de oprichter met de schakelaar uit: een lege pagina (`page: []`, `isDone: true`) en `{ count: 0, more: false }`.
 - Return-validators zonder `any`; geen andere velden.
 - Het aantal gelezen documenten hangt af van de pagina (hooguit `numItems` rijen), niet van de groep.
 
@@ -106,17 +110,26 @@ Elke plek die een van deze dingen verandert voor een gezicht met `cluster`: `ope
 
 `internal.faces.rebuildClusterSummaries({ groupId?: Id<"groups"> })`: herberekent alle samenvattingen van één groep, of van alle groepen met de schakelaar aan, in stappen (zichzelf opnieuw plannen). Idempotent; haalt rijen weg die er niet horen. Runbook (`docs/runbooks/gezichtsherkenning.md`, B-taak): na de deploy op dev één keer `npx convex run faces:rebuildClusterSummaries '{}'`; op prod hetzelfde met `--prod`, ook als daar nog niets staat (doet dan niets).
 
-### A6. Bewaking (invariant 7)
+### A6. Bewaking (invariant 7; fix-cyclus 1)
 
-In MON1 een controle: per groep met de schakelaar aan de opgeslagen samenvattingen tegen een herberekening. Per groep met verschil één regel met `groepjes`, `samenvatting` en het id van de groep. De herstel-stap staat in de regel: `faces:rebuildClusterSummaries`. MON1 herstelt niets zelf (WP10: detect-only).
+De vergelijking draait **niet** in `integrityCheck` (dat zou per groepje alle gezichten lezen, binnen de ene transactie van MON1).
+- **De controle:** `internal.faces.checkClusterSummaries({})`, cron dagelijks 04:00 UTC `"faces summary check"` (vóór FG3 en MON1). In stappen per groep met de schakelaar aan, met een cursor (zoals FG3), zichzelf opnieuw plannend. Per groep vergelijkt hij de opgeslagen samenvattingen met een herberekening (de definitie van A2, zonder klok).
+- **De uitkomst** staat in een rij van een nieuwe tabel `clusterSummaryChecks`: wanneer begonnen en afgerond, en de groepen met een verschil (als tekst, geen verwijzing). Hooguit de laatste 14 rijen blijven.
+- **MON1 leest alleen die rij:**
+  - per groep met een verschil in de laatste afgeronde controle een regel met `groepjes`, `samenvatting` en het groep-id, met de herstelstap `faces:rebuildClusterSummaries`;
+  - zijn er samenvattingen, en is de laatste afgeronde controle ouder dan 48 uur (of was er nooit een): één regel met `groepjes`, `controle` en `liep niet`.
+  - Het woord "gezicht" staat niet in deze regels (andere controles filteren erop).
+- MON1 herstelt niets zelf (WP10: detect-only), en herberekent geen samenvatting.
 
 ### A7. Wat B bouwt
 
 - schema: `clusterSummaries` (A2).
-- `convex/faces.ts`: de herberekening per (groep, groepje), aangeroepen op de plekken van A4; `clusterSummaries` en `clusterCount` (A3); `rebuildClusterSummaries` (A5); de controle voor MON1 (A6).
+- `convex/faces.ts`: de herberekening per (groep, groepje), aangeroepen op de plekken van A4; `clusterSummaries` en `clusterCount` (A3); `rebuildClusterSummaries` (A5); `checkClusterSummaries`, de tabel `clusterSummaryChecks`, de cron en de regels in MON1 (A6).
 - `MONITORED_FKS`, de readWhitelist-inventaris, het runbook.
 - `clusters`, `assignCluster` en `markNotMember` blijven zoals ze zijn (invariant 5).
 
 ### A8. Tests
 
 `tests/faces/wp53.test.ts`: na elke gebeurtenis van A4 een vergelijking tussen alle pagina's van `clusterSummaries` (met kleine pagina's, dus ook de paginering) en wat `clusters` geeft, voor beide groepen; de toegang; de vorm; de volgorde; `clusterCount`; de opbouw op data zonder samenvattingen; de regel in MON1. Aangepast: `tests/migration/fkOracle.ts`, `tests/faces/inventory.test.ts` en `tests/readWhitelist/inventory.test.ts`.
+
+Fix-cyclus 1: `tests/faces/wp53.test.ts` aangepast en uitgebreid (het venster tussen verlopen en wisronde, de controle buiten MON1, `clusterCount` als `{ count, more }`, `attachFormats`, geen rijen voor een groep die uit staat); `tests/crons/registration.test.ts` (twaalf crons).
