@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BackPill } from "../components/BackPill";
+import { EditableTitle, type TitleEdit } from "../components/EditableTitle";
 import { Gradient } from "../components/Gradient";
 import { PhotoImage } from "../components/Photo";
 import { Text } from "../components/Text";
@@ -68,7 +69,7 @@ export function WideSide({
   description,
   meta,
   noCover = false,
-  titleAction,
+  titleEdit,
   children,
 }: {
   back?: { title: string; onPress: () => void };
@@ -81,8 +82,9 @@ export function WideSide({
   cover: CoverPhoto | null | undefined;
   description?: string;
   meta?: string;
-  // WP50 fix-cyclus 8: een kleine knop naast de titel (bv. Bewerk groep).
-  titleAction?: ReactNode;
+  // WP50 fix-cyclus 8 en 9: een klein potlood naast de titel (Bewerk groep,
+  // Bewerk album).
+  titleEdit?: TitleEdit;
   // Knoppen en tabs onder de titel.
   children?: ReactNode;
 }) {
@@ -97,18 +99,7 @@ export function WideSide({
       {!noCover && <SideCover name={name} cover={cover} />}
       {name !== undefined && (
         <View style={styles.intro}>
-          {titleAction ? (
-            <View style={styles.titleRow}>
-              <Text variant="title" accessibilityRole="header" style={styles.titleText}>
-                {name}
-              </Text>
-              {titleAction}
-            </View>
-          ) : (
-            <Text variant="title" accessibilityRole="header">
-              {name}
-            </Text>
-          )}
+          <EditableTitle title={name} edit={titleEdit} />
           {description ? <Text>{description}</Text> : null}
           {meta ? (
             <Text variant="meta" color="muted">
@@ -152,8 +143,6 @@ function SideCover({ name, cover }: { name: string | undefined; cover: CoverPhot
 }
 
 const styles = StyleSheet.create({
-  titleRow: { flexDirection: "row", alignItems: "flex-start", gap: space.xs },
-  titleText: { flex: 1 },
   split: { flex: 1, flexDirection: "row" },
   side: { width: SIDE_WIDTH, flexGrow: 0, flexShrink: 0 },
   sideContent: { padding: size.screenMargin, paddingTop: space.xl, gap: space.l },

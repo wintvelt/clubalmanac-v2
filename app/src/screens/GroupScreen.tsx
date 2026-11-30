@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { Button } from "../components/Button";
+import { EditableTitle, type TitleEdit } from "../components/EditableTitle";
 import { Icon } from "../components/Icon";
 import { LinkButton } from "../components/LinkButton";
 import { AnimatedPressable, FadeIn, PressShade, TileZoom, useArrivals, usePressMotion } from "../components/Motion";
@@ -97,6 +98,10 @@ function GroupContent({ groupId }: { groupId: Id<"groups"> }) {
   // WP35 W5: op het web geen rechten: niets bewerken, geen nieuw album.
   const rights =
     !READ_ONLY && group && me && role ? groupRights({ me: me._id, role, founderId: group.createdBy }) : undefined;
+  // WP50 fix-cyclus 8: Bewerk groep als klein potlood naast de titel.
+  const editGroup: TitleEdit | undefined = rights?.editGroup
+    ? { label: "Bewerk groep", onPress: () => router.push(editGroupPath(groupId)) }
+    : undefined;
   const departing = useDeparting(groupId);
   const notice = useNoticeUntilBlur(`group:${groupId}`);
   const [tab, setTab] = useState<Tab>("albums");
@@ -161,7 +166,7 @@ function GroupContent({ groupId }: { groupId: Id<"groups"> }) {
             cover={group?.cover}
             description={group?.description}
             meta={group ? `Opgericht ${displayYear(group)}` : undefined}
-            titleAction={rights?.editGroup ? <EditGroupIcon groupId={groupId} /> : undefined}
+            titleEdit={editGroup}
           >
             {group !== undefined && isFounder && (
               <View style={styles.sideActions}>
@@ -199,12 +204,7 @@ function GroupContent({ groupId }: { groupId: Id<"groups"> }) {
         <>
           <View style={styles.intro}>
             {/* WP50 fix-cyclus 8: Bewerk groep als klein potlood naast de titel. */}
-            <View style={styles.titleRow}>
-              <Text variant="title" accessibilityRole="header" style={styles.titleText}>
-                {group.name}
-              </Text>
-              {rights?.editGroup && <EditGroupIcon groupId={groupId} />}
-            </View>
+            <EditableTitle title={group.name} edit={editGroup} />
             {group.description ? <Text>{group.description}</Text> : null}
             <Text variant="meta" color="muted">
               Opgericht {displayYear(group)}
@@ -222,22 +222,6 @@ function GroupContent({ groupId }: { groupId: Id<"groups"> }) {
         </>
       )}
     </Screen>
-  );
-}
-
-// WP50 fix-cyclus 8 (Wouter): "Bewerk groep" als klein potlood naast de
-// titel, met hetzelfde label voor VoiceOver en een tikvlak van 44 pt.
-function EditGroupIcon({ groupId }: { groupId: Id<"groups"> }) {
-  const { colors } = useTheme();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel="Bewerk groep"
-      onPress={() => router.push(editGroupPath(groupId))}
-      style={({ pressed }) => [styles.editIcon, pressed && { opacity: 0.6 }]}
-    >
-      <Icon name="edit" size={24} color={colors.primary} />
-    </Pressable>
   );
 }
 
@@ -550,9 +534,6 @@ const styles = StyleSheet.create({
     paddingVertical: space.s,
   },
   text: { flex: 1, gap: space.xs },
-  titleRow: { flexDirection: "row", alignItems: "flex-start", gap: space.xs },
-  titleText: { flex: 1 },
-  editIcon: { width: size.touchMin, height: size.touchMin, alignItems: "center", justifyContent: "center" },
   // "Filmproject starten" (oprichter); leeg neemt geen ruimte.
   actions: { flexDirection: "row", flexWrap: "wrap", gap: space.s, paddingTop: space.s },
   sideActions: { flexDirection: "row", flexWrap: "wrap", gap: space.s, alignSelf: "flex-start" },
