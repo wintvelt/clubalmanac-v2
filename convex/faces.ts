@@ -1471,57 +1471,97 @@ export const rebuildClusterSummaries = internalMutation({
   },
 });
 
-/** Of de samenvattingen van één groep afwijken van een herberekening (A2, zonder klok). */
-async function summariesDiffer(ctx: { db: QueryCtx["db"] }, groupId: Id<"groups">): Promise<boolean> {
-  const rows = new Map(
-    (
-      await ctx.db
-        .query("clusterSummaries")
-        .withIndex("by_group_count", (q) => q.eq("groupId", groupId))
-        .collect()
-    ).map((r) => [r.cluster, r]),
-  );
-  for (const key of await clustersOfGroup(ctx.db, groupId)) {
-    const want = await computeSummary(ctx, groupId, key);
-    const row = rows.get(key);
-    if (!want ? row !== undefined : !row || !sameSummary(row, want)) return true;
-  }
-  return false;
+/** Of de samenvatting van één (groep, groepje) afwijkt van een herberekening (A2, zonder klok). */
+async function summaryDiffers(ctx: { db: QueryCtx["db"] }, groupId: Id<"groups">, cluster: string): Promise<boolean> {
+  const want = await computeSummary(ctx, groupId, cluster);
+  const row = await ctx.db
+    .query("clusterSummaries")
+    .withIndex("by_group_cluster", (q) => q.eq("groupId", groupId).eq("cluster", cluster))
+    .first();
+  return !want ? row !== null : !row || !sameSummary(row, want);
 }
 
 const CHECKS_KEPT = 14;
 const CHECK_STALE_MS = 48 * 60 * 60 * 1000;
+/** Fix-cyclus 2: zoveel groepjes vergelijkt de controle per aanroep. */
+export const CHECK_BATCH = 50;
+/** Fix-cyclus 2: een verschil telt pas als het er na zoveel tijd nog is. */
+const RECHECK_AFTER_MS = 5 * 60 * 1000;
 
 /**
- * WP53 §A6 (fix-cyclus 1): dagelijks (cron "faces summary check", 04:00 UTC)
- * per groep met de schakelaar aan de opgeslagen samenvattingen tegen een
- * herberekening. Eén groep per aanroep, dan opnieuw gepland met een cursor.
- * De uitkomst in `clusterSummaryChecks`; MON1 leest alleen die rij.
+ * WP53 §A6: dagelijks (cron "faces summary check", 04:00 UTC) per groep met
+ * de schakelaar aan de opgeslagen samenvattingen tegen een herberekening. De
+ * sleutels van een groep worden één keer opgebouwd; per aanroep hooguit
+ * CHECK_BATCH groepjes, dan opnieuw gepland. Een verschil wordt 5 minuten
+ * later nog eens bekeken (een geplande herberekening telt niet). De uitkomst
+ * in `clusterSummaryChecks`; MON1 leest alleen die rij.
  */
 export const checkClusterSummaries = internalMutation({
-  args: { checkId: v.optional(v.id("clusterSummaryChecks")), after: v.optional(v.string()) },
+  args: {
+    checkId: v.optional(v.id("clusterSummaryChecks")),
+    groupId: v.optional(v.id("groups")),
+    keys: v.optional(v.array(v.string())),
+    after: v.optional(v.string()),
+    recheck: v.optional(v.boolean()),
+  },
   returns: v.null(),
-  handler: async (ctx, { checkId, after }) => {
+  handler: async (ctx, { checkId, groupId, keys, after, recheck }) => {
     let id = checkId;
     if (id === undefined) {
-      id = await ctx.db.insert("clusterSummaryChecks", { startedAt: Date.now(), differing: [] });
+      id = await ctx.db.insert("clusterSummaryChecks", { startedAt: Date.now(), differing: [], suspects: [] });
       const all = await ctx.db.query("clusterSummaryChecks").withIndex("by_started").order("desc").collect();
       for (const old of all.slice(CHECKS_KEPT)) await ctx.db.delete(old._id);
     }
     const check = await ctx.db.get(id);
     if (!check) return null;
-    const groups = (await ctx.db.query("groups").collect())
+    const suspects = check.suspects ?? [];
+
+    // De tweede vergelijking: wat dan nog afwijkt, telt.
+    if (recheck) {
+      const differing = new Set<string>(check.differing);
+      for (const s of suspects) {
+        const gid = ctx.db.normalizeId("groups", s.groupId);
+        if (gid && (await summaryDiffers(ctx, gid, s.cluster))) differing.add(s.groupId);
+      }
+      await ctx.db.patch(id, { differing: [...differing], finishedAt: Date.now() });
+      return null;
+    }
+
+    // Een groep in stappen.
+    if (groupId !== undefined && keys !== undefined) {
+      const found = [...suspects];
+      for (const key of keys.slice(0, CHECK_BATCH)) {
+        if (await summaryDiffers(ctx, groupId, key)) found.push({ groupId, cluster: key });
+      }
+      if (found.length !== suspects.length) await ctx.db.patch(id, { suspects: found });
+      const rest = keys.slice(CHECK_BATCH);
+      await ctx.scheduler.runAfter(
+        0,
+        internal.faces.checkClusterSummaries,
+        rest.length > 0 ? { checkId: id, groupId, keys: rest, after } : { checkId: id, after: groupId },
+      );
+      return null;
+    }
+
+    // De volgende groep met de schakelaar aan.
+    const next = (await ctx.db.query("groups").collect())
       .filter((g) => g.faceRecognition === true && (after === undefined || g._id > after))
-      .sort((a, b) => (a._id < b._id ? -1 : a._id > b._id ? 1 : 0));
-    const next = groups[0];
-    if (!next) {
+      .sort((a, b) => (a._id < b._id ? -1 : a._id > b._id ? 1 : 0))[0];
+    if (next) {
+      const groupKeys = await clustersOfGroup(ctx.db, next._id);
+      await ctx.scheduler.runAfter(0, internal.faces.checkClusterSummaries, {
+        checkId: id,
+        groupId: next._id,
+        keys: groupKeys,
+        after,
+      });
+      return null;
+    }
+    if (suspects.length === 0) {
       await ctx.db.patch(id, { finishedAt: Date.now() });
       return null;
     }
-    if (await summariesDiffer(ctx, next._id)) {
-      await ctx.db.patch(id, { differing: [...check.differing, next._id] });
-    }
-    await ctx.scheduler.runAfter(0, internal.faces.checkClusterSummaries, { checkId: id, after: next._id });
+    await ctx.scheduler.runAfter(RECHECK_AFTER_MS, internal.faces.checkClusterSummaries, { checkId: id, recheck: true });
     return null;
   },
 });
@@ -1562,23 +1602,65 @@ export const assignCluster = mutation({
     for (const f of await openFacesInCluster(ctx, groupId, clusterId)) {
       if (!perPhoto.has(f.photoId)) perPhoto.set(f.photoId, f);
     }
-    let assigned = 0;
-    const cache: ReferenceCache = new Map();
-    // Besluit 15, A4 Groepjes 5: N foto's geven samen één nieuwe beoordeling.
-    const changes: ReferenceChanges = new Map();
+    // A6b (WP53 fix-cyclus 2): in deze mutation alleen per foto de beslissing
+    // van de oprichter met dat gezicht, en het gezicht uit het groepje (het lid
+    // staat er meteen op; de kaart verdwijnt meteen). Het herindelen (het
+    // oordeel van besluit 16, referenties, andere foto's, besluit 15) volgt
+    // gepland, in stukken van hooguit ASSIGN_STEP foto's.
+    const done: Id<"photos">[] = [];
     for (const [photoId, face] of perPhoto) {
       if ((await decisionOf(ctx, photoId, userId)).member) continue;
       const faces = await facesOfPhoto(ctx, photoId);
       if (faces.some((f) => f.userId === userId && f._id !== face._id)) continue;
-      const before = referencesOn(faces);
       await writeDecision(ctx, photoId, userId, "founder", true, face.box, { scope: groupId });
-      if (face.hasEmbedding !== true) await markForService(ctx, photoId);
-      const after = await classify(ctx, photoId, "reassess", [], cache);
-      if ((await ctx.db.get(face._id))?.userId === userId) assigned++;
+      // Meteen van het lid (onPhoto), uit het groepje; het oordeel van besluit
+      // 16 (`ref`) volgt in de geplande stap.
+      await ctx.db.patch(face._id, {
+        userId,
+        how: "founder",
+        cluster: undefined,
+        expiresAt: undefined,
+        open: undefined,
+      });
+      const e = await embeddingOf(ctx, face._id);
+      if (e?.open) await ctx.db.patch(e._id, { open: undefined });
+      done.push(photoId);
+    }
+    await touchClusters(ctx, [clusterId]);
+    for (let i = 0; i < done.length; i += ASSIGN_STEP) {
+      await ctx.scheduler.runAfter(0, internal.faces.classifyPhotos, { photoIds: done.slice(i, i + ASSIGN_STEP) });
+    }
+    return { assigned: done.length };
+  },
+});
+
+/** A6b: zoveel foto's deelt een geplande stap na `assignCluster` opnieuw in. */
+const ASSIGN_STEP = 10;
+
+/**
+ * A6b: deelt de foto's opnieuw in na `assignCluster` (de beslissingen staan
+ * er al). De referenties van een lid één keer per aanroep (cache); de
+ * nieuwe beoordelingen samen, per lid ontdubbeld.
+ */
+export const classifyPhotos = internalMutation({
+  args: { photoIds: v.array(v.id("photos")) },
+  returns: v.null(),
+  handler: async (ctx, { photoIds }) => {
+    const cache: ReferenceCache = new Map();
+    const changes: ReferenceChanges = new Map();
+    for (const photoId of photoIds) {
+      if (!(await ctx.db.get(photoId))) continue;
+      const faces = await facesOfPhoto(ctx, photoId);
+      const before = referencesOn(faces);
+      // Het gezicht dat assignCluster net gaf, heeft nog geen oordeel: nu beoordelen.
+      const fresh = faces.find(
+        (f) => f.userId !== undefined && isManual(f.how) && f.ref === undefined && f.hasEmbedding === true,
+      );
+      const after = await classify(ctx, photoId, "reassess", [], cache, fresh?._id);
       referenceChanges(before, after, changes);
     }
     await scheduleReferenceChanges(ctx, changes, undefined);
-    return { assigned };
+    return null;
   },
 });
 

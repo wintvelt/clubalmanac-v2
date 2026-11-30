@@ -692,6 +692,9 @@ export default defineSchema({
     startedAt: v.number(),
     finishedAt: v.optional(v.number()),
     differing: v.array(v.string()),
+    // Fix-cyclus 2: groepjes met een verschil bij de eerste vergelijking; ze
+    // tellen pas als afwijkend als het verschil 5 minuten later nog is.
+    suspects: v.optional(v.array(v.object({ groupId: v.string(), cluster: v.string() }))),
   }).index("by_started", ["startedAt"]),
 
   // Eén rij per run van de service. Geen verwijzing; ouder dan 14 dagen gaat
