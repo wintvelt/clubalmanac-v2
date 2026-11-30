@@ -58,7 +58,7 @@ Alles als gebruiker `macserver`, in een terminal (SSH of Scherm delen). Eerst de
 
 ## Prod naast dev
 
-Dezelfde image en hetzelfde startscript, met een tweede instellingenbestand en een tweede LaunchAgent. De runs van dev en prod delen de lock van het startscript: loopt de ene, dan slaat de andere één keer over en probeert het 15 minuten later opnieuw. Voorwaarde: de backend van WP43, WP52, WP53 en WP54 staat op prod.
+Dezelfde image en hetzelfde startscript, met een tweede instellingenbestand en een tweede LaunchAgent. De runs van dev en prod delen de lock van het startscript: loopt de ene, dan slaat de andere één keer over en probeert het 15 minuten later opnieuw. Voorwaarde: de backend van WP43, WP52, WP53, WP54 en WP55 staat op prod.
 
 1. Maak het geheim, zet het op prod en in het bestand op de host. Het geheim komt niet in beeld:
    ```sh

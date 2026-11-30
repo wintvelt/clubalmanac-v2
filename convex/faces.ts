@@ -19,13 +19,14 @@ import { hasCompleteFormats, photoView } from "./lib/formatSet";
 import { photo as photoShape, pick, publicProfile, publicProfileFields } from "./lib/shapes";
 import { avatarFieldsOf } from "./lib/profilePhoto";
 import { constantTimeEqual } from "./lib/constantTime";
-import { FULL, HALF, spent } from "./lib/budget";
+import { Budget, FULL, HALF, spent } from "./lib/budget";
 import { dropEmbedding, faceOrientation, wipeFacesOfUser } from "./lib/faceCascade";
 import {
   CLUSTERS_FROM_START,
   clustersOfGroup,
   computeSummary,
   sameSummary,
+  touchCluster,
   touchClusters,
   touchPhoto,
   writeSummary,
@@ -1485,6 +1486,9 @@ export const clusterCount = query({
 const COUNT_LIMIT = 99;
 
 const REBUILD_BATCH = 100;
+/** WP55: geschatte index-reads per publicatie bij het opbouwen van de sleutels, en per samenvatting. */
+const PER_PUBLICATION = 2;
+const PER_SUMMARY = 20;
 
 /**
  * WP53 §A5: herberekent alle samenvattingen van één groep, of (zonder
@@ -1509,7 +1513,8 @@ export const rebuildClusterSummaries = internalMutation({
     }
     let keys = clusters;
     if (keys === undefined) {
-      const step = await clustersOfGroup(ctx.db, groupId, scan ?? CLUSTERS_FROM_START, () => spent(ctx, FULL));
+      const budget = new Budget(ctx, FULL);
+      const step = await clustersOfGroup(ctx.db, groupId, scan ?? CLUSTERS_FROM_START, () => budget.used(PER_PUBLICATION));
       const all = [...new Set([...(found ?? []), ...step.keys])];
       if (step.next !== null) {
         await ctx.scheduler.runAfter(0, internal.faces.rebuildClusterSummaries, { groupId, scan: step.next, found: all });
@@ -1518,11 +1523,12 @@ export const rebuildClusterSummaries = internalMutation({
       keys = all;
     }
     // Hooguit REBUILD_BATCH per stap, en minder als het budget eerder op is (minstens één).
+    const budget = new Budget(ctx, FULL);
     let done = 0;
     while (done < keys.length && done < REBUILD_BATCH) {
       await writeSummary(ctx, groupId, keys[done]!);
       done++;
-      if (await spent(ctx, FULL)) break;
+      if (await budget.used(PER_SUMMARY)) break;
     }
     if (keys.length > done) {
       await ctx.scheduler.runAfter(0, internal.faces.rebuildClusterSummaries, {
@@ -1601,7 +1607,8 @@ export const checkClusterSummaries = internalMutation({
 
     // De sleutels van een groep opbouwen, in stappen (WP55 §A6).
     if (groupId !== undefined && scan !== undefined) {
-      const step = await clustersOfGroup(ctx.db, groupId, scan, () => spent(ctx, HALF));
+      const budget = new Budget(ctx, HALF);
+      const step = await clustersOfGroup(ctx.db, groupId, scan, () => budget.used(PER_PUBLICATION));
       const all = [...new Set([...(keys ?? []), ...step.keys])];
       await ctx.scheduler.runAfter(0, internal.faces.checkClusterSummaries, {
         checkId: id,
@@ -1914,28 +1921,34 @@ type SweepCursor = { phase: "groups" | "loose"; groupId?: Id<"groups">; after: n
  * de schakelaar aan leest hij niet. Geeft per foto het tijdstip sinds wanneer
  * hij buiten elke groep met de schakelaar aan kan staan.
  *
- * WP55 §A4, §A5: in stappen. Na elke foto vraagt hij `full()`; is dat waar,
- * dan stopt hij en geeft hij een cursor terug (minstens één foto per stap).
- * Een foto in meer groepen die uit staan, komt één keer aan de beurt: via
- * zijn eerste publicatie in de eerste van die groepen. Zo telt de controle
- * hem ook over stappen heen niet dubbel.
+ * WP55 §A4, §A5: in stappen. Na elke foto geeft hij `full()` een schatting
+ * van de index-reads voor die foto (met wat `visit` opgeeft); is het
+ * antwoord waar, dan stopt hij en geeft hij een cursor terug (minstens één
+ * foto per stap). Een foto in meer groepen die uit staan, komt één keer aan
+ * de beurt: via zijn eerste publicatie in de eerste van die groepen. Zo telt
+ * de controle hem ook over stappen heen niet dubbel.
  */
 async function photosOutsideSwitch(
   ctx: { db: QueryCtx["db"] },
   start: SweepCursor | null,
-  full: () => Promise<boolean>,
-  visit: (photoId: Id<"photos">, since: number, faces: Doc<"faces">[]) => Promise<void>,
+  full: (reads: number) => Promise<boolean>,
+  visit: (photoId: Id<"photos">, since: number, faces: Doc<"faces">[]) => Promise<number>,
 ): Promise<SweepCursor | null> {
   const db = ctx.db;
   const groups = new Map<Id<"groups">, Doc<"groups"> | null>();
+  let reads = 0;
   const groupOf = async (groupId: Id<"groups">): Promise<Doc<"groups"> | null> => {
-    if (!groups.has(groupId)) groups.set(groupId, await db.get(groupId));
+    if (!groups.has(groupId)) {
+      reads++;
+      groups.set(groupId, await db.get(groupId));
+    }
     return groups.get(groupId)!;
   };
   /** `via`: de publicatie waarlangs hij de foto vond; zonder: een foto in geen groep. */
   const handle = async (photoId: Id<"photos">, via: Doc<"albumPhotos"> | null): Promise<void> => {
     let since = 0;
     let first: Doc<"albumPhotos"> | null = null;
+    reads++;
     for (const ap of await db
       .query("albumPhotos")
       .withIndex("by_photo", (q) => q.eq("photoId", photoId))
@@ -1949,22 +1962,31 @@ async function photosOutsideSwitch(
       }
     }
     if (via !== null && first !== null && first._id !== via._id) return; // komt via een andere publicatie
+    reads++;
     const faces = await db
       .query("faces")
       .withIndex("by_photo", (q) => q.eq("photoId", photoId))
       .collect();
-    await visit(photoId, since, faces);
+    reads += await visit(photoId, since, faces);
+  };
+  /** Na een foto: de reads sinds de vorige foto aan `full` geven. */
+  const done = async (): Promise<boolean> => {
+    const n = reads;
+    reads = 0;
+    return await full(n);
   };
 
   if (!start || start.phase === "groups") {
     const off = (await db.query("groups").collect())
       .filter((g) => g.faceRecognition !== true)
       .sort((a, b) => (a._id < b._id ? -1 : a._id > b._id ? 1 : 0));
+    reads++;
     for (const g of off) {
       groups.set(g._id, g);
       if (start?.groupId && g._id < start.groupId) continue;
       let after = start?.groupId === g._id ? start.after : -1;
       for (;;) {
+        reads++;
         const aps = await db
           .query("albumPhotos")
           .withIndex("by_group", (q) => q.eq("groupId", g._id).gt("_creationTime", after))
@@ -1973,7 +1995,7 @@ async function photosOutsideSwitch(
         for (const ap of aps) {
           await handle(ap.photoId, ap);
           after = ap._creationTime;
-          if (await full()) return { phase: "groups", groupId: g._id, after };
+          if (await done()) return { phase: "groups", groupId: g._id, after };
         }
       }
     }
@@ -1983,6 +2005,7 @@ async function photosOutsideSwitch(
   // Foto's in geen groep: alleen die zonder publicatie lezen hun gezichten.
   let after = start?.phase === "loose" ? start.after : -1;
   for (;;) {
+    reads++;
     const photos = await db
       .query("photos")
       .withIndex("by_creation_time", (q) => q.gt("_creationTime", after))
@@ -1990,12 +2013,13 @@ async function photosOutsideSwitch(
     if (photos.length === 0) break;
     for (const p of photos) {
       after = p._creationTime;
+      reads++;
       const published = await db
         .query("albumPhotos")
         .withIndex("by_photo", (q) => q.eq("photoId", p._id))
         .first();
       if (!published) await handle(p._id, null);
-      if (await full()) return { phase: "loose", after };
+      if (await done()) return { phase: "loose", after };
     }
   }
   return null;
@@ -2008,6 +2032,29 @@ const sweepCursor = v.object({
 });
 
 /**
+ * Het vangnet leest foto's tot dit punt, zodat er tot HALF ruimte blijft om
+ * de geraakte groepjes één keer te herberekenen.
+ */
+const SWEEP_SCAN: { databaseQueries: number; documentsRead: number; bytesRead: number } = {
+  databaseQueries: 900,
+  documentsRead: 7000,
+  bytesRead: 3 * 1024 * 1024,
+};
+
+/**
+ * Herberekent de groepjes (WP53) tot het budget op is, minstens één; geeft
+ * wat overblijft. Een groepje kan groot zijn, dus na elk groepje kijkt hij
+ * naar de metrics.
+ */
+async function touchWithin(ctx: MutationCtx, clusters: string[], budget: Budget): Promise<string[]> {
+  for (let i = 0; i < clusters.length; i++) {
+    await touchCluster(ctx, clusters[i]!);
+    if (i + 1 < clusters.length && (await budget.now())) return clusters.slice(i + 1);
+  }
+  return [];
+}
+
+/**
  * FG3 (besluit 20, vangnet): dagelijks (cron "faces switch sweep"). Wist de
  * kenmerken van automatisch toegewezen gezichten en gezichten in een groepje
  * op foto's in geen groep met de schakelaar aan (FG1 bleef hangen, of data van
@@ -2017,20 +2064,48 @@ const sweepCursor = v.object({
  * WP55 §A4: in stappen. Het budget telt elke read (publicaties, groepen,
  * foto's zonder gezichten, het herberekenen van de groepjes); een stap
  * blijft onder de helft van de grenzen en leest hooguit SWEEP_BATCH
- * gezichten, en plant dan zichzelf opnieuw met een cursor.
+ * gezichten, en plant dan zichzelf opnieuw met een cursor. De groepjes die
+ * een stap raakt, herberekent hij één keer aan het eind van de stap; wat
+ * niet meer past, gaat mee naar de volgende stap (`touch`). `scanned`: alle
+ * foto's zijn langs geweest, alleen de groepjes nog.
  */
 export const sweepSwitchedOff = internalMutation({
-  args: { cursor: v.optional(sweepCursor) },
+  args: {
+    cursor: v.optional(sweepCursor),
+    touch: v.optional(v.array(v.string())),
+    scanned: v.optional(v.boolean()),
+  },
   returns: v.null(),
-  handler: async (ctx, { cursor }) => {
+  handler: async (ctx, { cursor, touch, scanned }) => {
+    const budget = new Budget(ctx, HALF);
+    const again = async (next: SweepCursor | null, rest: string[]): Promise<null> => {
+      if (next || rest.length > 0) {
+        await ctx.scheduler.runAfter(0, internal.faces.sweepSwitchedOff, {
+          ...(next ? { cursor: next } : {}),
+          ...(rest.length > 0 ? { touch: rest } : {}),
+          ...(next ? {} : { scanned: true }),
+        });
+      }
+      return null;
+    };
+    // Eerst wat de vorige stap niet meer herberekende.
+    if (touch && touch.length > 0) {
+      const rest = await touchWithin(ctx, touch, budget);
+      if (rest.length > 0 || scanned) return await again(scanned ? null : (cursor ?? null), rest);
+      if (await budget.now()) return await again(cursor ?? null, []);
+    } else if (scanned) {
+      return null;
+    }
+    const scan = new Budget(ctx, SWEEP_SCAN);
     let read = 0;
+    const touched = new Set<string>();
     const next = await photosOutsideSwitch(
       ctx,
       cursor ?? null,
-      async () => read >= SWEEP_BATCH || (await spent(ctx, HALF)),
+      async (reads) => read >= SWEEP_BATCH || (await scan.used(reads)),
       async (_photoId, _since, faces) => {
         read += faces.length;
-        const touched = new Set<string>();
+        let reads = 0;
         for (const f of faces) {
           if (!sweepable(f)) continue;
           if (f.cluster !== undefined) touched.add(f.cluster);
@@ -2042,13 +2117,14 @@ export const sweepSwitchedOff = internalMutation({
             open: undefined,
             ...(f.how === "auto" ? { userId: undefined, how: undefined } : {}),
           });
+          reads += 2;
         }
-        // WP53, per foto: zo telt het herberekenen mee in het budget van de stap.
-        await touchClusters(ctx, touched);
+        return reads;
       },
     );
-    if (next) await ctx.scheduler.runAfter(0, internal.faces.sweepSwitchedOff, { cursor: next });
-    return null;
+    // WP53: de geraakte groepjes één keer, binnen het budget van de stap.
+    const rest = touched.size > 0 && !(await budget.now()) ? await touchWithin(ctx, [...touched], budget) : [...touched];
+    return await again(next, rest);
   },
 });
 
@@ -2081,15 +2157,17 @@ export const checkSwitchedOff = internalMutation({
     const check = await ctx.db.get(checkId);
     if (!check || check.finishedAt !== undefined) return null;
     const now = Date.now();
+    const budget = new Budget(ctx, HALF);
     let stuck = 0;
     const next = await photosOutsideSwitch(
       ctx,
       cursor ?? null,
-      async () => await spent(ctx, HALF),
+      async (reads) => await budget.used(reads),
       async (_photoId, since, faces) => {
         for (const f of faces) {
           if (sweepable(f) && now - Math.max(since, f._creationTime) > SWITCH_STUCK_MS) stuck++;
         }
+        return 0;
       },
     );
     await ctx.db.patch(checkId, { count: check.count + stuck, ...(next ? {} : { finishedAt: Date.now() }) });
@@ -2166,6 +2244,19 @@ async function isLive(ctx: QueryCtx, key: string, cache: Map<string, boolean>): 
   return cache.get(key)!;
 }
 
+/** Of er een run loopt (zoals `startRun` het ziet); schrijft niets. */
+function isBusy(latest: Doc<"faceRuns"> | null, now: number): boolean {
+  return latest !== null && latest.endedAt === undefined && now - latest.lastSeenAt <= RUN_IDLE_MS;
+}
+
+/** Voor `facesRunsRoute`: loopt er een run? Dan 409 zonder eerst werk te zoeken. */
+export const runBusy = internalQuery({
+  args: {},
+  returns: v.boolean(),
+  handler: async (ctx) =>
+    isBusy(await ctx.db.query("faceRuns").withIndex("by_started").order("desc").first(), Date.now()),
+});
+
 /**
  * Besluit 17 (WP55 §A3): `workAtStart` komt van `workAhead`, dat de route in
  * stappen laat lopen vóór deze mutation. Hier alleen: één run, of `busy`.
@@ -2176,10 +2267,8 @@ export const startRun = internalMutation({
   handler: async (ctx, { workAtStart }) => {
     const now = Date.now();
     const latest = await ctx.db.query("faceRuns").withIndex("by_started").order("desc").first();
-    if (latest && latest.endedAt === undefined) {
-      if (now - latest.lastSeenAt <= RUN_IDLE_MS) return { busy: true as const };
-      await ctx.db.patch(latest._id, { endedAt: now });
-    }
+    if (isBusy(latest, now)) return { busy: true as const };
+    if (latest && latest.endedAt === undefined) await ctx.db.patch(latest._id, { endedAt: now });
     const seq = (latest?.seq ?? 0) + 1;
     const key = `r${seq.toString(36)}${now.toString(36)}${Math.random().toString(36).slice(2, 12)}`;
     await ctx.db.insert("faceRuns", {
@@ -2215,6 +2304,8 @@ type WorkCursor = Infer<typeof workCursor>;
 type Claimable = { photoId: Id<"photos">; orientation: number };
 
 const WORK_PAGE = 50;
+/** WP55: geschatte index-reads per rij bij werk zoeken (foto, formaten, publicaties, groep, run). */
+const PER_ROW = 6;
 const TODO_START: WorkCursor = { phase: "todo", after: -1 };
 
 /** Of de foto in een album van een groep met de schakelaar aan staat (besluit 20); groepen één keer gelezen. */
@@ -2309,6 +2400,7 @@ async function seekWork(
   const out: Claimable[] = [];
   const live = new Map<string, boolean>();
   const groups = new Map<Id<"groups">, boolean>();
+  const budget = new Budget(ctx, FULL);
   const skip = async (scan: Doc<"faceScans">): Promise<void> => {
     if (scan.todo && writer) await writer.db.patch(scan._id, { todo: false });
   };
@@ -2360,7 +2452,7 @@ async function seekWork(
       for (const photo of page) {
         cursor = { phase: "new", after: photo._creationTime };
         if (await isNewWork(photo)) out.push({ photoId: photo._id, orientation: orientationOf(photo) });
-        if (out.length >= limit || (await spent(ctx, FULL))) return { photos: out, next: cursor };
+        if (out.length >= limit || (await budget.used(PER_ROW))) return { photos: out, next: cursor };
       }
       continue;
     }
@@ -2377,7 +2469,7 @@ async function seekWork(
       for (const scan of page) {
         cursor = { phase: "todo", after: scan.photoCreatedAt };
         await consider(scan);
-        if (out.length >= limit || (await spent(ctx, FULL))) return { photos: out, next: cursor };
+        if (out.length >= limit || (await budget.used(PER_ROW))) return { photos: out, next: cursor };
       }
       continue;
     }
@@ -2387,7 +2479,7 @@ async function seekWork(
       cursor = { phase: "model", after: scan._creationTime, model: scan.model };
       // Een open rij kwam al aan de beurt in de fase `todo`.
       if (!scan.todo) await consider(scan);
-      if (out.length >= limit || (await spent(ctx, FULL))) return { photos: out, next: cursor };
+      if (out.length >= limit || (await budget.used(PER_ROW))) return { photos: out, next: cursor };
     }
   }
 }
@@ -2689,6 +2781,9 @@ export async function facesRunsRoute(ctx: ActionCtx, request: Request): Promise<
   if (!hasAccess(request)) return refused();
   const body = await readJson(request);
   if (!body.ok) return body.response;
+  // Loopt er al een run, dan meteen 409, zonder werk te zoeken. `startRun`
+  // kijkt daarna nog eens in dezelfde transactie als het begin.
+  if (await ctx.runQuery(internal.faces.runBusy, {})) return Response.json({ error: "busy" }, { status: 409 });
   // Besluit 17 (WP55 §A3): in stappen kijken of er werk is, ook achter duizenden foto's.
   let workAtStart = false;
   let cursor: WorkCursor | undefined;

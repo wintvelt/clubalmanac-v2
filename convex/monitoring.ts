@@ -7,7 +7,7 @@ import { getWebmasterEmails } from "./lib/auth";
 import { INFO_SENDER, sendMailjetMessage } from "./lib/mailjet";
 import { ACCOUNT_DELETION_REPORT_AFTER_MS } from "./lib/constants";
 import { faceDriftLines } from "./faces";
-import { HALF, spent } from "./lib/budget";
+import { Budget, HALF } from "./lib/budget";
 import {
   monitorDriftAlertTemplate,
   monitorHeartbeatTemplate,
@@ -484,11 +484,15 @@ const REFERENCE_TABLES: { table: TableNames; fks: { field: string; required: boo
 export const checkReferences = internalMutation({
   args: {
     checkId: v.optional(v.id("referenceChecks")),
-    table: v.optional(v.number()),
+    // Fix-cyclus: de cursor op naam. `table` is de tabel die bezig is, `done`
+    // de tabellen die klaar zijn; zo slaat een deploy halverwege (een tabel
+    // erbij, eraf of verschoven in de lijst) niets over en doet hij niets dubbel.
+    table: v.optional(v.string()),
     after: v.optional(v.number()),
+    done: v.optional(v.array(v.string())),
   },
   returns: v.null(),
-  handler: async (ctx, { checkId, table, after }) => {
+  handler: async (ctx, { checkId, table, after, done }) => {
     if (checkId === undefined) {
       const id = await ctx.db.insert("referenceChecks", { startedAt: Date.now(), lines: [], total: 0 });
       const all = await ctx.db.query("referenceChecks").withIndex("by_started").order("desc").collect();
@@ -508,39 +512,53 @@ export const checkReferences = internalMutation({
       }
       return found;
     };
+    const budget = new Budget(ctx, HALF);
+    const finished = new Set<string>(done ?? []);
     const found: string[] = [];
-    let index = table ?? 0;
-    let cursor = after ?? -1;
+    // De tabel die bezig was, als hij nog in de lijst staat; anders de eerste die niet klaar is.
+    let current = REFERENCE_TABLES.find((r) => r.table === table && !finished.has(r.table));
+    let cursor = current ? (after ?? -1) : -1;
+    current ??= REFERENCE_TABLES.find((r) => !finished.has(r.table));
     let more = false;
-    walk: while (index < REFERENCE_TABLES.length) {
-      const { table: name, fks } = REFERENCE_TABLES[index]!;
+    walk: while (current) {
+      const { table: name, fks } = current;
       const from = cursor;
       const page = await ctx.db
         .query(name)
         .withIndex("by_creation_time", (q) => q.gt("_creationTime", from))
         .take(REFERENCE_PAGE);
       if (page.length === 0) {
-        index++;
+        finished.add(name);
+        current = REFERENCE_TABLES.find((r) => !finished.has(r.table));
         cursor = -1;
         continue;
       }
+      // Een index-read voor de pagina, en hooguit één `get` per verwijzing.
+      let reads = 1;
       for (const doc of page) {
         for (const fk of fks) {
           const line = await referenceLineOf(name, doc, fk, exists);
           if (line) found.push(line);
         }
+        reads += fks.length;
         cursor = doc._creationTime;
-        if (await spent(ctx, HALF)) {
+        if (await budget.used(reads)) {
           more = true;
           break walk;
         }
+        reads = 0;
       }
     }
     const lines = [...check.lines, ...found].slice(0, REFERENCE_LINES_KEPT);
     const total = check.total + found.length;
-    if (more) {
+    if (more && current) {
       await ctx.db.patch(checkId, { lines, total });
-      await ctx.scheduler.runAfter(0, internal.monitoring.checkReferences, { checkId, table: index, after: cursor });
+      await ctx.scheduler.runAfter(0, internal.monitoring.checkReferences, {
+        checkId,
+        table: current.table,
+        after: cursor,
+        done: [...finished],
+      });
       return null;
     }
     await ctx.db.patch(checkId, { lines, total, finishedAt: Date.now() });
