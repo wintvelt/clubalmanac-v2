@@ -93,7 +93,7 @@ Het is waarschijnlijk dat MON1 en het vangnet op prod elke nacht falen sinds de 
 3. **De controle: een eigen tabel volgens het patroon van `clusterSummaryChecks`, met een eigen cron.**
    - Niet in dezelfde tabel als WP53: de inhoud verschilt (een aantal tegenover een lijst groepen), en MON1 neemt van WP53 de laatste afgeronde rij als controle van de samenvatting.
    - Niet in het vangnet: het vangnet wist wat het vindt. Een gecombineerde ronde zou melden wat net is opgeruimd, niet wat blijft hangen. En als het vangnet faalt, verdwijnt dan ook zijn eigen alarm.
-4. **Ruimte onder de grenzen.** Het vangnet en de controle blijven per stap onder de helft van de grenzen voor index-reads (2048) en documenten (16.000). Op prod liep het vangnet in een time-out ("too many system operations"), nog voordat het de leesgrens haalde. Voor claim en het begin van een run gelden de volle grenzen; die faalden op de leesgrens.
+4. **Ruimte onder de grenzen.** Het vangnet en de controle blijven per stap onder de helft van de grenzen voor index-reads (2048), documenten (16.000) en gelezen bytes (8 MiB). Op prod liep het vangnet in een time-out ("too many system operations"), nog voordat het de leesgrens haalde. Voor claim en het begin van een run gelden de volle grenzen; die faalden op de leesgrens.
 
 ### A3. Claimen en het begin van een run (invariant 1, 2)
 
@@ -155,16 +155,10 @@ Functies in `convex/faces.ts` die een hele tabel, alle foto's of alle foto's van
 
 ### A7. Risico's voor regie (buiten de scope van dit WP)
 
-1. **De FK-controle van MON1 leest de tabellen van gezichten helemaal, en haalt de gate niet.** Gemeten in de prod-achtige wereld, als documenten voor de rest van MON1 (de grens is 32.000):
-   - nu: 27.949 (87%);
-   - na gate-stap 2 (een rij in `faceScans` per foto): 31.629 (99%);
-   - na Blob bibliotheek met 3000 gezichten met kenmerken: 48.129 (150%), plus 13,7 MB gelezen van de 16 MiB.
-
-   MON1 faalt dus vrijwel zeker in de nacht van gate-punt 2, en zeker na stap 5. Dat komt niet door `faceDriftLines` maar door `MONITORED_FKS` (`faceScans`, `faces` twee keer en `faceEmbeddings`). De rest van MON1 zit nu al boven 75%, dus een vervolg-WP is nodig. Besluit nodig vóór de gate: neemt WP55 de FK-controle van de gezichtstabellen mee (in stappen, zoals §A5), of komt er eerst een apart WP?
+1. **De FK-controle van MON1.** Opgelost door besluit B1 (§B1 hieronder).
 2. **`photosOf` per lid.** In convex-test lukt het bij 250 foto's van één lid, bij 400 niet. Op prod gaat het om het scherm "Foto's van …" na een volledige ronde over Blob bibliotheek. Vervolg-WP, met paginering in de app.
 3. **`clusters`** (§A6): weghalen als vervolg.
 4. **`switchedOn`**: het zeldzame pad leest alle geplande functies.
-5. **Runbook.** De branch `wp55` mist §Prod naast dev (PR #99 staat op `main`). Regie voegt `main` samen vóór B.
 
 ### A8. Wat B bouwt
 
@@ -193,3 +187,62 @@ Functies in `convex/faces.ts` die een hele tabel, alle foto's of alle foto's van
 ## Besluit na A (Wouter, 2026-11-30)
 
 - **B1. De hele controle van de verwijzingen in MON1 in stappen, in dit WP.** Uit §A1: deze controle (`MONITORED_FKS` in `convex/monitoring.ts`) leest op prod nu al ±27.100 van de 32.000 documenten, en na een ronde over Blob bibliotheek ±48.000. De controle gaat in stappen, met een uitkomst-rij, net als de controle van §A5. MON1 leest alleen die rij en meldt het als de controle niet liep. De regels die MON1 meldt, blijven dezelfde. Dit geldt voor alle tabellen in de lijst, niet alleen die van de gezichten. Daarmee valt het vervolg-WP voor de rest van MON1 weg.
+
+### B1 uitgewerkt (A, 2026-11-30)
+
+**Gemeten.** In een wereld van 2× prod na een volledige ronde over Blob bibliotheek (4000 foto's met elk hun eigen drie objecten in storage, een rij in `faceScans` per foto, ±5800 gezichten met kenmerken):
+- de controle van de verwijzingen leest ±86.000 documenten;
+- de rest van MON1 leest 16.007 documenten (50% van de grens), doet 6 index-reads en leest 2,8 MB.
+
+Zonder die controle past MON1 dus ruim, en een vervolg-WP is niet nodig.
+
+**Keuze van A: `integrityReport` blijft de volledige controle in één keer.**
+- MON1 (`integrityCheck`) leest de uitkomst.
+- `integrityReport` is de query van `verify` (WP12). Die draait als script en kan niet wachten op geplande stappen. Sinds T0 draait hij alleen nog op dev of bij een migratie.
+- Bij prod-omvang haalt `integrityReport` de grenzen dus niet meer. Dat komt in het runbook.
+- Beide gebruiken één definitie van de regel per rij, en `MONITORED_FKS` blijft de enige lijst (WP12).
+
+**Invarianten.**
+1. **Dezelfde regels.** Elke regel blijft `<tabel>/<id>: <veld> dangling` of `<tabel>/<id>: <veld> ontbreekt`, voor elke regel in `MONITORED_FKS`. Een optioneel veld dat leeg is, telt niet.
+2. **Geen blinde vlek.** Elke rij van elke tabel komt één keer per controle aan de beurt, ook de laatste rijen van een grote tabel. Een rij die erbij komt nadat de controle hem voorbij is, komt de volgende dag aan de beurt.
+3. **In stappen.** Elke stap blijft onder de helft van de grenzen: 2048 index-reads, 16.000 documenten en 8 MiB. Bij 2× prod zijn dat dus meerdere stappen.
+4. **Geen vals alarm tussen stappen.** Een rij en de rij waarnaar hij verwijst, worden in dezelfde stap gelezen. Een cascade die beide weghaalt, geeft dus geen regel. Een cascade in stappen kan, net als nu, even een losse verwijzing laten zien.
+5. **Alleen lezen.** De controle schrijft alleen zijn eigen rijen.
+6. **De uitkomst.**
+   - Een rij per controle: begonnen, afgerond, de regels (hooguit 1000) en het totaal. Hooguit de laatste 14 rijen blijven, zonder verwijzing (dus niet in `MONITORED_FKS`).
+   - MON1 meldt de regels van de laatste afgeronde controle.
+   - Zijn er meer dan 1000, dan komt er één regel bij met `verwijzingen` en het aantal dat niet getoond is.
+7. **Liep niet.**
+   - Is er een controle begonnen meer dan 48 uur geleden, en is er sinds 48 uur geen afgerond? Dan komt er één regel met `verwijzingen`, `controle`, `liep niet` en `monitoring:checkReferences`. In die regel staan geen `gezicht`, `groepjes` of `schakelaar`.
+   - Nooit begonnen: geen regel. Zo melden de bestaande tests van MON1, waarin de cron nooit liep, geen drift.
+   - Een controle die bij zijn eerste stap vastloopt, telt wel als begonnen. Het begin vastleggen mag dus niet afhangen van de hoeveelheid data.
+8. **De cron.**
+   - Naam en functie: `"references check"`, die `internal.monitoring.checkReferences({})` aanroept.
+   - Dagelijks na de opruimronde van 03:30 en vóór MON1 om 04:30; voorstel 03:45.
+   - Is de controle om 04:30 nog niet klaar, dan geldt de vorige afgeronde.
+9. **MON1 zelf blijft onder 75% van de grenzen**, ook bij 2× prod na een volledige ronde over Blob bibliotheek.
+10. **De mail.** De signatuur en het ontdubbelen blijven zoals ze zijn; de regels veranderen alleen als er een nieuwe controle klaar is.
+
+**B bouwt:**
+- `checkReferences`, de tabel van de uitkomst, de cron, en de regels in `collectDriftLines` voor MON1;
+- `integrityReport` zoals hierboven;
+- in het runbook (`external-services.md` en het WP10-deel van `docs/runbooks`):
+  - de cron;
+  - met de hand draaien: `npx convex run monitoring:checkReferences '{}'`, met `--prod` voor prod;
+  - wat te doen bij "liep niet";
+  - de grens van `verify` bij prod-omvang.
+
+**Tests:**
+- `tests/monitoring/referencesCheck.test.ts`:
+  - de cron;
+  - dezelfde regels als `integrityReport`;
+  - MON1 vóór de controle zonder regels over losse verwijzingen;
+  - de controle schrijft niets;
+  - 1200 losse verwijzingen;
+  - liep niet: nooit begonnen, afgerond (47 en 49 uur), en vastgelopen na de eerste stap;
+  - op 2× prod na Blob: losse verwijzingen aan het eind van grote tabellen, onder de helft van de grenzen;
+  - MON1 onder 75% en schoon.
+- Aangepast, met dezelfde verwachting:
+  - `tests/monitoring/integrity.test.ts`: de twee tests over losse verwijzingen draaien eerst de controle;
+  - `tests/crons/registration.test.ts`: veertien crons.
+- Hulp in `tests/faces/_scale.ts`.
