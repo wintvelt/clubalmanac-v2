@@ -162,6 +162,8 @@ npx convex export --prod --include-file-storage --path ./backups/wp31-prod-t0.zi
 - [ ] `formaten` eindigt met exitcode 0: geen foto zonder formaten (behalve afgetekende), niets mislukt. Zie §Formaten (WP25) hieronder.
 - [ ] `verify` is groen: rij-aantallen kloppen, geen dangling storage-verwijzingen, geen storage-orphans, integriteitsscan leeg (dus ook geen `formaten ontbreken`), en het aantal groepen en albums met een cover klopt met de bron.
 
+  De integriteitsscan van `verify` controleert de verwijzingen in één keer (WP55 B1). Bij de omvang van prod na een ronde gezichtsherkenning haalt hij de grenzen van Convex niet meer ("Too many reads"). MON1 gebruikt daar de controle in stappen (`monitoring:checkReferences`, zie external-services bij WP10).
+
   De covers (WP12b) vergelijkt `verify` met `dynamo-extract.json`, niet met `convex-records.json`: het gat zat in de transform, en dan waren records en deployment het met elkaar eens. Verwacht: elke geladen groep of elk geladen album met een cover in de bron waarvan de foto ook geladen wordt. Zonder extract is `verify` niet groen. Een cover die niet in een album van de groep staat, komt wel mee; de transform meldt hem als waarschuwing (zie §Bekende meldingen).
 
   `verify` vergelijkt met de tellingen die de **transform** heeft vastgelegd, niet met een herberekening uit de storage-map. Dat betekent dat een run met `--accept-missing-files` per definitie níet groen is: het verlies is verklaarbaar, maar verklaarbaar is niet goedgekeurd. Lees dan de bevinding, controleer dat het verschil exact de geaccepteerde bestanden betreft, en teken er bewust voor af.

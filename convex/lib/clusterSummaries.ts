@@ -187,32 +187,52 @@ export async function removeSummariesOfGroup(ctx: MutationCtx, groupId: Id<"grou
   for (const r of rows) await ctx.db.delete(r._id);
 }
 
+/** WP55: het begin van `clustersOfGroup`; een cursor is daarna de `_creationTime` van een publicatie. */
+export const CLUSTERS_FROM_START = -1;
+
 /**
  * De groepjes met een open gezicht op een foto van de groep, plus de groepjes
- * die nu een rij hebben (voor de opbouw en MON1).
+ * die nu een rij hebben (voor de opbouw en de controle).
+ *
+ * WP55 §A6: in stappen over de publicaties van de groep, vanaf `from`
+ * (`CLUSTERS_FROM_START`: ook de groepjes met een rij). Na elke publicatie
+ * vraagt hij `full()`; dan geeft hij wat hij vond en een cursor (`next`), of
+ * `next` null als hij klaar is. Dezelfde sleutel kan in meer stappen terugkomen.
  */
-export async function clustersOfGroup(db: Db, groupId: Id<"groups">): Promise<string[]> {
+export async function clustersOfGroup(
+  db: Db,
+  groupId: Id<"groups">,
+  from: number,
+  full: () => Promise<boolean>,
+): Promise<{ keys: string[]; next: number | null }> {
   const keys = new Set<string>();
-  for (const r of await db
-    .query("clusterSummaries")
-    .withIndex("by_group_count", (q) => q.eq("groupId", groupId))
-    .collect()) {
-    keys.add(r.cluster);
-  }
-  const photos = new Set<Id<"photos">>();
-  for (const ap of await db
-    .query("albumPhotos")
-    .withIndex("by_group", (q) => q.eq("groupId", groupId))
-    .collect()) {
-    photos.add(ap.photoId);
-  }
-  for (const photoId of photos) {
-    for (const f of await db
-      .query("faces")
-      .withIndex("by_photo", (q) => q.eq("photoId", photoId))
+  if (from === CLUSTERS_FROM_START) {
+    for (const r of await db
+      .query("clusterSummaries")
+      .withIndex("by_group_count", (q) => q.eq("groupId", groupId))
       .collect()) {
-      if (isOpen(f)) keys.add(f.cluster!);
+      keys.add(r.cluster);
     }
   }
-  return [...keys];
+  const seen = new Set<Id<"photos">>();
+  let after = from;
+  for (;;) {
+    const aps = await db
+      .query("albumPhotos")
+      .withIndex("by_group", (q) => q.eq("groupId", groupId).gt("_creationTime", after))
+      .take(100);
+    if (aps.length === 0) return { keys: [...keys], next: null };
+    for (const ap of aps) {
+      after = ap._creationTime;
+      if (seen.has(ap.photoId)) continue;
+      seen.add(ap.photoId);
+      for (const f of await db
+        .query("faces")
+        .withIndex("by_photo", (q) => q.eq("photoId", ap.photoId))
+        .collect()) {
+        if (isOpen(f)) keys.add(f.cluster!);
+      }
+      if (await full()) return { keys: [...keys], next: after };
+    }
+  }
 }

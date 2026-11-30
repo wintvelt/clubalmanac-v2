@@ -39,6 +39,16 @@ crons.daily(
   {},
 );
 
+// WP55 besluit B1: dagelijks de controle van de verwijzingen (`MONITORED_FKS`,
+// alle tabellen) in stappen, buiten MON1. 03:45 UTC, na de opruimronde van
+// 03:30 en vóór MON1 (04:30); MON1 leest de laatste afgeronde uitkomst.
+crons.daily(
+  "references check",
+  { hourUTC: 3, minuteUTC: 45 },
+  internal.monitoring.checkReferences,
+  {},
+);
+
 // WP10: dagelijkse integrity-check (storage-orphans, aggregate-drift,
 // FK-integriteit) → detect-only, alert via mail bij drift. Zie
 // docs/work-packages/WP10-integrity-monitoring.md. 04:30 UTC, gespreid ná
@@ -118,6 +128,16 @@ crons.daily(
   "faces switch sweep",
   { hourUTC: 4, minuteUTC: 15 },
   internal.faces.sweepSwitchedOff,
+  {},
+);
+
+// WP55 §A5: dagelijks de controle op kenmerken buiten een groep met de
+// schakelaar aan, in stappen. 04:20 UTC, na het vangnet (04:15) en vóór MON1
+// (04:30); MON1 leest de laatste afgeronde uitkomst. Leest alleen.
+crons.daily(
+  "faces switch check",
+  { hourUTC: 4, minuteUTC: 20 },
+  internal.faces.checkSwitchedOff,
   {},
 );
 
