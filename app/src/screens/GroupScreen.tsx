@@ -9,8 +9,7 @@ import { Icon } from "../components/Icon";
 import { LinkButton } from "../components/LinkButton";
 import { AnimatedPressable, FadeIn, PressShade, TileZoom, useArrivals, usePressMotion } from "../components/Motion";
 import { ProfileAvatar } from "../components/Photo";
-import { FounderKey } from "../components/FounderButton";
-import { ListRow, ListSection } from "../components/ListRow";
+import { ListSection } from "../components/ListRow";
 import { Notice } from "../components/Notice";
 import { QueryBoundary } from "../components/QueryBoundary";
 import { Screen } from "../components/Screen";
@@ -35,7 +34,7 @@ import { groupFaceView } from "../lib/faces";
 import { groupHasClaims, moneyChoice, moneyTabs, shownMoneyTab, type MoneyTabKey } from "../lib/claims";
 import { groupHasFilms } from "../lib/films";
 import { groupHasSettlements, groupTabs, type GroupTabKey } from "../lib/settlements";
-import { albumPath, editGroupPath, newAlbumPath, personPath, sortFacesPath } from "../lib/groupRoutes";
+import { albumPath, editGroupPath, newAlbumPath, personPath } from "../lib/groupRoutes";
 import {
   albumsByYear,
   displayYear,
@@ -54,6 +53,7 @@ import { SettlementsTab } from "./SettlementsTab";
 import { AlbumCoverTile, backToMyGroups, CoverHeader, LoadError } from "./GroupParts";
 import { WideSide, WideSplit } from "./WideSide";
 import { useMemberActions } from "./MemberActions";
+import { SortFacesRow } from "./FaceScreens";
 
 // WP21 (pariteit): Films tussen Albums en Leden, alleen in een groep met films.
 // WP41: Geld als vierde tab na Leden, alleen in een groep met afrekeningen.
@@ -399,14 +399,7 @@ function MembersTab({
   return (
     <View style={styles.years}>
       {faces.sortFaces && (
-        <ListSection>
-          <ListRow
-            title="Gezichten indelen"
-            icon="groups"
-            accessory={<FounderKey />}
-            onPress={() => router.push(sortFacesPath(groupId))}
-          />
-        </ListSection>
+        <SortFacesRow groupId={groupId} />
       )}
       <Text variant="meta" color="muted">
         {members.length === 1 ? "1 lid" : `${members.length} leden`}

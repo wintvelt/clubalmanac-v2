@@ -4,6 +4,7 @@ import { router, usePreventRemove, type NativeStackNavigationOptions } from "exp
 import { ConvexError } from "convex/values";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
+  ActivityIndicator,
   Alert,
   Modal,
   PixelRatio,
@@ -32,8 +33,10 @@ import { useScreenReader } from "../data/accessibility";
 import { READ_ONLY } from "../data/readOnly";
 import { useLiveQuery } from "../data/useLiveQuery";
 import {
+  chooseWho,
   cropFormat,
-  faceChoices,
+  editFaces,
+  editMode,
   faceCrop,
   faceFrame,
   faceMenuItems,
@@ -41,9 +44,15 @@ import {
   faceRefusal,
   facesOn,
   founderFaceGroup,
+  noFaceChoices,
+  noFaceRow,
+  noFaceSave,
+  noFaceText,
   peopleLine,
+  whoIsThis,
+  type EditFace,
+  type EditRole,
   type FaceAction,
-  type FaceChoice,
   type FaceMenuItem,
   type Rect,
 } from "../lib/faces";
@@ -219,9 +228,7 @@ export function PeopleLine({
   );
 }
 
-// --- De acties (A-invarianten 4-7, 9) -----------------------------------------------------
-
-type Step = { photoId: string; kind: "self" } | { photoId: string; kind: "founder"; groupId: Id<"groups"> };
+// --- De acties en de bewerkstand "Wie staat erop?" (G2, A-invarianten 4-7, 9) ---------------
 
 // Een menu dat net dichtgaat (het actieblad van iOS), en meteen een nieuw
 // scherm erover: even wachten, anders verschijnt het tweede niet.
@@ -248,30 +255,36 @@ export function refusalFeedback(
 
 export type Target = { userId: Id<"users">; name: string | null };
 
-/** De kiesstand op de foto in het detail (fix-cyclus 3, besluit Wouter). */
+type GroupMember = { _id: string; name?: string };
+/** De leden van de groep van de oprichter, en wie daarvan toestemming gaf. */
+type GroupMembers = { members: GroupMember[]; consenting: string[] };
+
+/** Eén aanroep naar de backend; `assign` zonder `faceId` is "zonder smoeltje". */
+type Call = { call: "assign" | "unassign"; userId: string; faceId?: string };
+
+/** De bewerkstand op de foto in het detail (G2). */
 export type FacePick = {
   photoId: string;
-  founder: boolean;
-  target: Target;
-  /** Of het doel nu op de foto staat (C5: de oprichter kan hem eraf halen). */
-  onPhoto: boolean;
+  role: EditRole;
+  me: Id<"users">;
+  photo: FacePhoto;
+  faces: PhotoFaces;
+  /** Oprichter: de leden van zijn groep; null zolang ze laden (of bij een gewoon lid). */
+  group: GroupMembers | null;
   busy: boolean;
   notice: Feedback | null;
-  /** Met een gezicht: "dit gezicht"; zonder: "staat erop, maar zonder smoeltje". */
-  choose: (faceId?: Id<"faces">) => void;
-  /** C5: de oprichter haalt het lid van de foto af. */
-  remove: () => void;
-  cancel: () => void;
+  tapFace: (face: EditFace<ShownFace>) => void;
+  remove: (userId: string) => void;
+  add: () => void;
+  close: () => void;
 };
 
-type PickState =
-  | { photoId: string; kind: "self" }
-  | { photoId: string; kind: "founder"; groupId: Id<"groups">; target: Target | null };
+type EditState = { photoId: string; role: EditRole; groupId: Id<"groups"> | null };
 
 /**
- * De gezichtsacties onder Acties (`extra`, boven de bestaande), de kiesstand
- * op de foto (`pick`, fix-cyclus 3: geen blad meer met dezelfde foto) en bij
- * "Wie staat erop…" eerst de lidkeuze (`sheet`).
+ * De gezichtsactie onder Acties (`extra`, boven de bestaande), de bewerkstand
+ * op de foto (`pick`), en wat daarbij in een blad staat: Wie is dit? en de
+ * keuze achter "+ Lid" (`sheet`).
  */
 export function useFaceActions({
   me,
@@ -287,18 +300,24 @@ export function useFaceActions({
   const assign = useMutation(api.faces.assign);
   const unassign = useMutation(api.faces.unassign);
   const setConsent = useMutation(api.faces.setConsent);
-  const [state, setState] = useState<PickState | null>(null);
+  const [state, setState] = useState<EditState | null>(null);
+  const [group, setGroup] = useState<GroupMembers | null>(null);
+  const [who, setWho] = useState<{ faceId: string; userId: string | null } | null>(null);
+  const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Feedback | null>(null);
   const inFlight = useRef(false);
   const photoId = photo?.photoId;
 
-  const start = useCallback((next: PickState | null) => {
+  const start = useCallback((next: EditState | null) => {
     setNotice(null);
+    setWho(null);
+    setAdding(false);
+    if (next === null || next.role !== "founder") setGroup(null);
     setState(next);
   }, []);
 
-  // De foto verdwijnt, of doet niet meer mee (de schakelaar ging uit): de kiesstand sluit.
+  // De foto verdwijnt, of doet niet meer mee (de schakelaar ging uit): de stand sluit.
   const open = state !== null && state.photoId === photoId && faces !== null;
   useEffect(() => {
     if (state === null || open) return;
@@ -307,7 +326,7 @@ export function useFaceActions({
       onFeedback(
         refusalFeedback(new ConvexError({ code: "NOT_MEMBER" }), {
           action: "assign",
-          by: state.kind === "self" ? "self" : "founder",
+          by: state.role === "member" ? "self" : "founder",
           withFace: false,
           name: null,
         }),
@@ -334,111 +353,119 @@ export function useFaceActions({
       onFeedback(null);
       if (item === "whoIsOn") {
         const groupId = faces.founderGroupId;
-        if (groupId) afterMenu(() => start({ photoId, kind: "founder", groupId, target: null }));
+        if (groupId) start({ photoId, role: "founder", groupId });
         return;
       }
-      if (item === "thisIsMe") {
-        if (faces.consent === undefined) return;
-        if (faces.consent === true) {
-          start({ photoId, kind: "self" });
-          return;
-        }
-        // A-invariant 5: zonder toestemming eerst de vraag; wie aanzet, gaat verder bij deze foto.
-        afterMenu(() =>
-          Alert.alert(
-            "Gezichtsherkenning aanzetten?",
-            CONSENT_QUESTION,
-            [
-              { text: "Annuleren", style: "cancel" },
-              {
-                text: "Aanzetten",
-                onPress: () => {
-                  void (async () => {
-                    try {
-                      await setConsent({ on: true });
-                      start({ photoId, kind: "self" });
-                    } catch (error) {
-                      onFeedback(
-                        refusalFeedback(error, { action: "setConsent", by: "self", withFace: false, name: null }),
-                      );
-                    }
-                  })();
-                },
+      if (faces.consent === undefined) return;
+      if (faces.consent === true) {
+        start({ photoId, role: "member", groupId: null });
+        return;
+      }
+      // A-invariant 5: zonder toestemming eerst de vraag; wie aanzet, gaat verder bij deze foto.
+      afterMenu(() =>
+        Alert.alert(
+          "Gezichtsherkenning aanzetten?",
+          CONSENT_QUESTION,
+          [
+            { text: "Annuleren", style: "cancel" },
+            {
+              text: "Aanzetten",
+              onPress: () => {
+                void (async () => {
+                  try {
+                    await setConsent({ on: true });
+                    start({ photoId, role: "member", groupId: null });
+                  } catch (error) {
+                    onFeedback(
+                      refusalFeedback(error, { action: "setConsent", by: "self", withFace: false, name: null }),
+                    );
+                  }
+                })();
               },
-            ],
-            { cancelable: true },
-          ),
-        );
-        return;
-      }
-      // A-invariant 6: meteen, zonder vraag (terug te draaien met "Dit ben ik…").
-      if (inFlight.current) return;
-      inFlight.current = true;
-      void (async () => {
-        try {
-          await unassign({ photoId, userId: me });
-          onFeedback({ kind: "success", title: "Je staat niet meer op deze foto" });
-        } catch (error) {
-          onFeedback(refusalFeedback(error, { action: "unassign", by: "self", withFace: false, name: null }));
-        } finally {
-          inFlight.current = false;
-        }
-      })();
+            },
+          ],
+          { cancelable: true },
+        ),
+      );
     },
-    [me, photoId, faces, onFeedback, setConsent, unassign, start],
+    [me, photoId, faces, onFeedback, setConsent, start],
   );
 
-  const extra = items.map((item) => ({
-    // C4 (besluit na A): de sleutel als emoji in het menu.
-    label: item === "whoIsOn" ? `${faceMenuLabel(item)} \u{1F511}` : faceMenuLabel(item),
-    onSelect: () => perform(item),
-  }));
+  const extra = items.map((item) => ({ label: faceMenuLabel(item), onSelect: () => perform(item) }));
 
-  const founder = state?.kind === "founder";
-  const target: Target | null =
-    state === null || !me ? null : state.kind === "self" ? { userId: me, name: null } : state.target;
-  const Who = target?.name ?? "Dit lid";
+  const role = state?.role ?? "member";
+  const mode = editMode(role);
+  // De naam voor een melding: uit `people` of de leden van de groep.
+  const nameOf = (userId: string): string | null => {
+    const p = faces?.people.find((x) => x._id === userId)?.name ?? group?.members.find((m) => m._id === userId)?.name;
+    return p?.trim() || null;
+  };
+  const whoText = (userId: string) => (userId === me ? "Je" : (nameOf(userId) ?? "Dit lid"));
+  const by = (userId: string) => (userId === me ? ("self" as const) : ("founder" as const));
 
-  const run = (kind: "assign" | "unassign", faceId?: Id<"faces">) => {
-    if (!target || !photoId || inFlight.current) return;
+  const finish = (success: Feedback) => {
+    if (mode.closeAfterAction) {
+      start(null);
+      onFeedback(success);
+    } else {
+      setNotice(success);
+    }
+  };
+
+  const refusalNotice = (error: unknown, c: Call): Feedback => {
+    const f = refusalFeedback(error, {
+      action: c.call,
+      by: by(c.userId),
+      withFace: c.faceId !== undefined,
+      name: nameOf(c.userId),
+    });
+    const link = f.link;
+    return link ? { ...f, link: { title: link.title, onPress: () => (start(null), link.onPress()) } } : f;
+  };
+
+  /** De aanroepen na elkaar; stopt bij de eerste weigering (D2). */
+  const runCalls = (calls: Call[]) => {
+    if (!photoId || calls.length === 0 || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setNotice(null);
     void (async () => {
+      const done: Call[] = [];
       try {
-        if (kind === "assign") {
-          await assign({ photoId: photoId, userId: target.userId, ...(faceId ? { faceId } : {}) });
-          start(null);
-          onFeedback({ kind: "success", title: founder ? `${Who} staat op deze foto` : "Je staat op deze foto" });
-        } else {
-          await unassign({ photoId: photoId, userId: target.userId });
-          start(null);
-          onFeedback({ kind: "success", title: `${Who} staat niet meer op deze foto` });
+        for (const c of calls) {
+          try {
+            if (c.call === "assign") {
+              await assign({
+                photoId: photoId as Id<"photos">,
+                userId: c.userId as Id<"users">,
+                ...(c.faceId ? { faceId: c.faceId as Id<"faces"> } : {}),
+              });
+            } else {
+              await unassign({ photoId: photoId as Id<"photos">, userId: c.userId as Id<"users"> });
+            }
+            done.push(c);
+          } catch (error) {
+            const refused = refusalNotice(error, c);
+            const first = done[0];
+            // D2: de eerste stap lukte, de tweede niet: beide noemen.
+            setNotice(
+              first
+                ? {
+                    kind: "error",
+                    title: first.userId === me ? "Jij bent eraf gehaald" : `${whoText(first.userId)} is eraf gehaald`,
+                    message: `${c.userId === me ? "Jou" : whoText(c.userId)} toewijzen lukte niet. ${refused.title}.`,
+                  }
+                : refused,
+            );
+            return;
+          }
         }
-      } catch (error) {
-        // De kiesstand blijft; de melding staat in de kiesbalk (A-invariant 8:
-        // ook bij een gezicht dat net weg is).
-        const feedback = refusalFeedback(error, {
-          action: kind,
-          by: founder ? "founder" : "self",
-          withFace: faceId !== undefined,
-          name: target.name,
+        const last = calls[calls.length - 1]!;
+        const subject = last.userId === me ? "Je staat" : `${whoText(last.userId)} staat`;
+        finish({
+          kind: "success",
+          title: last.call === "assign" ? `${subject} op deze foto` : `${subject} niet meer op deze foto`,
         });
-        const link = feedback.link;
-        setNotice(
-          link
-            ? {
-                ...feedback,
-                link: {
-                  title: link.title,
-                  onPress: () => {
-                    start(null);
-                    link.onPress();
-                  },
-                },
-              }
-            : feedback,
-        );
       } finally {
         inFlight.current = false;
         setBusy(false);
@@ -446,42 +473,362 @@ export function useFaceActions({
     })();
   };
 
+  /** D4: "+ Lid" opslaan; wat weigert, in één melding met de namen. */
+  const saveNoFace = (change: { assign: string[]; unassign: string[] }) => {
+    if (!photoId || inFlight.current) return;
+    const calls: Call[] = [
+      ...change.unassign.map((userId) => ({ call: "unassign" as const, userId })),
+      ...change.assign.map((userId) => ({ call: "assign" as const, userId })),
+    ];
+    if (calls.length === 0) return;
+    inFlight.current = true;
+    setBusy(true);
+    setNotice(null);
+    void (async () => {
+      const failed: string[] = [];
+      for (const c of calls) {
+        try {
+          if (c.call === "assign") await assign({ photoId: photoId as Id<"photos">, userId: c.userId as Id<"users"> });
+          else await unassign({ photoId: photoId as Id<"photos">, userId: c.userId as Id<"users"> });
+        } catch {
+          failed.push(c.userId === me ? "jou" : (nameOf(c.userId) ?? "naam onbekend"));
+        }
+      }
+      inFlight.current = false;
+      setBusy(false);
+      setNotice(
+        failed.length === 0
+          ? { kind: "success", title: "Opgeslagen" }
+          : {
+              kind: "error",
+              title: `Niet gelukt voor ${failed.join(", ")}`,
+              message: "Misschien besliste dat lid zelf al over deze foto. De rest is bewaard.",
+            },
+      );
+    })();
+  };
+
   const pick: FacePick | null =
-    open && target && faces
+    open && me && photo && faces
       ? {
           photoId: state.photoId,
-          founder,
-          target,
-          onPhoto: faces.people.some((p) => p._id === target.userId),
+          role: state.role,
+          me,
+          photo,
+          faces,
+          group: state.role === "founder" ? group : null,
           busy,
           notice,
-          choose: (faceId) => run("assign", faceId),
-          remove: () => run("unassign"),
-          cancel: () => start(null),
+          tapFace: (ef) => {
+            if (busy || ef.tap === null) return;
+            if (ef.tap === "assignMe") runCalls([{ call: "assign", userId: me, faceId: ef.faceId }]);
+            else setWho({ faceId: ef.faceId, userId: ef.userId });
+          },
+          remove: (userId) => runCalls([{ call: "unassign", userId }]),
+          add: () => (state.role === "founder" ? setAdding(true) : runCalls([{ call: "assign", userId: me }])),
+          close: () => start(null),
         }
       : null;
 
-  // "Wie staat erop…": eerst een lid kiezen (mag een blad blijven).
+  const groupId = state?.role === "founder" ? state.groupId : null;
   const sheet =
-    me && state?.kind === "founder" ? (
-      <MemberPickerSheet
-        groupId={state.groupId}
-        me={me}
-        self={false}
-        title="Wie staat erop?"
-        founderKey
-        visible={open && state.target === null}
-        onClose={() => start(null)}
-        onChoose={(chosen) => setState({ ...state, target: chosen })}
-      />
+    pick && groupId ? (
+      <>
+        <QueryBoundary fallback={() => null}>
+          <GroupMembersProbe groupId={groupId} onReport={setGroup} />
+        </QueryBoundary>
+        <WhoIsThisSheet
+          pick={pick}
+          face={who}
+          onClose={() => setWho(null)}
+          onChoose={(chosen) => {
+            const w = who;
+            setWho(null);
+            if (w) runCalls(chooseWho({ faceId: w.faceId, current: w.userId, chosen }));
+          }}
+        />
+        <NoFaceSheet
+          pick={pick}
+          visible={adding}
+          onClose={() => setAdding(false)}
+          onSave={(change) => {
+            setAdding(false);
+            saveNoFace(change);
+          }}
+        />
+      </>
     ) : null;
 
   return { extra, pick, sheet };
 }
 
+/** De leden van de groep van de oprichter en wie toestemming gaf (alleen zolang de stand open is). */
+function GroupMembersProbe({
+  groupId,
+  onReport,
+}: {
+  groupId: Id<"groups">;
+  onReport: (group: GroupMembers | null) => void;
+}) {
+  const members = useLiveQuery(api.groups.listMembers, { groupId });
+  const consenting = useLiveQuery(api.faces.consentingMembers, { groupId });
+  const value = useMemo<GroupMembers | null>(
+    () =>
+      members && consenting
+        ? {
+            members: members.map((m) => ({
+              _id: m.membership.userId as string,
+              ...(m.user?.name ? { name: m.user.name } : {}),
+            })),
+            consenting: consenting.map((m) => m._id as string),
+          }
+        : null,
+    [members, consenting],
+  );
+  useEffect(() => onReport(value), [value, onReport]);
+  return null;
+}
+
 // WP42 A14: op Android vult de Modal het scherm, dus ook de rand bovenaan.
 const EDGES =
   Platform.OS === "android" ? (["top", "left", "right", "bottom"] as const) : (["left", "right", "bottom"] as const);
+
+/** De kop van een blad: Annuleren links, de titel in het midden, eventueel Opslaan rechts. */
+function SheetHeader({ title, onClose, right }: { title: string; onClose: () => void; right?: ReactNode }) {
+  const { colors } = useTheme();
+  return (
+    <View style={[styles.header, { borderBottomColor: colors.line }]}>
+      <Pressable
+        accessibilityRole="button"
+        onPress={onClose}
+        hitSlop={space.s}
+        style={({ pressed }) => [styles.headerButton, pressed && styles.pressed]}
+      >
+        <Text variant="button" color="primary">
+          Annuleren
+        </Text>
+      </Pressable>
+      <View style={styles.headerTitle}>
+        <Text variant="navTitle" accessibilityRole="header" style={styles.centerText}>
+          {title}
+        </Text>
+      </View>
+      <View style={[styles.headerButton, styles.headerRight]}>{right}</View>
+    </View>
+  );
+}
+
+/**
+ * Wie is dit? (A-invariant 7): de uitsnede van het gezicht, wie er nu op
+ * staat met ✕, en de leden van de groep (vrij, al op deze foto, zonder
+ * toestemming grijs).
+ */
+function WhoIsThisSheet({
+  pick,
+  face,
+  onClose,
+  onChoose,
+}: {
+  pick: FacePick;
+  face: { faceId: string; userId: string | null } | null;
+  onClose: () => void;
+  onChoose: (chosen: string | null) => void;
+}) {
+  const { colors } = useTheme();
+  const shown = face ? pick.faces.faces.find((f) => f._id === face.faceId) : undefined;
+  const list =
+    face && pick.group
+      ? whoIsThis({
+          me: pick.me,
+          faceUserId: face.userId,
+          members: pick.group.members,
+          consenting: pick.group.consenting,
+          people: pick.faces.people,
+          faces: pick.faces.faces,
+        })
+      : null;
+  return (
+    <Modal visible={face !== null} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+      <SafeAreaView edges={EDGES} style={[styles.fill, { backgroundColor: colors.bg }]}>
+        <SheetHeader title="Wie is dit?" onClose={onClose} />
+        <ScrollView contentContainerStyle={[styles.column, styles.list]}>
+          {shown && (
+            <View style={styles.cropTop}>
+              <FaceCrop
+                face={{
+                  photoId: pick.photo.photoId,
+                  box: shown.box,
+                  exifOrientation: pick.photo.exifOrientation ?? 1,
+                  hasFormats: pick.photo.hasFormats === true,
+                }}
+                size={96}
+              />
+            </View>
+          )}
+          {!list ? (
+            <LoadingState label="Leden laden…" />
+          ) : (
+            <>
+              {list.current && (
+                <ListSection>
+                  <View style={styles.pickRow}>
+                    <Icon name="user" color={colors.primary} />
+                    <Text variant="listRow" style={styles.pickText}>
+                      {list.current.label}
+                    </Text>
+                    <RemoveButton label={list.current.label} onPress={() => onChoose(null)} />
+                  </View>
+                </ListSection>
+              )}
+              <ListSection>
+                {list.rows.map((r) => (
+                  <ChoiceRow
+                    key={r.userId}
+                    label={r.label}
+                    note={r.note}
+                    enabled={r.enabled}
+                    onPress={() => onChoose(r.userId)}
+                  />
+                ))}
+              </ListSection>
+            </>
+          )}
+        </ScrollView>
+      </SafeAreaView>
+    </Modal>
+  );
+}
+
+function ChoiceRow({
+  label,
+  note,
+  enabled,
+  checked,
+  onPress,
+}: {
+  label: string;
+  note: string | null;
+  enabled: boolean;
+  checked?: boolean;
+  onPress: () => void;
+}) {
+  const { colors } = useTheme();
+  return (
+    <Pressable
+      accessibilityRole={checked === undefined ? "button" : "checkbox"}
+      accessibilityLabel={note ? `${label}, ${note}` : label}
+      accessibilityState={{ disabled: !enabled, ...(checked === undefined ? {} : { checked }) }}
+      disabled={!enabled}
+      onPress={onPress}
+      style={({ pressed }) => [styles.pickRow, pressed && enabled && { backgroundColor: colors.line }]}
+    >
+      <Icon name="user" color={enabled ? colors.primary : colors.muted} />
+      <View style={styles.pickText}>
+        <Text variant="listRow" color={enabled ? "text" : "muted"}>
+          {label}
+        </Text>
+        {note && (
+          <Text variant="albumMeta" color="muted">
+            {note}
+          </Text>
+        )}
+      </View>
+      {checked !== undefined && checked && <Icon name="check" color={colors.primary} filled />}
+    </Pressable>
+  );
+}
+
+/** "+ Lid" bij Zonder smoeltje: vinkjes en Opslaan (oprichter). */
+function NoFaceSheet({
+  pick,
+  visible,
+  onClose,
+  onSave,
+}: {
+  pick: FacePick;
+  visible: boolean;
+  onClose: () => void;
+  onSave: (change: { assign: string[]; unassign: string[] }) => void;
+}) {
+  const { colors } = useTheme();
+  const choices = pick.group
+    ? noFaceChoices({
+        me: pick.me,
+        members: pick.group.members,
+        consenting: pick.group.consenting,
+        people: pick.faces.people,
+        faces: pick.faces.faces,
+      })
+    : null;
+  const before = choices?.filter((c) => c.checked).map((c) => c.userId) ?? [];
+  const [checked, setChecked] = useState<string[] | null>(null);
+  useEffect(() => {
+    if (!visible) setChecked(null);
+  }, [visible]);
+  const now = checked ?? before;
+  return (
+    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+      <SafeAreaView edges={EDGES} style={[styles.fill, { backgroundColor: colors.bg }]}>
+        <SheetHeader
+          title="Zonder smoeltje"
+          onClose={onClose}
+          right={
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => onSave(noFaceSave(before, now))}
+              hitSlop={space.s}
+              style={({ pressed }) => [styles.headerRightButton, pressed && styles.pressed]}
+            >
+              <Text variant="button" color="primary">
+                Opslaan
+              </Text>
+            </Pressable>
+          }
+        />
+        <ScrollView contentContainerStyle={[styles.column, styles.list]}>
+          {!choices ? (
+            <LoadingState label="Leden laden…" />
+          ) : (
+            <ListSection>
+              {choices.map((c) => (
+                <ChoiceRow
+                  key={c.userId}
+                  label={c.label}
+                  note={c.note}
+                  enabled={c.enabled}
+                  checked={now.includes(c.userId)}
+                  onPress={() =>
+                    setChecked(now.includes(c.userId) ? now.filter((id) => id !== c.userId) : [...now, c.userId])
+                  }
+                />
+              ))}
+            </ListSection>
+          )}
+        </ScrollView>
+      </SafeAreaView>
+    </Modal>
+  );
+}
+
+/** De ✕ bij een naam: van de hele foto af. */
+function RemoveButton({ label, onPress, onPhoto = false }: { label: string; onPress: () => void; onPhoto?: boolean }) {
+  const { colors } = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label === "Jij" ? "Ik sta hier niet op" : `${label} van de foto halen`}
+      onPress={onPress}
+      hitSlop={11}
+      style={({ pressed }) => [
+        styles.remove,
+        { backgroundColor: onPhoto ? "rgba(255,255,255,0.25)" : colors.line },
+        pressed && styles.pressed,
+      ]}
+    >
+      <Icon name="close" size={18} color={onPhoto ? "#FFFFFF" : colors.text} />
+    </Pressable>
+  );
+}
 
 /**
  * Een lid kiezen (A-invariant 7, besluit Wouter in de gate): de leden van de
@@ -666,8 +1013,8 @@ export function usePickChrome(
   { standHidesTabBar, black }: { standHidesTabBar: boolean; black: boolean },
 ): NativeStackNavigationOptions {
   const picking = pick !== null;
-  const cancel = useRef(pick?.cancel);
-  cancel.current = pick?.cancel;
+  const cancel = useRef(pick?.close);
+  cancel.current = pick?.close;
   // Haalt de stand de tabbalk al weg, dan niet nog eens (één eigenaar per wissel).
   useHideTabBar(picking && !standHidesTabBar);
   usePreventRemove(picking, () => cancel.current?.());
@@ -696,14 +1043,15 @@ export function useImageSizes() {
   return { of: (photoId: string | undefined) => (photoId ? sizes[photoId] : undefined), report };
 }
 
-/** Hoeveel ruimte de kiesbalk boven en onder de foto inneemt. */
+/** Hoeveel ruimte de balken boven en onder de foto innemen. */
 export type PickInsets = { top: number; bottom: number };
 
 /**
- * De kiesbalken op de foto in het detail: bovenaan de opdracht met
- * "Annuleren", onderaan "… staat erop, maar zonder smoeltje" en een melding.
- * De foto staat ertussen (kleiner, zodat geen kader onder een balk valt). De
- * kaders zelf staan in de foto (`facePickLayer`), zodat ze meezoomen.
+ * De balken van de bewerkstand (G2) op de foto in het detail. Bovenaan
+ * "Wie staat erop?" met Klaar (oprichter, met de sleutel) of Annuleren (lid).
+ * Onderaan Zonder smoeltje: chips met ✕ waar dat mag, en "+ Lid" of "+ Ik",
+ * en de melding. De foto staat ertussen; de kaders staan in de foto zelf
+ * (`facePickLayer`), zodat ze meezoomen.
  */
 export function FacePickOverlay({ pick, onInsets }: { pick: FacePick; onInsets: (insets: PickInsets) => void }) {
   const [bars, setBars] = useState<PickInsets>({ top: 0, bottom: 0 });
@@ -715,30 +1063,42 @@ export function FacePickOverlay({ pick, onInsets }: { pick: FacePick; onInsets: 
   // Bij het sluiten weer de hele pagina voor de foto.
   useEffect(() => () => onInsets({ top: 0, bottom: 0 }), [onInsets]);
 
-  const { target, founder } = pick;
-  const who = target.name ?? "dit lid";
-  const Who = target.name ?? "Dit lid";
+  const mode = editMode(pick.role);
+  const row =
+    pick.role === "founder" && !pick.group
+      ? null
+      : noFaceRow({
+          role: pick.role,
+          me: pick.me,
+          people: pick.faces.people,
+          faces: pick.faces.faces,
+          members: pick.group?.members.map((m) => m._id) ?? [],
+        });
+
+  const textButton = (title: string, onPress: () => void) => (
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      hitSlop={space.s}
+      style={({ pressed }) => [styles.pickCancel, pressed && styles.pressed]}
+    >
+      <Text variant="button" style={styles.onBar}>
+        {title}
+      </Text>
+    </Pressable>
+  );
 
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
       <View onLayout={measure("top")} style={[styles.pickBar, styles.pickTop]}>
-        <Pressable
-          accessibilityRole="button"
-          onPress={pick.cancel}
-          hitSlop={space.s}
-          style={({ pressed }) => [styles.pickCancel, pressed && styles.pressed]}
-        >
-          <Text variant="button" style={styles.onBar}>
-            Annuleren
-          </Text>
-        </Pressable>
+        {mode.done ? <View style={styles.pickCancel} /> : textButton("Annuleren", pick.close)}
         <View style={styles.pickTitle}>
           <Text variant="bodyStrong" accessibilityRole="header" style={[styles.onBar, styles.centerText]}>
-            {founder ? `Tik op het gezicht van ${who}` : "Tik op jouw gezicht"}
+            Wie staat erop?
           </Text>
-          {/* C4: bij de oprichter de gewone sleutel naast de opdracht. */}
-          {founder && <FounderKey />}
+          {mode.key && <FounderKey />}
         </View>
+        {mode.done ? textButton("Klaar", pick.close) : <View style={styles.pickCancel} />}
       </View>
       <View onLayout={measure("bottom")} style={[styles.pickBar, styles.pickBottom]}>
         {pick.notice && (
@@ -746,41 +1106,61 @@ export function FacePickOverlay({ pick, onInsets }: { pick: FacePick; onInsets: 
             {pick.notice.link && <SmallButton title={pick.notice.link.title} onPress={pick.notice.link.onPress} />}
           </Notice>
         )}
-        <Button
-          variant="secondary"
-          title={founder ? `${Who} staat erop, maar zonder smoeltje` : "Ik sta erop, maar zonder smoeltje"}
-          busy={pick.busy}
-          busyTitle="Bezig…"
-          onPress={() => pick.choose()}
-        />
-        {/* C5: de oprichter haalt een lid van de foto af. */}
-        {founder && pick.onPhoto && (
-          <SmallButton title={`${Who} staat er niet op`} disabled={pick.busy} onPress={pick.remove} />
+        <Text variant="fieldLabel" style={styles.onBar} accessibilityRole="header">
+          Zonder smoeltje
+        </Text>
+        {pick.busy ? (
+          <View style={styles.chips} accessibilityLiveRegion="polite">
+            <ActivityIndicator color="#FFFFFF" />
+            <Text style={styles.onBar}>Bezig…</Text>
+          </View>
+        ) : row ? (
+          <View style={styles.chips}>
+            {row.chips.map((c) => (
+              <View key={c.userId} style={styles.chip}>
+                <Text
+                  variant="albumMeta"
+                  style={styles.onBar}
+                  accessibilityLabel={noFaceText(c.userId === pick.me ? null : c.label)}
+                >
+                  {c.label}
+                </Text>
+                {c.remove && <RemoveButton label={c.label} onPress={() => pick.remove(c.userId)} onPhoto />}
+              </View>
+            ))}
+            {row.add && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={row.add === "+ Ik" ? noFaceText(null) : "Lid toevoegen zonder smoeltje"}
+                onPress={pick.add}
+                style={({ pressed }) => [styles.chip, styles.addChip, pressed && styles.pressed]}
+              >
+                <Text variant="albumMeta" style={[styles.onBar, styles.bold]}>
+                  {row.add}
+                </Text>
+              </Pressable>
+            )}
+          </View>
+        ) : (
+          <ActivityIndicator color="#FFFFFF" />
         )}
       </View>
     </View>
   );
 }
 
-type ShownChoice = {
-  faceId: Id<"faces">;
-  state: FaceChoice;
-  index: number;
-  face: ShownFace;
-  rect: Rect;
-  hit: Rect;
-};
+type ShownEdit = EditFace<ShownFace> & { rect: Rect; hit: Rect };
 
-/** Wat de foto in de kiesstand krijgt: de kaders (in de zoom), en wat een tik doet. */
+/** Wat de foto in de bewerkstand krijgt: de kaders (in de zoom), en wat een tik doet. */
 export type PickLayer = { node: ReactNode; onTap: (x: number, y: number) => void };
 
 /**
- * De kaders in de foto, in punten van de foto zelf (`frame`, zonder zoom):
- * ze zoomen en schuiven mee. Pas als het beeld geladen is, en alleen bij een
- * foto met formaten; ze rekenen met de maat van het geladen beeld. Een tik:
- * het gezicht waarvan het midden het dichtst bij ligt, binnen een tikvlak van
- * minstens 44 × 44 pt; naast een kader, of op een gezicht van een ander lid,
- * doet niets.
+ * De kaders met hun labels in de foto, in punten van de foto zelf (`frame`,
+ * zonder zoom): ze zoomen en schuiven mee. Pas als het beeld geladen is, en
+ * alleen bij een foto met formaten; ze rekenen met de maat van het geladen
+ * beeld. Een tik: het gezicht waarvan het midden het dichtst bij ligt, binnen
+ * een tikvlak van minstens 44 × 44 pt; naast een kader, of op een kader dat
+ * niet te kiezen is, gebeurt niets. De ✕ bij een label is een eigen knop.
  */
 export function facePickLayer({
   pick,
@@ -798,19 +1178,22 @@ export function facePickLayer({
   image: Size | undefined;
 }): PickLayer | null {
   if (!image || photo.hasFormats !== true || frame.height <= 0) return null;
-  const byId = new Map(faces.faces.map((f) => [f._id as string, f]));
-  const shown: ShownChoice[] = faceChoices({
+  // De oprichter: pas als de leden van zijn groep er zijn (wie hij mag wijzigen).
+  if (pick.role === "founder" && !pick.group) return null;
+  const shown: ShownEdit[] = editFaces({
+    role: pick.role,
+    me,
     faces: faces.faces,
-    target: pick.target.userId,
+    people: faces.people,
+    members: pick.group?.members.map((m) => m._id) ?? [],
     exifOrientation: photo.exifOrientation,
-  }).map((c, i) => {
-    const face = byId.get(c.faceId)!;
-    const rect = faceFrame(face.box, { exifOrientation: photo.exifOrientation, image, frame });
-    return { ...c, index: i, face, rect, hit: hitRect(rect) };
+  }).map((ef) => {
+    const rect = faceFrame(ef.face.box, { exifOrientation: photo.exifOrientation, image, frame });
+    return { ...ef, rect, hit: hitRect(rect) };
   });
   const onTap = (x: number, y: number) => {
     if (pick.busy) return;
-    let best: ShownChoice | null = null;
+    let best: ShownEdit | null = null;
     let bestDistance = Infinity;
     for (const c of shown) {
       const { hit, rect } = c;
@@ -821,64 +1204,68 @@ export function facePickLayer({
         bestDistance = distance;
       }
     }
-    if (best && best.state !== "taken") pick.choose(best.faceId);
+    if (best) pick.tapFace(best);
   };
-  return { node: <FaceFrameLayer shown={shown} pick={pick} faces={faces} me={me} />, onTap };
+  return { node: <FaceFrameLayer shown={shown} pick={pick} />, onTap };
 }
 
-/** Met VoiceOver is elk gezicht een eigen knop, in leesvolgorde ("Gezicht 2 van 4"). */
-function FaceFrameLayer({
-  shown,
-  pick,
-  faces,
-  me,
-}: {
-  shown: ShownChoice[];
-  pick: FacePick;
-  faces: PhotoFaces;
-  me: Id<"users">;
-}) {
+/** Met VoiceOver is elk kader een eigen knop, in leesvolgorde. */
+function FaceFrameLayer({ shown, pick }: { shown: ShownEdit[]; pick: FacePick }) {
   const { colors } = useTheme();
   const screenReader = useScreenReader();
-  const names = new Map(faces.people.map((p) => [p._id as string, p.name?.trim() || null]));
-  const labelOf = (c: ShownChoice) => {
-    const base = `Gezicht ${c.index + 1} van ${shown.length}`;
-    if (c.state === "current")
-      return `${base}, ${pick.target.userId === me ? "dit ben jij" : (pick.target.name ?? "dit lid")}`;
-    if (c.state === "taken") {
-      const name = c.face.userId ? names.get(c.face.userId) : null;
-      return `${base}, ${name ?? "hoort bij een ander lid"}`;
-    }
-    return base;
-  };
   return (
-    <View style={StyleSheet.absoluteFill} pointerEvents={screenReader ? "box-none" : "none"}>
+    <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
       {shown.map((c) => (
-        <Frame key={c.faceId} rect={c.rect} state={c.state} primary={colors.primary} />
+        <Frame key={c.faceId} rect={c.rect} free={c.userId === null} dimmed={c.dimmed} primary={colors.primary} />
       ))}
       {screenReader &&
         shown.map((c) => (
           <Pressable
             key={`a-${c.faceId}`}
             accessibilityRole="button"
-            accessibilityLabel={labelOf(c)}
-            accessibilityState={{ disabled: c.state === "taken" || pick.busy }}
-            disabled={c.state === "taken" || pick.busy}
-            onPress={() => pick.choose(c.faceId)}
+            accessibilityLabel={c.a11y}
+            accessibilityState={{ disabled: c.tap === null || pick.busy }}
+            disabled={c.tap === null || pick.busy}
+            onPress={() => pick.tapFace(c)}
             style={[styles.abs, { left: c.hit.left, top: c.hit.top, width: c.hit.width, height: c.hit.height }]}
           />
         ))}
+      {shown.map((c) => (
+        // Het label onder het kader, gecentreerd; alleen de ✕ is een knop.
+        <View
+          key={`l-${c.faceId}`}
+          pointerEvents="box-none"
+          style={[
+            styles.labelSlot,
+            { left: c.rect.left + c.rect.width / 2 - LABEL_SLOT / 2, top: c.rect.top + c.rect.height + 4 },
+          ]}
+        >
+          <View pointerEvents="box-none" style={[styles.label, c.dimmed && styles.dim]}>
+            <View
+              pointerEvents="none"
+              accessibilityElementsHidden={screenReader}
+              importantForAccessibility="no-hide-descendants"
+            >
+              <Text variant="badge" style={styles.onBar} maxFontSizeMultiplier={1.3}>
+                {c.label}
+              </Text>
+            </View>
+            {c.remove && <RemoveButton label={c.label} onPress={() => pick.remove(c.userId!)} onPhoto />}
+          </View>
+        </View>
+      ))}
     </View>
   );
 }
 
-function Frame({ rect, state, primary }: { rect: Rect; state: FaceChoice; primary: string }) {
-  const style =
-    state === "current"
-      ? { borderWidth: 3, borderColor: primary }
-      : state === "taken"
-        ? { borderWidth: 1.5, borderColor: "rgba(255,255,255,0.55)", borderStyle: "dashed" as const }
-        : { borderWidth: 2.5, borderColor: "#FFFFFF" };
+const LABEL_SLOT = 240;
+
+function Frame({ rect, free, dimmed, primary }: { rect: Rect; free: boolean; dimmed: boolean; primary: string }) {
+  const style = dimmed
+    ? { borderWidth: 1.5, borderColor: "rgba(255,255,255,0.55)", borderStyle: "dashed" as const }
+    : free
+      ? { borderWidth: 2.5, borderColor: "#FFFFFF" }
+      : { borderWidth: 3, borderColor: primary };
   return (
     <View
       pointerEvents="none"
@@ -907,7 +1294,7 @@ export function FaceCrop({
   face,
   size: side,
 }: {
-  // Een gezicht uit `faces.clusters` (WP51: met de stand en `hasFormats` van de foto).
+  // Een gezicht uit `samples` van `faces.clusterSummaries` (met de stand en `hasFormats` van de foto), of uit `onPhoto`.
   face: {
     photoId: Id<"photos">;
     box: { x: number; y: number; w: number; h: number };
@@ -988,6 +1375,41 @@ const styles = StyleSheet.create({
   pickCancel: { minHeight: size.touchMin, justifyContent: "center" },
   pickTitle: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.xs },
   onBar: { color: "#FFFFFF" },
+  bold: { fontWeight: "700" },
+  headerRight: { alignItems: "flex-end" },
+  headerRightButton: { minHeight: size.touchMin, justifyContent: "center" },
+  cropTop: { alignItems: "center", paddingBottom: space.s },
+  chips: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.s },
+  chip: {
+    minHeight: size.touchMin,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.xs,
+    paddingLeft: space.m,
+    paddingRight: space.xs,
+    borderRadius: 999,
+    backgroundColor: "rgba(255,255,255,0.14)",
+  },
+  addChip: {
+    paddingRight: space.m,
+    borderWidth: 1.5,
+    borderColor: "rgba(255,255,255,0.6)",
+    backgroundColor: "transparent",
+  },
+  remove: { width: 26, height: 26, borderRadius: 13, alignItems: "center", justifyContent: "center" },
+  labelSlot: { position: "absolute", width: 240, alignItems: "center" },
+  label: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.xs,
+    paddingLeft: space.s,
+    paddingRight: space.xs,
+    paddingVertical: 2,
+    minHeight: 30,
+    borderRadius: 999,
+    backgroundColor: "rgba(15, 23, 42, 0.82)",
+  },
+  dim: { opacity: 0.6 },
   frame: { borderRadius: 8 },
   frameShade: { borderRadius: 7, borderWidth: 1, borderColor: "rgba(0,0,0,0.45)", margin: -1 },
   bottom: { flexGrow: 0, flexShrink: 0, maxHeight: "40%" },

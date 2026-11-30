@@ -59,16 +59,16 @@ export function founderFaceGroup({
 
 // --- De acties (A-invariant 4) -----------------------------------------------------------
 
-export type FaceMenuItem = "thisIsMe" | "notOnIt" | "whoIsOn";
+export type FaceMenuItem = "thisIsMe" | "whoIsOn";
 
 /**
- * De gezichtsacties onder Acties, in deze volgorde, boven de bestaande. Niet
- * bij een foto die niet meedoet, niet bij een filmpje (C8), en niet zolang
- * `onPhoto` laadt (`people` undefined).
+ * G2: één gezichtsactie onder Acties, boven de bestaande: "Wie staat erop…"
+ * voor de oprichter, anders "Dit ben ik…" (ook als de caller er al op staat:
+ * weghalen is de ✕ in de bewerkstand). Niet bij een foto die niet meedoet,
+ * niet bij een filmpje (C8), en niet zolang `onPhoto` laadt.
  */
 export function faceMenuItems({
   on,
-  me,
   people,
   founderGroupId,
   isVideo,
@@ -80,15 +80,13 @@ export function faceMenuItems({
   isVideo: boolean;
 }): FaceMenuItem[] {
   if (!on || isVideo || people === undefined) return [];
-  const items: FaceMenuItem[] = [people.some((p) => p._id === me) ? "notOnIt" : "thisIsMe"];
-  if (founderGroupId !== null) items.push("whoIsOn");
-  return items;
+  return [founderGroupId !== null ? "whoIsOn" : "thisIsMe"];
 }
 
 const MENU_LABELS: Record<FaceMenuItem, string> = {
   thisIsMe: "Dit ben ik…",
-  notOnIt: "Ik sta hier niet op",
-  whoIsOn: "Wie staat erop…",
+  // C4 (besluit na A): de sleutel als emoji in het menu.
+  whoIsOn: "Wie staat erop… \u{1F511}",
 };
 
 export function faceMenuLabel(item: FaceMenuItem): string {
@@ -288,31 +286,263 @@ export function peopleLine({
   return [...self, ...inView.map(({ userId, label }) => ({ userId, label })), ...named, ...unnamed];
 }
 
-// --- Kiezen in de stap (A-invarianten 5, 7, 8) ------------------------------------------------
+// --- De bewerkstand "Wie staat erop?" (G2, A-invarianten 5-7) -----------------------------
 
-export type FaceChoice = "pick" | "current" | "taken";
+export type EditRole = "founder" | "member";
 
-/**
- * Per gezicht of het te kiezen is voor `target` (de caller zelf, of het lid
- * dat de oprichter koos), in leesvolgorde van de getoonde foto: zonder lid te
- * kiezen, van het doel "current", van een ander niet te kiezen.
- */
-export function faceChoices<F extends { _id: string; box: Box; userId: string | null }>({
-  faces,
-  target,
-  exifOrientation,
-}: {
-  faces: readonly F[];
-  target: string;
-  exifOrientation: number | undefined;
-}): { faceId: F["_id"]; state: FaceChoice }[] {
+/** Klaar (oprichter) of één handeling die de stand sluit (lid); de sleutel in de kop. */
+export function editMode(role: EditRole): { done: boolean; closeAfterAction: boolean; key: boolean } {
+  return role === "founder"
+    ? { done: true, closeAfterAction: false, key: true }
+    : { done: false, closeAfterAction: true, key: false };
+}
+
+type Member = { _id: string; name?: string };
+
+function labelOf(userId: string, me: string, name: string | null | undefined): string {
+  if (userId === me) return "Jij";
+  const n = name?.trim();
+  return n ? n : "Naam onbekend";
+}
+
+/** "Jij" vooraan, dan op naam, wie geen naam heeft onderaan. */
+function byLabel<T extends { userId: string; label: string }>(me: string, named: (r: T) => boolean) {
+  return (a: T, b: T) =>
+    Number(b.userId === me) - Number(a.userId === me) ||
+    Number(named(b)) - Number(named(a)) ||
+    a.label.localeCompare(b.label, "nl");
+}
+
+function readingOrder<F extends { box: Box }>(faces: readonly F[], exifOrientation: number | undefined): F[] {
   return faces
     .map((f) => ({ f, d: displayedBox(f.box, exifOrientation) }))
     .sort((a, b) => a.d.x + a.d.w / 2 - (b.d.x + b.d.w / 2) || a.d.y - b.d.y)
-    .map(({ f }) => ({
-      faceId: f._id,
-      state: f.userId === null ? "pick" : f.userId === target ? "current" : "taken",
-    }));
+    .map(({ f }) => f);
+}
+
+export type EditFace<F> = {
+  faceId: string;
+  face: F;
+  userId: string | null;
+  label: string;
+  /** Een ✕ bij het label (weghalen van de hele foto). */
+  remove: boolean;
+  /** Wat een tik op het kader doet. */
+  tap: "whoIsThis" | "assignMe" | null;
+  /** Herkenbaar niet te kiezen (WP43 besluit 18; of buiten de groep van de oprichter). */
+  dimmed: boolean;
+  a11y: string;
+};
+
+/**
+ * Per gezicht, in leesvolgorde, het label en wat er kan. `members`: de leden
+ * van de groep van de oprichter (voor een gewoon lid niet nodig). Een vrij
+ * gezicht ("?") noemt nooit een naam.
+ */
+export function editFaces<F extends { _id: string; box: Box; userId: string | null }>({
+  role,
+  me,
+  faces,
+  people,
+  members,
+  exifOrientation,
+}: {
+  role: EditRole;
+  me: string;
+  faces: readonly F[];
+  people: readonly Person[];
+  members: readonly string[];
+  exifOrientation: number | undefined;
+}): EditFace<F>[] {
+  const names = new Map(people.map((p) => [p._id, p.name]));
+  const inGroup = new Set(members);
+  const ordered = readingOrder(faces, exifOrientation);
+  return ordered.map((face, i) => {
+    const base = { faceId: face._id, face, userId: face.userId };
+    if (face.userId === null) {
+      return {
+        ...base,
+        label: "?",
+        remove: false,
+        tap: role === "founder" ? "whoIsThis" : "assignMe",
+        dimmed: false,
+        a11y: `Gezicht ${i + 1} van ${ordered.length}, nog niemand`,
+      };
+    }
+    const label = labelOf(face.userId, me, names.get(face.userId));
+    const mine = face.userId === me;
+    const canChange = role === "founder" ? inGroup.has(face.userId) : mine;
+    if (!canChange) {
+      return { ...base, label, remove: false, tap: null, dimmed: true, a11y: `${label}, niet te kiezen` };
+    }
+    return { ...base, label, remove: true, tap: role === "founder" ? "whoIsThis" : null, dimmed: false, a11y: label };
+  });
+}
+
+export type WhoRow = {
+  userId: string;
+  label: string;
+  note: "al op deze foto" | "geen toestemming" | null;
+  enabled: boolean;
+};
+
+/**
+ * De lijst Wie is dit? van de oprichter: bovenaan wie nu op dat gezicht
+ * staat (met ✕), daaronder de leden van zijn groep: vrij, dan al op deze
+ * foto, dan zonder toestemming (grijs).
+ */
+export function whoIsThis({
+  me,
+  faceUserId,
+  members,
+  consenting,
+  people,
+}: {
+  me: string;
+  faceUserId: string | null;
+  members: readonly Member[];
+  consenting: readonly string[];
+  people: readonly Person[];
+  faces: readonly ShownFace[];
+}): { current: { userId: string; label: string } | null; rows: WhoRow[] } {
+  const allowed = new Set(consenting);
+  const onPhoto = new Set(people.map((p) => p._id));
+  const names = new Map<string, string | undefined>([
+    ...members.map((m) => [m._id, m.name] as const),
+    ...people.map((p) => [p._id, p.name] as const),
+  ]);
+  const current =
+    faceUserId === null ? null : { userId: faceUserId, label: labelOf(faceUserId, me, names.get(faceUserId)) };
+  const rows = members
+    .filter((m) => m._id !== faceUserId)
+    .map((m) => {
+      const label = labelOf(m._id, me, m.name);
+      const named = m._id === me || Boolean(m.name?.trim());
+      if (!allowed.has(m._id))
+        return { row: { userId: m._id, label, note: "geen toestemming" as const, enabled: false }, rank: 2, named };
+      if (onPhoto.has(m._id))
+        return { row: { userId: m._id, label, note: "al op deze foto" as const, enabled: true }, rank: 1, named };
+      return { row: { userId: m._id, label, note: null, enabled: true }, rank: 0, named };
+    })
+    .sort(
+      (a, b) =>
+        a.rank - b.rank ||
+        Number(b.row.userId === me) - Number(a.row.userId === me) ||
+        Number(b.named) - Number(a.named) ||
+        a.row.label.localeCompare(b.row.label, "nl"),
+    )
+    .map((x) => x.row);
+  return { current, rows };
+}
+
+export type FaceCall = { call: "unassign"; userId: string } | { call: "assign"; userId: string; faceId: string };
+
+/**
+ * De aanroepen na een keuze in Wie is dit?, in volgorde. Een gezicht van een
+ * ander lid gaat niet in één stap over (besluit 18): eerst eraf, dan erop
+ * (D2). `chosen` null is de ✕.
+ */
+export function chooseWho({
+  faceId,
+  current,
+  chosen,
+}: {
+  faceId: string;
+  current: string | null;
+  chosen: string | null;
+}): FaceCall[] {
+  if (chosen === current) return [];
+  const out: FaceCall[] = current !== null ? [{ call: "unassign", userId: current }] : [];
+  if (chosen !== null) out.push({ call: "assign", userId: chosen, faceId });
+  return out;
+}
+
+/** Wie op de foto staat zonder kader. */
+function withoutFace(people: readonly Person[], faces: readonly ShownFace[]): Person[] {
+  const onFace = new Set(faces.map((f) => f.userId).filter((id): id is string => id !== null));
+  return people.filter((p) => !onFace.has(p._id));
+}
+
+/**
+ * De rij Zonder smoeltje (G3): wie erop staat zonder kader, als chips; ✕ bij
+ * wie de caller mag weghalen; en "+ Lid" (oprichter) of "+ Ik" (lid dat er
+ * nog niet op staat).
+ */
+export function noFaceRow({
+  role,
+  me,
+  people,
+  faces,
+  members,
+}: {
+  role: EditRole;
+  me: string;
+  people: readonly Person[];
+  faces: readonly ShownFace[];
+  members: readonly string[];
+}): { chips: { userId: string; label: string; remove: boolean }[]; add: "+ Lid" | "+ Ik" | null } {
+  const inGroup = new Set(members);
+  const chips = withoutFace(people, faces)
+    .map((p) => ({
+      userId: p._id,
+      label: labelOf(p._id, me, p.name),
+      remove: role === "founder" ? inGroup.has(p._id) : p._id === me,
+      named: p._id === me || Boolean(p.name?.trim()),
+    }))
+    .sort(byLabel(me, (r) => r.named))
+    .map(({ userId, label, remove }) => ({ userId, label, remove }));
+  const add = role === "founder" ? "+ Lid" : people.some((p) => p._id === me) ? null : "+ Ik";
+  return { chips, add };
+}
+
+/**
+ * De lijst achter "+ Lid": de leden van de groep die niet op een kader
+ * staan; wie zonder smoeltje op de foto staat, is aangevinkt; zonder
+ * toestemming grijs en onderaan.
+ */
+export function noFaceChoices({
+  me,
+  members,
+  consenting,
+  people,
+  faces,
+}: {
+  me: string;
+  members: readonly Member[];
+  consenting: readonly string[];
+  people: readonly Person[];
+  faces: readonly ShownFace[];
+}): { userId: string; label: string; checked: boolean; enabled: boolean; note: "geen toestemming" | null }[] {
+  const allowed = new Set(consenting);
+  const onFace = new Set(faces.map((f) => f.userId).filter((id): id is string => id !== null));
+  const onPhoto = new Set(people.map((p) => p._id));
+  return members
+    .filter((m) => !onFace.has(m._id))
+    .map((m) => ({
+      userId: m._id,
+      label: labelOf(m._id, me, m.name),
+      checked: onPhoto.has(m._id),
+      enabled: allowed.has(m._id),
+      note: allowed.has(m._id) ? null : ("geen toestemming" as const),
+      named: m._id === me || Boolean(m.name?.trim()),
+    }))
+    .sort((a, b) => Number(b.enabled) - Number(a.enabled) || byLabel(me, (r: typeof a) => r.named)(a, b))
+    .map(({ userId, label, checked, enabled, note }) => ({ userId, label, checked, enabled, note }));
+}
+
+/** Opslaan bij "+ Lid": wie erbij kwam toewijzen, wie uitgevinkt werd weghalen. */
+export function noFaceSave(
+  before: readonly string[],
+  after: readonly string[],
+): { assign: string[]; unassign: string[] } {
+  const was = new Set(before);
+  const now = new Set(after);
+  return { assign: after.filter((id) => !was.has(id)), unassign: before.filter((id) => !now.has(id)) };
+}
+
+/** G3: de zin bij zonder smoeltje; `null` is de caller zelf. */
+export function noFaceText(name: string | null): string {
+  return name === null ? "Ik sta erop, maar zonder smoeltje" : `${name} staat erop, maar zonder smoeltje`;
 }
 
 // --- Weigeringen (A-invariant 9) ------------------------------------------------------------
@@ -379,24 +609,12 @@ export function faceRefusal(
   }
 }
 
-// --- Kaarten bij Gezichten indelen (A-invariant 12) -------------------------------------------
+// --- Gezichten indelen (G1, A-invariant 12) ------------------------------------------------
 
-/**
- * Een kaart per groepje: het aantal verschillende foto's, en hooguit `max`
- * gezichten, elk van een andere foto, in de volgorde van de backend.
- */
-export function clusterCard<F extends { photoId: string }>(
-  cluster: { faces: readonly F[] },
-  max: number,
-): { photos: number; sample: F[] } {
-  const seen = new Set<string>();
-  const sample: F[] = [];
-  for (const f of cluster.faces) {
-    if (seen.has(f.photoId)) continue;
-    seen.add(f.photoId);
-    if (sample.length < max) sample.push(f);
-  }
-  return { photos: seen.size, sample };
+/** Het aantal groepjes op de rij in Leden: het getal, "99+" bij meer, niets bij 0. */
+export function clusterCountText({ count, more }: { count: number; more: boolean }): string | null {
+  if (count === 0) return null;
+  return more ? `${count}+` : String(count);
 }
 
 /** "1 foto", "12 foto's". */

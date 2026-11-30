@@ -21,9 +21,9 @@ import { VideoBadge } from "../components/VideoPlayer";
 import { api } from "../convexApi";
 import { useMyGroups } from "../data/homeGroupState";
 import { useLiveQuery } from "../data/useLiveQuery";
-import { clusterCard, consentRow, faceRefusal, groupFaceView, photoCount } from "../lib/faces";
+import { clusterCountText, consentRow, faceRefusal, groupFaceView, photoCount } from "../lib/faces";
 import { memberActions, type Role } from "../lib/groupAdmin";
-import { consentPath, personPath, personPhotoPath, type FaceBase } from "../lib/groupRoutes";
+import { consentPath, personPath, personPhotoPath, sortFacesPath, type FaceBase } from "../lib/groupRoutes";
 import { formatPhotoDate } from "../lib/photos";
 import { videoLabel } from "../lib/videos";
 import { size, space, useTheme } from "../theme";
@@ -566,9 +566,43 @@ function MemberActionsHeaderContent({
   );
 }
 
+// --- De rij in Leden (besluit 4, G1) ----------------------------------------------------------
+
+/**
+ * "Gezichten indelen" met de sleutel en het aantal groepjes uit
+ * `faces.clusterCount` (een lichte telling, "99+"). Een eigen grens: lukt het
+ * tellen niet, dan de rij zonder getal.
+ */
+export function SortFacesRow({ groupId }: { groupId: Id<"groups"> }) {
+  const row = (value: string | null) => (
+    <ListSection>
+      <ListRow
+        title="Gezichten indelen"
+        icon="groups"
+        accessory={<FounderKey />}
+        value={value}
+        onPress={() => router.push(sortFacesPath(groupId))}
+      />
+    </ListSection>
+  );
+  return (
+    <QueryBoundary fallback={() => row(null)}>
+      <SortFacesRowContent groupId={groupId} row={row} />
+    </QueryBoundary>
+  );
+}
+
+function SortFacesRowContent({ groupId, row }: { groupId: Id<"groups">; row: (value: string | null) => ReactElement }) {
+  const count = useLiveQuery(api.faces.clusterCount, { groupId });
+  return row(count ? clusterCountText(count) : null);
+}
+
 // --- Gezichten indelen (besluit 4, A-invariant 12) -------------------------------------------
 
-type Cluster = FunctionReturnType<typeof api.faces.clusters>[number];
+type Cluster = FunctionReturnType<typeof api.faces.clusterSummaries>["page"][number];
+
+// G1 (WP53): zoveel kaarten per stap; meer bij het doorscrollen.
+const CLUSTER_STEP = 20;
 
 const CROP = 56;
 
@@ -622,7 +656,23 @@ function SortFacesContent({ groupId }: { groupId: Id<"groups"> }) {
 
 function Clusters({ groupId, me }: { groupId: Id<"groups">; me: Id<"users"> }) {
   const { colors } = useTheme();
-  const clusters = useLiveQuery(api.faces.clusters, { groupId });
+  // G1: `faces.clusterSummaries`, per stap. Eén live query die groeit (zoals
+  // Mijn foto's): de lijst verschuift niet tussen pagina's, en tijdens het
+  // laden van de volgende stap blijft de vorige staan. Alleen het toegangspad
+  // (useLiveQuery) leest live data (WP15a invariant 6).
+  const [limit, setLimit] = useState(CLUSTER_STEP);
+  const result = useLiveQuery(api.faces.clusterSummaries, {
+    groupId,
+    paginationOpts: { numItems: limit, cursor: null },
+  });
+  const last = useRef<NonNullable<typeof result> | null>(null);
+  if (result !== undefined) last.current = result;
+  const clusters = last.current?.page;
+  const fresh = result !== undefined;
+  const isDone = last.current?.isDone ?? false;
+  const loadMore = () => {
+    if (fresh && !isDone) setLimit((l) => (l === limit ? l + CLUSTER_STEP : l));
+  };
   // "Dit is…": voor welk groepje het blad met de lidkeuze open is.
   const [choosing, setChoosing] = useState<{ cluster: Cluster; photos: number } | null>(null);
   const assignCluster = useMutation(api.faces.assignCluster);
@@ -637,7 +687,10 @@ function Clusters({ groupId, me }: { groupId: Id<"groups">; me: Id<"users"> }) {
 
   // Per antwoord één keer: de kaarten (aantal foto's, drie gezichten). Een
   // kaart die niet veranderde, houdt dezelfde gezichten (zie ClusterCardView).
-  const cards = useMemo(() => clusters?.map((cluster) => ({ cluster, card: clusterCard(cluster, 3) })), [clusters]);
+  const cards = useMemo(
+    () => clusters?.map((cluster) => ({ cluster, card: { photos: cluster.photoCount, sample: cluster.samples } })),
+    [clusters],
+  );
   // Handelingen via een ref: de kaarten hoeven niet opnieuw te tekenen als ze veranderen.
   const handlers = useRef<{ assign: (c: Cluster, photos: number) => void; notMember: (c: Cluster) => void }>(null!);
 
@@ -780,6 +833,9 @@ function Clusters({ groupId, me }: { groupId: Id<"groups">; me: Id<"users"> }) {
         windowSize={5}
         maxToRenderPerBatch={4}
         removeClippedSubviews
+        onEndReached={loadMore}
+        onEndReachedThreshold={1}
+        ListFooterComponent={!fresh && cards.length > 0 ? <LoadingState /> : undefined}
       />
     </SafeAreaView>
   );
@@ -820,7 +876,7 @@ const ClusterCardView = memo(
     handlers,
   }: {
     cluster: Cluster;
-    card: { photos: number; sample: Cluster["faces"] };
+    card: { photos: number; sample: Cluster["samples"] };
     running: Running | undefined;
     status: Status;
     handlers: RefObject<CardHandlers>;
