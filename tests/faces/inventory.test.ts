@@ -70,12 +70,15 @@ describe("A16: de publieke paden", () => {
     expect(Object.keys(convexModules)).toContain("../../convex/faces.ts");
   });
 
-  it("precies vijf queries en vijf mutations; geen publieke action", () => {
+  it("precies zeven queries en vijf mutations; geen publieke action", () => {
     const pub = [...allFunctions()].filter(([n, fn]) => n.startsWith("faces:") && fn.isPublic === true);
     const queries = pub.filter(([, fn]) => fn.isQuery).map(([n]) => n).sort();
     const mutations = pub.filter(([, fn]) => fn.isMutation).map(([n]) => n).sort();
     const actions = pub.filter(([, fn]) => fn.isAction).map(([n]) => n);
     expect(queries).toEqual([
+      // WP53: de gepagineerde samenvatting en de telling.
+      "faces:clusterCount",
+      "faces:clusterSummaries",
       "faces:clusters",
       "faces:consentingMembers",
       "faces:myConsent",
