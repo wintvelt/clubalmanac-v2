@@ -41,6 +41,7 @@ import {
   type Who,
   type World,
 } from "./_faces";
+import { runSwitchCheck } from "./_scale";
 
 // WP43 besluit 20 (Wouter, 2026-11-29), §A4.3, §A8 "De schakelaar per groep",
 // §A10 FG1, FG2 en "Bestaande data", §A11, A-keuze 20, 21.
@@ -360,10 +361,13 @@ describe("bestaande data (A10): schakelaar leeg na de deploy", () => {
     const w = await seedWorld(t);
     const service = new FakeService();
     await legacy(t, w, service);
-    const lines = async () =>
-      ((await t.query(internal.migration.integrityReport, {})) as string[]).filter(
+    // WP55 invariant 4: MON1 leest de uitkomst van de controle in stappen.
+    const lines = async () => {
+      await runSwitchCheck(t);
+      return ((await t.query(internal.migration.integrityReport, {})) as string[]).filter(
         (l) => /gezichtskenmerken/i.test(l) && /schakelaar/i.test(l),
       );
+    };
     vi.setSystemTime(Date.now() + HOUR);
     expect(await lines()).toEqual([]);
     vi.setSystemTime(Date.now() + 2 * HOUR);

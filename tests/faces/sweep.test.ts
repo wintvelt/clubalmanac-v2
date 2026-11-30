@@ -30,6 +30,7 @@ import {
   type T,
   type World,
 } from "./_faces";
+import { runSwitchCheck } from "./_scale";
 
 // WP43 fix-cyclus 6 (audit en red-team van besluit 20); §A10 FG3, FG2, §A11, §A13.
 //   1. Het vangnet draait dagelijks (cron "faces switch sweep", 04:15 UTC,
@@ -175,6 +176,8 @@ describe("2. geen blinde vlek boven de batchgrens", () => {
     const onFaces = await bulkFaces(t, w, 4100, inClub(w), FIXED_NOW + 5 * DAY, "aan");
     const [offFace] = await bulkFaces(t, w, 1, inOther(w), FIXED_NOW + 20 * DAY, "uit");
     vi.setSystemTime(FIXED_NOW + 3 * HOUR);
+    // WP55 invariant 4: MON1 leest de uitkomst van de controle in stappen.
+    await runSwitchCheck(t);
     const lines = ((await t.query(internal.migration.integrityReport, {})) as string[]).filter(
       (l) => /gezichtskenmerken/i.test(l) && /schakelaar/i.test(l),
     );
