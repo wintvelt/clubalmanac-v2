@@ -328,7 +328,7 @@ Uit de gate met dev-builds 104–106. Mockup: [`WP50-mockup-koppelen.html`](./WP
 - **G3. Tekst:** "Ik sta erop, maar zonder smoeltje" / "<naam> staat erop, maar zonder smoeltje" (zonder-smoeltje = op de foto, maar zonder kader, bv. van achteren).
 - **G4. Bezig-toestand** per kaart bij toewijzen en "Geen lid" (design §6), andere kaarten bruikbaar.
 - **G5. Zoomen op Android** komt later, in een aparte Android-ronde.
-- **Open:** of een gewoon lid een automatisch toegewezen gezicht van een ander mag overnemen (wijzigt WP43 besluit 18; dan een eigen backend-WP). Tot dat besluit volgt de app de huidige backend: zo'n gezicht is voor een lid niet te kiezen.
+- **Besluit 18 blijft (Wouter, 2026-11-30):** een gewoon lid kan een gezicht dat bij een ander lid staat niet overnemen; de app volgt de backend.
 
 ### A na de gate (2026-11-30)
 
@@ -354,3 +354,11 @@ Uit de gate met dev-builds 104–106. Mockup: [`WP50-mockup-koppelen.html`](./WP
 - **D4. "+ Lid" opslaan met meer leden** kan per lid weigeren (`MEMBER_DECIDED` als het lid zelf zei dat hij er niet op staat, `NO_CONSENT` niet, want grijs). Advies: één melding met de namen die niet lukten. De rest blijft bewaard. Geen backend.
 - **Randgeval, geen besluit nodig:** een "?" kan bij een verborgen lid horen. Voor de oprichter en voor een gewoon lid geeft de tik dan `MEMBER_DECIDED` (A-invariant 6).
 
+## Gate-uitslag (2026-11-30)
+
+✅ Gate op de iPhone met dev-builds 104 tot 112, tegen dev. Negen fix-cycli: 1 na de audit, 2 en 3 na de eerste gate, 4 tot 9 na de besluiten G1 tot G5 en de builds daarna.
+
+- Voor de schermen kwamen er drie backend-WP's bij: WP51 (reads), WP53 (samenvatting van de groepjes) en WP54 ("al op x/y" in Wie is dit?).
+- Bewerk groep en Bewerk album zijn een potlood naast de titel (`EditableTitle`), op het midden van de eerste titelregel.
+- Kaders en labels hebben schermmaat: bij zoomen een dunne lijn en een rond "?"-bolletje.
+- **Niet in deze gate:** Android (zoom in de bewerkstand, G5) volgt in een aparte Android-ronde.
