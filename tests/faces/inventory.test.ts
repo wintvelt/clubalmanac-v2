@@ -70,7 +70,7 @@ describe("A16: de publieke paden", () => {
     expect(Object.keys(convexModules)).toContain("../../convex/faces.ts");
   });
 
-  it("precies zeven queries en vijf mutations; geen publieke action", () => {
+  it("precies acht queries en vijf mutations; geen publieke action", () => {
     const pub = [...allFunctions()].filter(([n, fn]) => n.startsWith("faces:") && fn.isPublic === true);
     const queries = pub.filter(([, fn]) => fn.isQuery).map(([n]) => n).sort();
     const mutations = pub.filter(([, fn]) => fn.isMutation).map(([n]) => n).sort();
@@ -78,6 +78,8 @@ describe("A16: de publieke paden", () => {
     expect(queries).toEqual([
       // WP53: de gepagineerde samenvatting en de telling.
       "faces:clusterCount",
+      // WP54: per lid hoeveel foto's van een groepje hij al heeft.
+      "faces:clusterMembers",
       "faces:clusterSummaries",
       "faces:clusters",
       "faces:consentingMembers",

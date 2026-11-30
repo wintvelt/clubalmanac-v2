@@ -55,6 +55,9 @@ const EXPECTED_PUBLIC_QUERIES = [
   // WP53 §A3: de samenvatting van de groepjes (gepagineerd) en hun aantal;
   // alleen de oprichter, zoals clusters (tests/faces/wp53.test.ts).
   "faces:clusterCount",
+  // WP54: per lid met toestemming hoeveel foto's van een groepje hij al heeft;
+  // alleen de oprichter, zoals clusterSummaries (tests/faces/wp54.test.ts).
+  "faces:clusterMembers",
   "faces:clusterSummaries",
   "faces:clusters",
   "faces:consentingMembers",
