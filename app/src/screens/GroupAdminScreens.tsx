@@ -43,6 +43,7 @@ import { albumPath, groupPath } from "../lib/groupRoutes";
 import { groupErrorKind } from "../lib/groups";
 import { radius, size, space, useTheme } from "../theme";
 import { toMyGroups } from "./AlbumParts";
+import { FaceSwitchBlock } from "./FaceScreens";
 import { LoadError, type CoverPhoto } from "./GroupParts";
 
 // WP28b: Nieuwe groep, Nieuw album (modaal), Bewerk groep en Bewerk album
@@ -312,6 +313,7 @@ function useViewer(groupId: Id<"groups">) {
 function EditGroupContent({ groupId }: { groupId: Id<"groups"> }) {
   const group = useLiveQuery(api.groups.getWithCover, { groupId });
   const rights = useViewer(groupId);
+  const me = useLiveQuery(api.users.profile, {});
   const update = useMutation(api.groups.update);
   const remove = useMutation(api.groups.remove);
   const { userId } = useAuth();
@@ -327,6 +329,9 @@ function EditGroupContent({ groupId }: { groupId: Id<"groups"> }) {
       canEdit={rights.editGroup}
       canDelete={rights.deleteGroup}
       withDescription
+      // WP50 besluit 7: de schakelaar van de oprichter, los van Bewaar.
+      // C7: niet op het web (daar opent Bewerk groep niet).
+      extra={me ? <FaceSwitchBlock groupId={groupId} group={group} me={me._id} /> : null}
       save={(changes) => update({ groupId, ...changes })}
       removeCover={() => update({ groupId, coverPhotoId: null })}
       remove={async () => {
@@ -407,6 +412,7 @@ function EditForm({
   save,
   removeCover,
   remove,
+  extra,
 }: {
   kind: Kind;
   stored: Stored;
@@ -417,6 +423,8 @@ function EditForm({
   save: (changes: { name?: string; description?: string; sortDate?: number }) => Promise<unknown>;
   removeCover: () => Promise<unknown>;
   remove: () => Promise<void>;
+  // WP50: onder Bewaar, bv. de schakelaar van gezichtsherkenning.
+  extra?: ReactNode;
 }) {
   const texts = TEXTS[kind];
   // null: niets aangeraakt, het formulier volgt de live waarden.
@@ -544,6 +552,8 @@ function EditForm({
           </View>
         </>
       )}
+
+      {extra}
 
       {canDelete && (
         <View style={[styles.field, styles.danger]}>

@@ -31,6 +31,10 @@ export default function Layout() {
       {/* WP48: één declaratie; de terugknop zegt "Geld". */}
       <Stack.Screen name="groep/[groupId]/declaratie/[claimId]" options={{ title: "Declaratie", headerBackTitle: "Geld" }} />
       <Stack.Screen name="groep/[groupId]/bewerken" options={{ title: "Bewerk groep" }} />
+      {/* WP50: gezichtsherkenning. De titel van "Foto's met …" zet het scherm zelf. */}
+      <Stack.Screen name="groep/[groupId]/gezichten" options={{ title: "Gezichten indelen" }} />
+      <Stack.Screen name="groep/[groupId]/persoon/[userId]/index" options={{ title: "Foto's" }} />
+      <Stack.Screen name="groep/[groupId]/persoon/[userId]/foto/[photoId]" options={photoDetailRouteOptions} />
       <Stack.Screen name="groep/[groupId]/album/[albumId]/bewerken" options={{ title: "Bewerk album" }} />
       <Stack.Screen
         name="nieuwe-groep"

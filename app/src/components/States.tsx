@@ -22,8 +22,8 @@ export function LoadingState({ label }: { label?: string }) {
 type EmptyProps = {
   icon: IconName;
   title: string;
-  // Eén zin uitleg.
-  text: string;
+  // Eén zin uitleg. WP50: mag ontbreken (alleen de kop).
+  text?: string;
   // De zichtbare hoofdknop, bv. "Nieuw album".
   children?: ReactNode;
 };
@@ -41,9 +41,11 @@ export function EmptyState({ icon, title, text, children }: EmptyProps) {
       <Text variant="emptyTitle" style={styles.center} accessibilityRole="header">
         {title}
       </Text>
-      <Text color="muted" style={styles.center}>
-        {text}
-      </Text>
+      {text ? (
+        <Text color="muted" style={styles.center}>
+          {text}
+        </Text>
+      ) : null}
       {children && <View style={styles.action}>{children}</View>}
     </View>
   );

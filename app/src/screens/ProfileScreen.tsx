@@ -43,6 +43,7 @@ import {
   type UploadItem,
 } from "../lib/upload";
 import { size, space } from "../theme";
+import { InvitesAndFacesSection } from "./FaceScreens";
 
 // WP15b: naam en e-mailadres, en de naam wijzigen. Een eigen live query
 // (users.profile, niet users.current van de poort): zo stopt hij bij een
@@ -147,9 +148,10 @@ export function ProfileScreen() {
 
       {/* WP19b: ontvangen uitnodigingen. WP20 besluit 4: gemelde foto's en de
           wachtrij van de webmaster, alleen als er iets is. */}
-      <ListSection>
+      {/* WP50 besluit 1: direct onder Uitnodigingen de rij Gezichtsherkenning. */}
+      <InvitesAndFacesSection>
         <ListRow title="Uitnodigingen" icon="mail" onPress={() => router.push("/profiel/uitnodigingen")} />
-      </ListSection>
+      </InvitesAndFacesSection>
       <QueryBoundary fallback={() => null}>
         <FlagRows />
       </QueryBoundary>

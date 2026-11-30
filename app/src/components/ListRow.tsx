@@ -12,14 +12,19 @@ type RowProps = {
   danger?: boolean;
   // Uit voor een rij die niet naar een ander scherm gaat, zoals Uitloggen.
   chevron?: boolean;
+  // WP50: rechts de stand of een aantal ("Aan", "214"), in `muted`.
+  value?: string | null;
+  // WP50: achter de titel, bv. de gele sleutel van de oprichter (decoratief).
+  accessory?: ReactNode;
 };
 
-export function ListRow({ title, onPress, icon, danger = false, chevron = !danger }: RowProps) {
+export function ListRow({ title, onPress, icon, danger = false, chevron = !danger, value, accessory }: RowProps) {
   const { colors } = useTheme();
   const tint = danger ? colors.danger : colors.primary;
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={value ? `${title}, ${value}` : undefined}
       onPress={onPress}
       style={({ pressed }) => [styles.row, pressed && { backgroundColor: colors.line }]}
     >
@@ -27,6 +32,12 @@ export function ListRow({ title, onPress, icon, danger = false, chevron = !dange
       <Text variant="listRow" style={[styles.title, danger && { color: colors.danger }]}>
         {title}
       </Text>
+      {accessory}
+      {value ? (
+        <Text variant="meta" color="muted">
+          {value}
+        </Text>
+      ) : null}
       {chevron && <Icon name="chevron" size={20} color={colors.muted} />}
     </Pressable>
   );

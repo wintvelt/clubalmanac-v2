@@ -1,5 +1,5 @@
 import { router, Stack, useLocalSearchParams } from "expo-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   type FlatList,
   Platform,
@@ -42,6 +42,18 @@ import {
   type MenuContext,
 } from "./PhotoMenu";
 import { WebPager } from "../components/WebPager";
+import { personPath } from "../lib/groupRoutes";
+import {
+  FacePickOverlay,
+  PickInfo,
+  facePickLayer,
+  PeopleLine,
+  PhotoFacesProbe,
+  useFaceActions,
+  useFacesFor,
+  useImageSizes,
+  usePickChrome,
+} from "./FaceParts";
 
 // WP17c kernvondst 5: het detail vanuit Mijn foto's. Swipen door je eigen
 // foto's, in de volgorde en met de schakelaar van het raster (dezelfde live
@@ -118,7 +130,39 @@ function DetailContent({
   const photo = shown?.[index];
   const menu = usePhotoMenu({ place: null, ctx, photoIds: ids, onFeedback: setFeedback , sharePhoto: useSharePhoto() });
   const menuPhoto = photo ? menuPhotoOf(photo) : undefined;
-  const hasActions = menu.hasActions(menuPhoto);
+  // WP50: de gezichten van de foto in beeld, en de gezichtsacties boven de rest.
+  const { faces, onReport } = useFacesFor(photo?._id);
+  const faceActions = useFaceActions({ me: me?._id, photo: menuPhoto, faces, onFeedback: setFeedback });
+  const hasActions = menu.hasActions(menuPhoto, faceActions.extra.length);
+  // WP50 fix-cyclus 3: de kiesstand op de foto ("Dit ben ik…", "Wie staat erop…").
+  const pick = faceActions.pick;
+  const picking = pick !== null;
+  const imageSizes = useImageSizes();
+  const pickOptions = usePickChrome(pick, {
+    standHidesTabBar: stand.allowed && !stand.view.tabBar,
+    black: stand.allowed && stand.view.black,
+  });
+  // De kaders staan in de foto zelf, zodat ze meezoomen; het fotovak is dat van de stand.
+  const pickPhotoLayer =
+    pick && menuPhoto && faces && me && page
+      ? facePickLayer({
+          pick,
+          photo: menuPhoto,
+          faces,
+          me: me._id,
+          frame: page,
+          image: imageSizes.of(current),
+        })
+      : null;
+  const facesNode = photo && me && (
+    <PhotoFacesProbe
+      photoId={photo._id}
+      routeGroupId={null}
+      me={me._id}
+      isVideo={photo.video !== undefined}
+      onReport={onReport}
+    />
+  );
   // WP33 invariant 7, C5: het informatieblok vervaagt mee met de swipe.
   const swipe = useSwipeInfo(index, ids.length, page?.width ?? 0);
   const infoPhoto = shown?.[swipe.infoIndex] ?? photo;
@@ -139,8 +183,8 @@ function DetailContent({
 
   const title = photo ? formatPhotoDate(photo) : "Foto";
   const actions =
-    hasActions && menuPhoto ? (
-      <ActionsButton onPress={() => menu.open(menuPhoto)} onDark={stand.view.black} />
+    hasActions && menuPhoto && !picking ? (
+      <ActionsButton onPress={() => menu.open(menuPhoto, faceActions.extra)} onDark={stand.view.black} />
     ) : undefined;
   const header = (
     <Stack.Screen
@@ -148,18 +192,43 @@ function DetailContent({
         title,
         headerRight: actions ? () => actions : undefined,
         ...headerOptions,
+        ...pickOptions,
       }}
     />
   );
-  const feedbackNode = menu.sharing ? (
+  const feedbackNode = picking ? null : menu.sharing ? (
     <SharingProgress />
   ) : (
     feedback && <ActionFeedback feedback={feedback} onClose={() => setFeedback(null)} />
   );
-  const infoNode = infoPhoto && (
-    <Animated.View style={swipe.infoStyle}>
-      <PhotoInfo photo={infoPhoto} />
+  // WP50 fix-cyclus 6: tijdens de bewerkstand staat Zonder smoeltje in het
+  // infoblok (zelfde plek, dus de foto verschuift niet).
+  const infoNode = pick && !(stand.allowed && stand.view.black) ? (
+    <PickInfo pick={pick} />
+  ) : (
+    infoPhoto && (
+    <Animated.View
+      style={swipe.infoStyle}
+      pointerEvents={picking ? "none" : "auto"}
+      accessibilityElementsHidden={picking}
+      importantForAccessibility={picking ? "no-hide-descendants" : "auto"}
+    >
+      <PhotoInfo
+        photo={infoPhoto}
+        people={
+          me && infoPhoto === photo ? (
+            <PeopleLine
+              me={me._id}
+              faces={faces}
+              exifOrientation={infoPhoto.exifOrientation}
+              inset={false}
+              onPerson={(userId, name) => router.push(personPath({ kind: "mine" }, userId, name))}
+            />
+          ) : null
+        }
+      />
     </Animated.View>
+    )
   );
   const photos =
     page &&
@@ -189,6 +258,8 @@ function DetailContent({
         scrollEventThrottle={16}
         horizontal
         pagingEnabled
+        // WP50: in de kiesstand niet naar een andere foto.
+        scrollEnabled={!picking}
         showsHorizontalScrollIndicator={false}
         keyExtractor={(p) => p._id}
         getItemLayout={(_, i) => ({ length: page.width, offset: page.width * i, index: i })}
@@ -211,27 +282,41 @@ function DetailContent({
             photo={item}
             box={page}
             active={item._id === current}
-            onTap={stand.onTap}
+            onTap={picking ? undefined : stand.onTap}
+            onImageSize={imageSizes.report(item._id)}
+            picking={picking}
+            pickTarget={picking && item._id === current}
+            pickLayer={picking && item._id === current ? (pickPhotoLayer ?? undefined) : undefined}
             onFullscreenExit={stand.restoreStatusBar}
           />
         )}
       />
     ));
 
+  const pickLayer = pick ? <FacePickOverlay pick={pick} black={stand.allowed && stand.view.black} /> : null;
+  const photoArea = photos && (
+    <View style={styles.fill}>
+      {photos}
+      {pickLayer}
+    </View>
+  );
+
   // WP46: op de telefoon de standen; op de iPad en het web zoals voorheen.
   if (stand.allowed) {
     return (
       <>
         {header}
+        {facesNode}
+        {faceActions.sheet}
         <DetailStatusBar stand={stand} />
         <PhoneDetailLayout
           layout={phone}
-          photos={photos}
+          photos={photoArea}
           info={infoNode}
           feedback={feedbackNode}
           scrollKey={feedback ?? menu.sharing}
           loading={shown === undefined ? <LoadingState label="Foto laden…" /> : undefined}
-          header={<DetailOverlayHeader stand={stand} title={title} right={actions} />}
+          header={picking ? undefined : <DetailOverlayHeader stand={stand} title={title} right={actions} />}
         />
       </>
     );
@@ -240,13 +325,15 @@ function DetailContent({
   return (
     <SafeAreaView edges={["left", "right", "bottom"]} style={[styles.fill, { backgroundColor: colors.bg }]}>
       {header}
+      {facesNode}
+      {faceActions.sheet}
       {shown === undefined ? (
         <LoadingState label="Foto laden…" />
       ) : (
         <PhotoDetailLayout
           onPage={setMeasuredPage}
           scrollKey={feedback ?? menu.sharing}
-          photos={photos}
+          photos={photoArea}
           below={
             <>
               {feedbackNode && <View style={styles.feedback}>{feedbackNode}</View>}
@@ -260,7 +347,8 @@ function DetailContent({
 }
 
 // Datum en plaats, en in welke albums (geen eigenaar: het is jouw foto).
-function PhotoInfo({ photo }: { photo: MyPhoto }) {
+// WP50: daartussen "Op deze foto" (`people`, A-invariant 3).
+function PhotoInfo({ photo, people }: { photo: MyPhoto; people?: ReactNode }) {
   const meta = [formatPhotoDate(photo), photo.locationLabel].filter(Boolean).join(" · ");
   return (
     <View style={styles.info}>
@@ -273,6 +361,7 @@ function PhotoInfo({ photo }: { photo: MyPhoto }) {
           {meta}
         </Text>
       </View>
+      {people}
       <PhotoAlbums photoId={photo._id} inset={false} />
     </View>
   );

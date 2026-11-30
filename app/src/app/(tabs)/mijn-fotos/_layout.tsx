@@ -9,6 +9,9 @@ export default function Layout() {
       <Stack.Screen name="foto/[photoId]" options={photoDetailRouteOptions} />
       <Stack.Screen name="draaien/[photoId]" options={{ title: "Draaien" }} />
       <Stack.Screen name="locatie/[photoId]" options={{ title: "Locatie wijzigen" }} />
+      {/* WP50: "Foto's met …" vanuit een naam onder een eigen foto. */}
+      <Stack.Screen name="persoon/[userId]/index" options={{ title: "Foto's" }} />
+      <Stack.Screen name="persoon/[userId]/foto/[photoId]" options={photoDetailRouteOptions} />
     </Stack>
   );
 }

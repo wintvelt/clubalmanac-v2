@@ -115,3 +115,46 @@ export function newClaimPath(groupId: string): string {
 export function claimPath(groupId: string, claimId: string): string {
   return `${groupPath(groupId)}/declaratie/${encodeURIComponent(claimId)}`;
 }
+
+// WP50: gezichtsherkenning. "Foto's met …" (A-invariant 13) en het detail dat
+// door die lijst veegt (C6) staan in de stack waar je vandaan komt: de groep
+// (Leden, of een naam onder een foto in een album), Mijn foto's (een naam
+// onder een eigen foto) of Profiel ("Foto's waarop ik sta"). Alleen vanuit de
+// groep is er "In <groep>". `naam` is de naam die het vorige scherm al van de
+// backend had, voor de titel.
+export type FaceBase = { kind: "group"; groupId: string } | { kind: "mine" } | { kind: "profile" };
+
+function faceBasePath(base: FaceBase): string {
+  if (base.kind === "group") return groupPath(base.groupId);
+  return base.kind === "mine" ? "/mijn-fotos" : "/profiel";
+}
+
+function nameQuery(name: string | null | undefined): string {
+  return name ? `naam=${encodeURIComponent(name)}` : "";
+}
+
+export function personPath(base: FaceBase, userId: string, name?: string | null): string {
+  const q = nameQuery(name);
+  return `${faceBasePath(base)}/persoon/${encodeURIComponent(userId)}${q ? `?${q}` : ""}`;
+}
+
+// `inGroup`: het detail veegt door de foto's "In <groep>" (anders "Overal").
+export function personPhotoPath(
+  base: FaceBase,
+  userId: string,
+  photoId: string,
+  opts: { inGroup: boolean; name?: string | null },
+): string {
+  const q = [opts.inGroup ? "in=groep" : "", nameQuery(opts.name)].filter(Boolean).join("&");
+  return `${faceBasePath(base)}/persoon/${encodeURIComponent(userId)}/foto/${encodeURIComponent(photoId)}${q ? `?${q}` : ""}`;
+}
+
+// WP50 besluit 4: "Gezichten indelen" van de oprichter, onder de groep.
+export function sortFacesPath(groupId: string): string {
+  return `${groupPath(groupId)}/gezichten`;
+}
+
+// WP50 besluit 1: het toestemmingsscherm in Profiel.
+export function consentPath(): string {
+  return "/profiel/gezichtsherkenning";
+}

@@ -7,6 +7,7 @@ import Animated, { useAnimatedRef, useScrollOffset } from "react-native-reanimat
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { BackPill } from "../components/BackPill";
+import { EditableTitle, type TitleEdit } from "../components/EditableTitle";
 import { Gradient } from "../components/Gradient";
 import { Icon } from "../components/Icon";
 import { LetterTile } from "../components/LetterTile";
@@ -220,14 +221,14 @@ function AlbumContent({ groupId, albumId }: { groupId: Id<"groups">; albumId: Id
   const grid = wide ? wideGrid(width - SIDE_WIDTH - 2 * size.screenMargin, GAP) : null;
   const columns = grid ? grid.columns : columnsFor(width);
   const tile = grid ? grid.tile : Math.floor((width - GAP * (columns - 1)) / columns);
-  // "Selecteer", "Kaart" en "Bewerk album": onder de titel, in de kop of de kolom.
+  // "Selecteer" en "Kaart": onder de titel, in de kop of de kolom.
   // WP36 (besluit 3, U11): op het web ook "Toevoegen", voor elk lid
   // van de groep (zoals de + op iOS); de kiezer opent in de tik (U9).
   const webAdd = WEB_UPLOAD && ctx !== undefined;
   // WP40 A5: tijdens de selectie onzichtbaar, maar de rij houdt haar plek; zo
   // verspringen de foto's niet als hij weggaat en terugkomt.
   const action =
-    canEdit || webAdd || (ctx && shown && shown.length > 0) ? (
+    webAdd || (ctx && shown && shown.length > 0) ? (
       <Hide hidden={selecting} style={styles.barRow}>
         {webAdd ? (
           <SmallButton
@@ -261,18 +262,20 @@ function AlbumContent({ groupId, albumId }: { groupId: Id<"groups">; albumId: Id
             }}
           />
         ) : null}
-        {canEdit ? (
-          <SmallButton
-            title="Bewerk album"
-            icon="edit"
-            onPress={() => {
-              setFeedback(null);
-              router.push(editAlbumPath(groupId, albumId));
-            }}
-          />
-        ) : null}
       </Hide>
     ) : null;
+  // WP50 fix-cyclus 9: "Bewerk album" als klein potlood naast de titel; tijdens
+  // de selectie onzichtbaar, met zijn plek (zoals de knoppenrij).
+  const editAlbum: TitleEdit | undefined = canEdit
+    ? {
+        label: "Bewerk album",
+        hidden: selecting,
+        onPress: () => {
+          setFeedback(null);
+          router.push(editAlbumPath(groupId, albumId));
+        },
+      }
+    : undefined;
   const filterBar = hasVideos ? (
     <SegmentedTabs
       tabs={(["alle", "fotos", "videos"] as const).map((key) => ({ key, title: MEDIA_FILTER_LABELS[key] }))}
@@ -382,6 +385,7 @@ function AlbumContent({ groupId, albumId }: { groupId: Id<"groups">; albumId: Id
             cover={album?.cover}
             description={album?.description}
             meta={album ? albumMeta(album, mediaCounts(shown)) : undefined}
+            titleEdit={editAlbum}
           >
             {headerAction}
           </WideSide>
@@ -435,6 +439,7 @@ function AlbumContent({ groupId, albumId }: { groupId: Id<"groups">; albumId: Id
                 album={album}
                 counts={mediaCounts(shown)}
                 action={headerAction}
+                titleEdit={editAlbum}
                 selecting={selecting}
               />
             </View>
@@ -735,6 +740,7 @@ function AlbumHeader({
   album,
   counts,
   action,
+  titleEdit,
   selecting = false,
 }: {
   groupId: Id<"groups">;
@@ -742,6 +748,8 @@ function AlbumHeader({
   counts: { photos: number; videos: number } | undefined;
   // WP17b: "Selecteer", op een eigen regel (design.md §3).
   action?: ReactNode;
+  // WP50 fix-cyclus 9: het potlood naast de titel (Bewerk album).
+  titleEdit?: TitleEdit;
   // WP40: in de selectiestand geen terugknop (Annuleren is de weg terug).
   selecting?: boolean;
 }) {
@@ -800,9 +808,7 @@ function AlbumHeader({
       </MotionHeader>
       {album !== undefined && (
         <View style={[styles.column, styles.intro]}>
-          <Text variant="title" accessibilityRole="header">
-            {album.name}
-          </Text>
+          <EditableTitle title={album.name} edit={titleEdit} />
           {album.description ? <Text>{album.description}</Text> : null}
           <Text variant="meta" color="muted">
             {albumMeta(album, counts)}
