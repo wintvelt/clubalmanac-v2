@@ -49,4 +49,74 @@ Het scherm "Gezichten indelen" laadt snel, ook in een grote groep: de app krijgt
 
 ## Spec-criticus aanvullingen (A vult in)
 
-(Leeg in draft.)
+> A, 2026-11-30. Bronnen: `convex/faces.ts` (`clusters`, `openFacesInGroup`, `openFacesInCluster`, `assignCluster`, `markNotMember`, `storeResult`, de cascades in `lib/faceCascade.ts`), het schema, en WP50 (§Antwoorden 2–3, C2: de app gebruikt per groepje 3 gezichten en het aantal foto's, en de rij "Gezichten indelen" toont het aantal groepjes). Medium WP: één tabel, twee reads, één herberekening die op een vaste set plekken wordt aangeroepen, een opbouw en een controle.
+
+### A1. Keuzes
+
+1. **De oude `clusters` blijft** in dit WP, ongewijzigd. WP50 gebruikt hem nu nog. Een volgend klein WP haalt hem weg zodra WP50 op `clusterSummaries` is overgestapt; tot dan is hij ook het orakel in de tests (A8).
+2. **Herberekenen, niet optellen.** De samenvatting van één (groep, groepje) wordt telkens opnieuw berekend uit de gezichten van dat groepje (index `faces.by_cluster`) met per gezicht de groepscheck, precies de regel van `clusters`. Optellen en aftrekken per wijziging lijkt goedkoper, maar elke gemiste plek of dubbele aanroep is blijvende drift; herberekenen is idempotent en een gemiste aanroep herstelt de volgende.
+   - **Waar:** in dezelfde transactie als de wijziging, voor de geraakte (groep, groepje)-paren. Een groepje is klein (tientallen gezichten), dus dat is goedkoop.
+   - **Groepsbrede wijzigingen** (de schakelaar, een album of groep weg, een foto in of uit een album) raken alle groepjes van die foto's in die groep; die worden ook direct herberekend als het om één foto gaat, en anders gepland in stappen (zoals FG1).
+   - **OCC:** tijdens een run raakt elk resultaat de samenvatting van de groepjes van die foto. Twee resultaten tegelijk bestaan niet (één run, één foto per keer), dus het enige conflict is een run tegen een toewijzing van de oprichter in hetzelfde groepje; Convex probeert dan opnieuw. Geen extra wachtrij.
+3. **Grootste eerst met paginering:** een index `by_group_count` op `["groupId", "photoCount"]`, aflopend gelezen. Gelijke aantallen in de volgorde van de index.
+4. **Ook een telling:** WP50 toont op de rij "Gezichten indelen" het aantal groepjes (C2). Daarvoor een aparte read die alleen de samenvattingen van de groep telt (`by_group_count`), niet de gezichten.
+
+### A2. De tabel `clusterSummaries` (invariant 1)
+
+| Veld | Wat |
+|---|---|
+| `groupId` | `v.id("groups")`, verplicht (FK, WP10) |
+| `cluster` | de sleutel van het groepje (`faces.cluster`) |
+| `photoCount` | het aantal verschillende foto's in het deel van de groep met een open gezicht in dit groepje |
+| `samples` | hooguit 3: per gezicht `faceId`, `photoId`, `box`, `exifOrientation` (leeg is 1), `hasFormats`. De eerste drie gezichten in de volgorde van `clusters` (oudste eerst) |
+| `updatedAt` | wanneer herberekend |
+
+Indexen: `by_group_count` (`groupId`, `photoCount`) en `by_group_cluster` (`groupId`, `cluster`). Geen kenmerken, score, `ref`, `refScope`, `neverRef` of `expiresAt`. Een groepje zonder open gezichten in de groep heeft **geen** rij (de herberekening haalt hem weg). FK in `MONITORED_FKS`: `clusterSummaries.groupId`; de import vult de tabel niet. De id's in `samples` zijn geen FK voor WP10; de herberekening houdt ze bij.
+
+### A3. De reads (invariant 3, 4)
+
+- `faces.clusterSummaries({ groupId, paginationOpts })`: een gewone pagina (`page`, `isDone`, `continueCursor`) met per groepje `{ clusterId, photoCount, samples: [{ _id, photoId, box, exifOrientation, hasFormats }] }` (`_id` is het gezicht, zoals in `clusters`). Grootste eerst.
+- `faces.clusterCount({ groupId })`: `number`, het aantal groepjes.
+- **Toegang**, precies als `clusters`: geen lid of onbekende groep `NOT_MEMBER`; lid of admin `NOT_ALLOWED`; de oprichter met de schakelaar uit: een lege pagina (`page: []`, `isDone: true`) en `0`.
+- Return-validators zonder `any`; geen andere velden.
+- Het aantal gelezen documenten hangt af van de pagina (hooguit `numItems` rijen), niet van de groep.
+
+### A4. Waar herberekend wordt (invariant 2)
+
+Elke plek die een van deze dingen verandert voor een gezicht met `cluster`: `open`, `cluster`, `userId`, `notMember`, `hasEmbedding`, of de foto weg; en elke plek die verandert in welke groepen een foto staat, of de stand of formaten van een foto:
+
+| Gebeurtenis | Plek |
+|---|---|
+| eerste verwerking (indelen) en een nieuwe ronde (vergeten) | `storeResult` |
+| toewijzen met de hand, ook "dit ben ik" | `assign`, `unassign` |
+| een groepje toewijzen of "geen lid" | `assignCluster`, `markNotMember` |
+| automatisch toegewezen bij een nieuwe beoordeling | `reassessPhotos` (en wat daar het indelen doet) |
+| 30 dagen voorbij | `forgetExpired` (FC2) |
+| toestemming uit, account weg | het wissen van FC1 en U20 |
+| foto weg | `internalRemovePhoto` (P12) |
+| draaien of spiegelen | `photos.rotate` → het nieuwe resultaat (`storeResult`); de stand in `samples` meteen |
+| foto in of uit een album, album weg | `albums.addPhoto`, `placeInAlbum`, `albums.removePhoto`, `albums.remove` |
+| lid uit de groep | `internalRemoveMember` (FG1-achtig: automatische toewijzingen) |
+| groep weg | `deleteGroupCascade`: alle rijen van die groep weg |
+| schakelaar uit en aan | FG1, FG2 |
+| vangnet | FG3 (`sweepSwitchedOff`) |
+| formaten erbij of hersteld | `attachFormats` (`hasFormats` in `samples`) |
+
+### A5. Bestaande data (invariant 6)
+
+`internal.faces.rebuildClusterSummaries({ groupId?: Id<"groups"> })`: herberekent alle samenvattingen van één groep, of van alle groepen met de schakelaar aan, in stappen (zichzelf opnieuw plannen). Idempotent; haalt rijen weg die er niet horen. Runbook (`docs/runbooks/gezichtsherkenning.md`, B-taak): na de deploy op dev één keer `npx convex run faces:rebuildClusterSummaries '{}'`; op prod hetzelfde met `--prod`, ook als daar nog niets staat (doet dan niets).
+
+### A6. Bewaking (invariant 7)
+
+In MON1 een controle: per groep met de schakelaar aan de opgeslagen samenvattingen tegen een herberekening. Per groep met verschil één regel met `groepjes`, `samenvatting` en het id van de groep. De herstel-stap staat in de regel: `faces:rebuildClusterSummaries`. MON1 herstelt niets zelf (WP10: detect-only).
+
+### A7. Wat B bouwt
+
+- schema: `clusterSummaries` (A2).
+- `convex/faces.ts`: de herberekening per (groep, groepje), aangeroepen op de plekken van A4; `clusterSummaries` en `clusterCount` (A3); `rebuildClusterSummaries` (A5); de controle voor MON1 (A6).
+- `MONITORED_FKS`, de readWhitelist-inventaris, het runbook.
+- `clusters`, `assignCluster` en `markNotMember` blijven zoals ze zijn (invariant 5).
+
+### A8. Tests
+
+`tests/faces/wp53.test.ts`: na elke gebeurtenis van A4 een vergelijking tussen alle pagina's van `clusterSummaries` (met kleine pagina's, dus ook de paginering) en wat `clusters` geeft, voor beide groepen; de toegang; de vorm; de volgorde; `clusterCount`; de opbouw op data zonder samenvattingen; de regel in MON1. Aangepast: `tests/migration/fkOracle.ts`, `tests/faces/inventory.test.ts` en `tests/readWhitelist/inventory.test.ts`.
