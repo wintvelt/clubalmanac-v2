@@ -189,3 +189,7 @@ Functies in `convex/faces.ts` die een hele tabel, alle foto's of alle foto's van
   - invariant 4: de cron; dezelfde telling als nu (346 gezichten, nagerekend tegen de huidige MON1); MON1 leest bijna niets; de controle schrijft niets; "liep niet";
   - invariant 5: `status`, FG2/FG1, `reassessGroup`/`reassessUser`, de samenvatting van WP53.
 - **Aangepast (§A5):** `tests/faces/sweep.test.ts`, `tests/faces/groupSwitch.test.ts` en `tests/crons/registration.test.ts`.
+
+## Besluit na A (Wouter, 2026-11-30)
+
+- **B1. De hele controle van de verwijzingen in MON1 in stappen, in dit WP.** Uit §A1: deze controle (`MONITORED_FKS` in `convex/monitoring.ts`) leest op prod nu al ±27.100 van de 32.000 documenten, en na een ronde over Blob bibliotheek ±48.000. De controle gaat in stappen, met een uitkomst-rij, net als de controle van §A5. MON1 leest alleen die rij en meldt het als de controle niet liep. De regels die MON1 meldt, blijven dezelfde. Dit geldt voor alle tabellen in de lijst, niet alleen die van de gezichten. Daarmee valt het vervolg-WP voor de rest van MON1 weg.
