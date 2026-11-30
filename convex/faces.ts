@@ -1326,6 +1326,41 @@ async function openFacesInCluster(
   return out.sort((a, b) => a._creationTime - b._creationTime);
 }
 
+/**
+ * WP54 §A1.2, de ronde: de foto's van het deel van één groepje in de groep,
+ * met per foto het eerste open gezicht uit het groepje (oudste eerst). Dit
+ * zijn precies de foto's die `assignCluster` langsgaat; `clusterMembers` telt
+ * ze als `photoCount`.
+ */
+async function clusterRound(
+  ctx: QueryCtx,
+  groupId: Id<"groups">,
+  clusterId: string,
+): Promise<Map<Id<"photos">, Doc<"faces">>> {
+  const perPhoto = new Map<Id<"photos">, Doc<"faces">>();
+  for (const f of await openFacesInCluster(ctx, groupId, clusterId)) {
+    if (!perPhoto.has(f.photoId)) perPhoto.set(f.photoId, f);
+  }
+  return perPhoto;
+}
+
+/**
+ * WP54 §A1.2, de overslaanregel (WP43 A-keuze 14): `assignCluster` slaat een
+ * foto voor een lid over als het lid zelf over de foto besliste (ook "ik sta
+ * er niet op"), of als het lid al op een ander gezicht van de foto staat. Een
+ * beslissing van de oprichter telt niet: die overschrijft `assignCluster`.
+ * Puur: de aanroeper leest de gezichten en de beslissing zelf.
+ */
+function skipsInRound(
+  userId: Id<"users">,
+  face: Doc<"faces">,
+  facesOnPhoto: Doc<"faces">[],
+  memberDecided: boolean,
+): boolean {
+  if (memberDecided) return true;
+  return facesOnPhoto.some((f) => f.userId === userId && f._id !== face._id);
+}
+
 export const clusters = query({
   args: { groupId: v.id("groups") },
   returns: v.array(
@@ -1607,10 +1642,7 @@ export const assignCluster = mutation({
     const { group } = await requireFounder(ctx, groupId);
     if (group.faceRecognition !== true) return { assigned: 0 }; // besluit 20
     if (!(await getMembership(ctx, userId, groupId)) || !(await hasConsent(ctx, userId))) refuse("NOT_MEMBER");
-    const perPhoto = new Map<Id<"photos">, Doc<"faces">>();
-    for (const f of await openFacesInCluster(ctx, groupId, clusterId)) {
-      if (!perPhoto.has(f.photoId)) perPhoto.set(f.photoId, f);
-    }
+    const perPhoto = await clusterRound(ctx, groupId, clusterId);
     // A6b (WP53 fix-cyclus 2): in deze mutation alleen per foto de beslissing
     // van de oprichter met dat gezicht, en het gezicht uit het groepje (het lid
     // staat er meteen op; de kaart verdwijnt meteen). Het herindelen (het
@@ -1618,9 +1650,8 @@ export const assignCluster = mutation({
     // gepland, in stukken van hooguit ASSIGN_STEP foto's.
     const done: Id<"photos">[] = [];
     for (const [photoId, face] of perPhoto) {
-      if ((await decisionOf(ctx, photoId, userId)).member) continue;
-      const faces = await facesOfPhoto(ctx, photoId);
-      if (faces.some((f) => f.userId === userId && f._id !== face._id)) continue;
+      const memberDecided = (await decisionOf(ctx, photoId, userId)).member !== null;
+      if (skipsInRound(userId, face, await facesOfPhoto(ctx, photoId), memberDecided)) continue;
       await writeDecision(ctx, photoId, userId, "founder", true, face.box, { scope: groupId });
       // Meteen van het lid (onPhoto), uit het groepje; het oordeel van besluit
       // 16 (`ref`) volgt in de geplande stap.
@@ -1640,6 +1671,58 @@ export const assignCluster = mutation({
     // De keten (fix-cyclus 3): alleen de eerste stap; die plant de volgende.
     if (done.length > 0) await ctx.scheduler.runAfter(0, internal.faces.classifyPhotos, {});
     return { assigned: done.length };
+  },
+});
+
+/**
+ * WP54: per lid met toestemming op hoeveel foto's van het groepje hij al
+ * staat. `photoCount` is het aantal foto's in de ronde van `assignCluster`;
+ * `already` het aantal daarvan dat `assignCluster` voor dat lid overslaat
+ * (dezelfde ronde en overslaanregel, invariant 2). Toegang zoals
+ * `clusterSummaries`; met de schakelaar uit leeg. Leest alleen het deel van
+ * het groepje (per foto één keer de gezichten en de beslissingen) en de leden
+ * van de groep; nooit kenmerken (invariant 5).
+ */
+export const clusterMembers = query({
+  args: { groupId: v.id("groups"), clusterId: v.string() },
+  returns: v.object({
+    photoCount: v.number(),
+    members: v.array(v.object({ userId: v.id("users"), already: v.number() })),
+  }),
+  handler: async (ctx, { groupId, clusterId }) => {
+    const { group } = await requireFounder(ctx, groupId);
+    if (group.faceRecognition !== true) return { photoCount: 0, members: [] }; // besluit 20
+    // Invariant 4: dezelfde set als `consentingMembers`.
+    const memberIds: Id<"users">[] = [];
+    const memberships = await ctx.db
+      .query("memberships")
+      .withIndex("by_group", (q) => q.eq("groupId", groupId))
+      .collect();
+    for (const m of memberships) {
+      if (memberIds.includes(m.userId)) continue;
+      if (!(await hasConsent(ctx, m.userId))) continue;
+      if (!(await personOf(ctx, m.userId))) continue;
+      memberIds.push(m.userId);
+    }
+    const already = new Map<Id<"users">, number>(memberIds.map((id) => [id, 0]));
+    const round = await clusterRound(ctx, groupId, clusterId);
+    for (const [photoId, face] of round) {
+      const facesOnPhoto = await facesOfPhoto(ctx, photoId);
+      const rows = await ctx.db
+        .query("photoPeople")
+        .withIndex("by_photo", (q) => q.eq("photoId", photoId))
+        .collect();
+      const decidedByMember = new Set(rows.filter((r) => r.by === "member").map((r) => r.userId));
+      for (const userId of memberIds) {
+        if (skipsInRound(userId, face, facesOnPhoto, decidedByMember.has(userId))) {
+          already.set(userId, already.get(userId)! + 1);
+        }
+      }
+    }
+    return {
+      photoCount: round.size,
+      members: memberIds.map((userId) => ({ userId, already: already.get(userId)! })),
+    };
   },
 });
 
