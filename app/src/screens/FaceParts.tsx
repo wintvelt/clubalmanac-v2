@@ -13,6 +13,7 @@ import {
   ScrollView,
   StyleSheet,
   View,
+  useWindowDimensions,
   type GestureResponderEvent,
   type LayoutChangeEvent,
 } from "react-native";
@@ -1059,7 +1060,19 @@ export function FacePickOverlay({ pick, onInsets }: { pick: FacePick; onInsets: 
     const h = Math.ceil(e.nativeEvent.layout.height);
     setBars((before) => (before[key] === h ? before : { ...before, [key]: h }));
   };
-  useEffect(() => onInsets(bars), [bars, onInsets]);
+  // Fix-cyclus 5: de ruimte voor de foto staat vast zolang de stand open is
+  // (alleen na draaien opnieuw). Wisselt de onderste balk van hoogte (een
+  // melding, bezig, een chip erbij), dan verandert de maat van de foto niet,
+  // en blijft de zoom heel: een andere maat tijdens het zoomen brak de
+  // weergave (verschoven, niet meer te pannen).
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const fixed = useRef<{ key: string; insets: PickInsets } | null>(null);
+  useEffect(() => {
+    const key = `${windowWidth}x${windowHeight}`;
+    if (bars.top === 0 || bars.bottom === 0 || fixed.current?.key === key) return;
+    fixed.current = { key, insets: bars };
+    onInsets(bars);
+  }, [bars, onInsets, windowWidth, windowHeight]);
   // Bij het sluiten weer de hele pagina voor de foto.
   useEffect(() => () => onInsets({ top: 0, bottom: 0 }), [onInsets]);
 
@@ -1100,21 +1113,32 @@ export function FacePickOverlay({ pick, onInsets }: { pick: FacePick; onInsets: 
         </View>
         {mode.done ? textButton("Klaar", pick.close) : <View style={styles.pickCancel} />}
       </View>
-      <View onLayout={measure("bottom")} style={[styles.pickBar, styles.pickBottom]}>
-        {pick.notice && (
+      {/* De melding boven de onderste balk, over de foto: de balk verandert er niet door. */}
+      {pick.notice && (
+        <View
+          pointerEvents="box-none"
+          style={[styles.pickNotice, { bottom: (fixed.current?.insets.bottom ?? bars.bottom) + space.s }]}
+        >
           <Notice kind={pick.notice.kind} title={pick.notice.title} message={pick.notice.message}>
             {pick.notice.link && <SmallButton title={pick.notice.link.title} onPress={pick.notice.link.onPress} />}
           </Notice>
-        )}
-        <Text variant="fieldLabel" style={styles.onBar} accessibilityRole="header">
-          Zonder smoeltje
-        </Text>
-        {pick.busy ? (
-          <View style={styles.chips} accessibilityLiveRegion="polite">
-            <ActivityIndicator color="#FFFFFF" />
-            <Text style={styles.onBar}>Bezig…</Text>
-          </View>
-        ) : row ? (
+        </View>
+      )}
+      <View onLayout={measure("bottom")} style={[styles.pickBar, styles.pickBottom]}>
+        <View style={styles.noFaceHead}>
+          <Text variant="fieldLabel" style={styles.onBar} accessibilityRole="header">
+            Zonder smoeltje
+          </Text>
+          {pick.busy && (
+            <View style={styles.noFaceHead} accessibilityLiveRegion="polite" accessibilityLabel="Bezig">
+              <ActivityIndicator color="#FFFFFF" size="small" />
+              <Text variant="albumMeta" style={styles.onBar}>
+                Bezig…
+              </Text>
+            </View>
+          )}
+        </View>
+        {row ? (
           <View style={styles.chips}>
             {row.chips.map((c) => (
               <View key={c.userId} style={styles.chip}>
@@ -1151,8 +1175,11 @@ export function FacePickOverlay({ pick, onInsets }: { pick: FacePick; onInsets: 
 
 type ShownEdit = EditFace<ShownFace> & { rect: Rect; hit: Rect };
 
-/** Wat de foto in de bewerkstand krijgt: de kaders (in de zoom), en wat een tik doet. */
-export type PickLayer = { node: ReactNode; onTap: (x: number, y: number) => void };
+/**
+ * Wat de foto in de bewerkstand krijgt: de kaders (in de zoom; `zoom` is de
+ * zoom van nu, voor de labels), en wat een tik doet.
+ */
+export type PickLayer = { render: (zoom: number) => ReactNode; onTap: (x: number, y: number) => void };
 
 /**
  * De kaders met hun labels in de foto, in punten van de foto zelf (`frame`,
@@ -1206,13 +1233,31 @@ export function facePickLayer({
     }
     if (best) pick.tapFace(best);
   };
-  return { node: <FaceFrameLayer shown={shown} pick={pick} />, onTap };
+  return { render: (zoom) => <FaceFrameLayer shown={shown} pick={pick} zoom={zoom} frame={frame} />, onTap };
 }
 
-/** Met VoiceOver is elk kader een eigen knop, in leesvolgorde. */
-function FaceFrameLayer({ shown, pick }: { shown: ShownEdit[]; pick: FacePick }) {
+/**
+ * Met VoiceOver is elk kader een eigen knop, in leesvolgorde. De kaders zoomen
+ * mee; de labels (naam met ✕, "?") niet: ze houden hun schermmaat (schaal
+ * 1/zoom) en hangen onder hun kader, of erboven als er onder geen plek is. De
+ * ✕ houdt zo ook gezoomd een tikvlak van 44 pt.
+ */
+function FaceFrameLayer({
+  shown,
+  pick,
+  zoom,
+  frame,
+}: {
+  shown: ShownEdit[];
+  pick: FacePick;
+  zoom: number;
+  frame: Size;
+}) {
   const { colors } = useTheme();
   const screenReader = useScreenReader();
+  const z = Math.max(zoom, 1);
+  const gap = LABEL_GAP / z;
+  const height = LABEL_HEIGHT / z;
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
       {shown.map((c) => (
@@ -1230,35 +1275,47 @@ function FaceFrameLayer({ shown, pick }: { shown: ShownEdit[]; pick: FacePick })
             style={[styles.abs, { left: c.hit.left, top: c.hit.top, width: c.hit.width, height: c.hit.height }]}
           />
         ))}
-      {shown.map((c) => (
-        // Het label onder het kader, gecentreerd; alleen de ✕ is een knop.
-        <View
-          key={`l-${c.faceId}`}
-          pointerEvents="box-none"
-          style={[
-            styles.labelSlot,
-            { left: c.rect.left + c.rect.width / 2 - LABEL_SLOT / 2, top: c.rect.top + c.rect.height + 4 },
-          ]}
-        >
-          <View pointerEvents="box-none" style={[styles.label, c.dimmed && styles.dim]}>
-            <View
-              pointerEvents="none"
-              accessibilityElementsHidden={screenReader}
-              importantForAccessibility="no-hide-descendants"
-            >
-              <Text variant="badge" style={styles.onBar} maxFontSizeMultiplier={1.3}>
-                {c.label}
-              </Text>
+      {shown.map((c) => {
+        const below = c.rect.top + c.rect.height + gap;
+        const above = below + height > frame.height && c.rect.top - gap - height >= 0;
+        return (
+          // Het label bij het kader, gecentreerd; alleen de ✕ is een knop.
+          <View
+            key={`l-${c.faceId}`}
+            pointerEvents="box-none"
+            style={[
+              styles.labelSlot,
+              {
+                left: c.rect.left + c.rect.width / 2 - LABEL_SLOT / 2,
+                top: above ? c.rect.top - gap - LABEL_HEIGHT : below,
+                transform: [{ scale: 1 / z }],
+                transformOrigin: above ? "50% 100%" : "50% 0%",
+              },
+            ]}
+          >
+            <View pointerEvents="box-none" style={[styles.label, c.dimmed && styles.dim]}>
+              <View
+                pointerEvents="none"
+                accessibilityElementsHidden={screenReader}
+                importantForAccessibility="no-hide-descendants"
+              >
+                <Text variant="badge" style={styles.onBar} maxFontSizeMultiplier={1.3}>
+                  {c.label}
+                </Text>
+              </View>
+              {c.remove && <RemoveButton label={c.label} onPress={() => pick.remove(c.userId!)} onPhoto />}
             </View>
-            {c.remove && <RemoveButton label={c.label} onPress={() => pick.remove(c.userId!)} onPhoto />}
           </View>
-        </View>
-      ))}
+        );
+      })}
     </View>
   );
 }
 
 const LABEL_SLOT = 240;
+/** De hoogte van een label op het scherm (de ✕ is 26 pt), en de ruimte tot het kader. */
+const LABEL_HEIGHT = 30;
+const LABEL_GAP = 4;
 
 function Frame({ rect, free, dimmed, primary }: { rect: Rect; free: boolean; dimmed: boolean; primary: string }) {
   const style = dimmed
@@ -1375,6 +1432,8 @@ const styles = StyleSheet.create({
   pickCancel: { minHeight: size.touchMin, justifyContent: "center" },
   pickTitle: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.xs },
   onBar: { color: "#FFFFFF" },
+  pickNotice: { position: "absolute", left: size.screenMargin, right: size.screenMargin },
+  noFaceHead: { flexDirection: "row", alignItems: "center", gap: space.s },
   bold: { fontWeight: "700" },
   headerRight: { alignItems: "flex-end" },
   headerRightButton: { minHeight: size.touchMin, justifyContent: "center" },

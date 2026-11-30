@@ -924,9 +924,19 @@ function ZoomableImage({
   pickLayer?: PickLayer;
 }) {
   const [zoom, setZoom] = useState(1);
-  // WP50: in de kiesstand de hele foto, zonder zoom (de kaders rekenen daarmee).
+  // WP50 fix-cyclus 5: de zoom van nu (ook tijdens het knijpen), zodat de
+  // labels in de bewerkstand op hun schermmaat blijven.
+  const [liveZoom, setLiveZoom] = useState(1);
+  // WP50: bij het openen en sluiten van de bewerkstand de hele foto.
+  const pickingBefore = useRef(picking);
   useEffect(() => {
-    if (picking) setZoom(1);
+    if (pickingBefore.current === picking) return;
+    pickingBefore.current = picking;
+    // Bij het openen én sluiten van de bewerkstand terug naar passend (de maat
+    // van de foto verandert dan). De prop moet echt wisselen, ook als de
+    // state al 1 was maar er geknepen is.
+    setZoom((z) => (z === 1 ? 1.0001 : 1));
+    setLiveZoom(1);
   }, [picking]);
   // De eerste tik die nog wacht op een eventuele tweede.
   const pending = useRef<{ at: number; timer: ReturnType<typeof setTimeout> | null } | null>(null);
@@ -995,7 +1005,7 @@ function ZoomableImage({
         onImageSize={onImageSize}
       />
       </View>
-      {pickLayer?.node}
+      {pickLayer?.render(liveZoom)}
     </Pressable>
   );
   // WP46 fix-cyclus 2: op Android zoomt de ScrollView niet (WP17a); daar
@@ -1013,7 +1023,15 @@ function ZoomableImage({
       bouncesZoom
       showsHorizontalScrollIndicator={false}
       showsVerticalScrollIndicator={false}
-      scrollEventThrottle={64}
+      scrollEventThrottle={pickLayer ? 16 : 64}
+      onScroll={
+        pickLayer
+          ? (e) => {
+              const z = e.nativeEvent.zoomScale ?? 1;
+              setLiveZoom((before) => (Math.abs(before - z) < 0.01 ? before : z));
+            }
+          : undefined
+      }
       // WP46: slepen in een ingezoomde foto is geen tik.
       onScrollBeginDrag={clearPending}
       onScrollEndDrag={(e) => setZoom(e.nativeEvent.zoomScale ?? 1)}
