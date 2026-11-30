@@ -98,7 +98,7 @@ De oude app had geen gezichtsherkenning, geen personen en geen tags (gezocht in 
 5. **Niet verwerkt (`scanned` false) en geen gezichten.**
    - Geen regel "Op deze foto", tenzij er al mensen op staan door een beslissing met de hand. Dan staan die namen er.
    - Geen tekst als "wordt verwerkt": de service op de Macserver kan uit staan (WP43 besluit 2), en dan klopt zo'n tekst dagen niet.
-   - De acties blijven. In de stap "Dit ben ik…" staan dan geen kaders, alleen "Ik sta erop, maar niet in beeld".
+   - De acties blijven. In de bewerkstand staan dan geen kaders; alleen Zonder smoeltje werkt.
    - Een foto met alleen onbekende gezichten krijgt ook geen regel. Het aantal gezichten noemt de app nergens.
 6. **De rij in Profiel.**
    - *Plek:* in het blok met Uitnodigingen, direct daaronder, en boven Gemelde foto's (mockup 1). Rechts de stand ("Aan" of "Uit").
@@ -134,39 +134,51 @@ De oude app had geen gezichtsherkenning, geen personen en geen tags (gezocht in 
    - Een admin ziet hetzelfde als een lid.
    - Wordt iemand oprichter of houdt hij ermee op (`transferFounder`), dan volgt het scherm dat meteen.
 3. **"Op deze foto".**
-   - *Namen:* alleen uit `people` van `onPhoto`. "Jij" voor de caller, vooraan. Dan de anderen met een gezicht, van links naar rechts op de foto zoals je die ziet (rechtop gezet). Dan de mensen zonder gezicht ("niet in beeld"), op naam. Zonder naam: "Naam onbekend".
+   - *Namen:* alleen uit `people` van `onPhoto`. "Jij" voor de caller, vooraan. Dan de anderen met een gezicht, van links naar rechts op de foto zoals je die ziet (rechtop gezet). Dan de mensen zonder smoeltje (zonder kader), op naam. Zonder naam: "Naam onbekend".
    - *Onbekend blijft onbekend:* een gezicht met `userId` null krijgt nooit een naam. De app noemt geen aantal onbekende gezichten.
    - *Geen namen:* dan geen regel.
    - *Plek:* in het infoblok, boven "In album". De regel verandert de maat van het fotogebied niet (WP32 B3).
    - *Tikken:* elke naam is een eigen tikvlak van minstens 44 pt hoog en opent "Foto's met …" van die persoon (bij "Jij": je eigen). Met grote letters lopen de namen door op de volgende regel.
    - *VoiceOver:* de regel leest als "Op deze foto: Jij, …", en elke naam als een link naar de foto's van die persoon.
-4. **Acties.**
-   - *"Dit ben ik…":* als de caller niet in `people` staat, ook zonder toestemming.
-   - *"Ik sta hier niet op":* als hij er wel in staat.
-   - *"Wie staat erop…":* alleen voor de oprichter (A-invariant 1).
-   - Ze staan boven de bestaande acties, in deze volgorde.
-   - Ze staan er niet zolang `onPhoto` laadt, en niet op het web.
-5. **"Dit ben ik…".**
-   - *Zonder toestemming:* eerst de vraag om die aan te zetten, nog geen stap. Wie aanzet, komt terug bij dezelfde foto en kan verder.
-   - *Met toestemming:* een stap die de foto in zijn geheel toont (zonder zoom), met een kader om elk gezicht. Een tik op een kader zegt "dit gezicht ben ik". "Ik sta erop, maar niet in beeld" zegt het zonder gezicht. "Annuleren" sluit de stap zonder iets te doen.
-   - *Gezicht van een ander lid* (zichtbaar in `onPhoto`): staat er wel, maar is niet te kiezen. VoiceOver noemt de naam.
-   - *Gezicht met `userId` null:* te kiezen.
-   - *Gelukt:* de stap sluit, het detail toont "Jij" (live), en er staat een bevestiging op de plek van de meldingen van het detail.
-6. **"Ik sta hier niet op"** werkt meteen, zonder vraag: het is terug te draaien met "Dit ben ik…". Daarna een bevestiging. Sta je op die foto in "Foto's met jou", dan verdwijnt hij daar. Het detail gaat naar de volgende foto, zoals bij verwijderen.
-7. **"Wie staat erop…" (oprichter).**
-   - *Kiezen:* eerst een lid uit `consentingMembers` van zijn groep (A-invariant 1), zonder hemzelf: dat doet hij met "Dit ben ik…".
-   - *Aanwijzen:* dan dezelfde stap als in A-invariant 5, voor dat lid ("Tik op het gezicht van …", "… staat erop, maar niet in beeld"). Het huidige gezicht van dat lid is gemarkeerd; gezichten van andere leden zijn niet te kiezen.
-   - *Niemand te kiezen:* staan er geen leden met toestemming in de lijst, dan zegt de stap dat, zonder lijst.
+4. **Acties (G2).**
+   - *Oprichter* (A-invariant 1): alleen "Wie staat erop… 🔑" (besluit C4).
+   - *Gewoon lid:* alleen "Dit ben ik…", ook als hij al op de foto staat, en ook zonder toestemming. "Ik sta hier niet op" is geen los item meer: dat is de ✕ bij "Jij" in de bewerkstand.
+   - Het item staat boven de bestaande acties. Het staat er niet zolang `onPhoto` laadt, en niet op het web.
+5. **De bewerkstand "Wie staat erop?" (G2).**
+   - *Zonder toestemming* (gewoon lid): eerst de vraag om die aan te zetten, nog geen stand. Wie aanzet, komt terug bij dezelfde foto.
+   - *Op de foto zelf:* kaders met een label, in de foto zoals die in het detail staat. Zoomen kan (iOS), en de kaders zoomen mee. Vegen naar een andere foto, Acties en het wisselen van de stand (WP46) doen niets zolang de stand open is.
+   - *Labels:* "Jij" bij je eigen gezicht, de naam bij een gezicht van een lid dat je mag zien ("Naam onbekend" zonder naam), "?" bij een gezicht met `userId` null.
+   - *Zonder smoeltje* (G3): onder de foto de leden die erop staan zonder kader (in `people`, geen gezicht), als chips: "Jij" vooraan, dan op naam. VoiceOver leest een chip als "<naam> staat erop, maar zonder smoeltje", en "Jij" en "+ Ik" als "Ik sta erop, maar zonder smoeltje" (A-keuze: de zinnen van G3).
+   - *Labels en chips* staan alleen in de bewerkstand. Onder een gewone foto blijft "Op deze foto" (A-invariant 3).
+6. **De bewerkstand voor een gewoon lid.**
+   - *Vrij kader ("?"):* een tik maakt het "Jij" (`assign` met dat gezicht). Stond je al op een ander gezicht, dan verhuis je.
+   - *"Jij":* de ✕ haalt je van de hele foto af (`unassign`). Een tik op het label zelf doet niets.
+   - *Kader met de naam van een ander lid* (WP43 besluit 18, ongewijzigd, Wouter 2026-11-30): herkenbaar niet te kiezen. Het label is gedimd, zonder ✕, en niet tikbaar. VoiceOver zegt "<naam>, niet te kiezen".
+   - *Zonder smoeltje:* "+ Ik" als je niet op de foto staat. De chip "Jij" heeft een ✕, de chips van anderen niet.
+   - *Eén handeling* voert uit en sluit de stand. Er is geen Klaar; "Annuleren" sluit zonder iets te doen.
+   - *Bekend randgeval:* een "?" kan bij een lid horen dat de caller niet mag zien (WP43 besluit 18, 19). Dat is niet van een vrij kader te onderscheiden, dus de tik geeft `MEMBER_DECIDED` en de melding van A-invariant 9. De stand blijft dan open.
+7. **De bewerkstand voor de oprichter.**
+   - *Een tik op een kader* (vrij of met een naam) opent **Wie is dit?**, met de uitsnede van dat gezicht erboven.
+     - *Bovenaan:* staat er al iemand op dat gezicht, dan die persoon met ✕ (weghalen).
+     - *Daaronder:* de leden van zijn groep (`groups.listMembers`), zonder die persoon. Eerst wie vrij te kiezen is ("Jij" vooraan, dan op naam), dan wie al op de foto staat, met "al op deze foto" (kiezen verhuist hem naar dit gezicht), dan wie geen toestemming heeft (niet in `consentingMembers`): grijs, met "geen toestemming", niet te kiezen.
+     - Een lid van een andere groep dat op de foto staat, staat niet in de lijst: de oprichter kan alleen leden van zijn groep toewijzen.
+   - *Kiezen op een vrij kader:* `assign` met dat gezicht.
+   - *Kiezen op een kader met een naam:* eerst die persoon eraf (`unassign`), dan de keuze erop (`assign` met dat gezicht). De backend laat een gezicht van een ander lid niet in één stap overnemen (besluit 18). Zie beslispunt D2 voor een halve uitkomst.
+   - *✕ bij een naam* (op een kader of een chip): `unassign`. Dat lid gaat van de hele foto af.
+   - *Iemand van buiten zijn groep* (op de foto via een andere groep, zichtbaar in `onPhoto`): de oprichter kan die niet weghalen of vervangen (`requireDecider`: alleen leden van zijn groep). Zo'n kader of chip is voor hem net zo gedimd als bij een gewoon lid: geen ✕, niet tikbaar, "<naam>, niet te kiezen".
+   - *"+ Lid" bij Zonder smoeltje:* een lijst met vinkjes en Opslaan. In de lijst staan de leden van de groep die niet op een gezicht staan. Wie nu zonder smoeltje op de foto staat, is aangevinkt. Zonder toestemming: grijs. Opslaan wijst wie erbij kwam toe zonder gezicht, en haalt wie uitgevinkt werd van de foto. Niets veranderd: niets versturen.
+   - Na elke keuze terug naar de foto met kaders. **Klaar** rechtsboven sluit de stand. In de kop staat de sleutel (`founderKey`).
+   - *Wat de app niet weet:* of het lid een toewijzing zelf deed. `onPhoto` geeft dat niet (A-invariant 15). Een ✕, of een vervanging, bij zo'n lid geeft na de tik `MEMBER_DECIDED`. Zie beslispunt D3.
 8. **Kaders.**
    - *Plek:* een kader valt op het gezicht in de foto zoals die getoond wordt. Dat geldt in alle acht standen (ook gespiegeld), na draaien (de plek hangt aan de ruwe pixels, WP43 A1.2), en bij een HEIC (stand leeg, telt als 1).
    - *Maat van het beeld:* de app rekent met de maat van het beeld dat geladen is, niet met `width` en `height` uit de database (die ontbreken bij bijna elke foto op prod).
    - *Wanneer:* kaders verschijnen pas als dat beeld geladen is, en alleen bij een foto met formaten.
    - *Tikvlak:* minstens 44 × 44 pt. Liggen twee vlakken over elkaar, dan telt het gezicht waarvan het midden het dichtst bij de tik ligt.
-   - *Live:* veranderen de gezichten tijdens de stap (een nieuwe run), dan volgen de kaders. Een tik op een gezicht dat net weg is, geeft een melding, en de stap blijft open.
+   - *Live:* veranderen de gezichten tijdens de bewerkstand (een nieuwe run), dan volgen de kaders. Een tik op een gezicht dat net weg is, geeft een melding, en de stand blijft open.
    - *VoiceOver:* de kaders lezen in leesvolgorde, van links naar rechts ("Gezicht 2 van 4").
 9. **Meldingen bij een weigering** (`design.md` §6: onder de handeling, met wat je kunt doen). Alleen de code telt, nooit de tekst van de fout.
    - `NO_CONSENT`: naar het toestemmingsscherm.
-   - `MEMBER_DECIDED` bij de caller zelf met een gezicht: dit gezicht hoort al bij iemand anders; kies een ander gezicht of "niet in beeld". Geen naam.
+   - `MEMBER_DECIDED` bij de caller zelf met een gezicht: dit gezicht hoort al bij iemand anders; kies een ander gezicht, of zet jezelf erop zonder smoeltje (G3). Geen naam.
    - `MEMBER_DECIDED` bij de oprichter: het lid (met naam) besliste zelf al over deze foto. Met een gezicht ook: of dit gezicht hoort al bij iemand anders.
    - `CONSENT_WIPING`: je gegevens worden nog gewist; probeer het zo opnieuw.
    - `NOT_ALLOWED`: alleen de oprichter (bijvoorbeeld net overgedragen).
@@ -182,10 +194,12 @@ De oude app had geen gezichtsherkenning, geen personen en geen tags (gezocht in 
     - *Uitzetten:* eerst een dialoog met een rode knop. De groepjes en de automatische herkenning in deze groep vervallen; wat met de hand is aangewezen, blijft.
     - *Aanzetten:* de foto's moeten nog door de service. Het duurt dus even voor er iets te zien is.
 12. **Gezichten indelen.**
-    - *Kaarten:* een kaart per groepje, in de volgorde van de backend (grootste eerst). Per kaart hooguit drie gezichten van verschillende foto's, rechtop uitgesneden, en het aantal verschillende foto's ("1 foto", "12 foto's").
+    - *Lezen (G1):* de kaarten komen uit `faces.clusterSummaries`, per pagina, en dan meer bij het doorscrollen. De rij in Leden toont het aantal uit `faces.clusterCount`: het getal, "99+" bij `more`, en geen getal bij 0. `faces.clusters` gebruikt de app niet.
+    - *Kaarten:* een kaart per groepje, in de volgorde van de backend (grootste eerst). Per kaart de `samples` van de backend (hooguit drie, met stand en `hasFormats`), rechtop uitgesneden, en `photoCount` ("1 foto", "12 foto's").
+    - *Bezig (G4):* tijdens toewijzen of "Geen lid" staat de bezig-toestand op die kaart (`design.md` §6). De andere kaarten blijven bruikbaar.
     - *"Dit is…":* een lid uit `consentingMembers` kiezen (jijzelf als "Jij"). Daarna de uitkomst: "N foto's toegewezen aan …". Is N kleiner dan het aantal foto's van de kaart, dan zegt de melding dat het lid bij de rest zelf al besliste of er al op staat. N = 0: niets toegewezen, en waarom dat kan.
     - *"Geen lid":* eerst een dialoog met een rode knop (die gezichten komen niet terug).
-    - Een kaart verdwijnt live na de handeling.
+    - De kaart verdwijnt meteen na de handeling. Het herindelen loopt daarna op de achtergrond.
     - *Leeg:* een lege toestand met een kop en een zin.
     - Is de caller geen oprichter meer, of staat de schakelaar uit, dan zegt het scherm dat, met de weg terug.
 13. **"Foto's met …".**
@@ -252,7 +266,16 @@ De oude app had geen gezichtsherkenning, geen personen en geen tags (gezocht in 
 
 - `facesOn({ photoGroups, myGroups })`: doet deze foto mee (A1). `photoGroups` is de lijst van `albums.listForPhoto` (alleen `groupId` telt), `myGroups` die van `groups.listMine` (`_id`, `faceRecognition`, `createdBy`). Een van beide nog niet geladen: `false`.
 - `founderFaceGroup({ me, routeGroupId, photoGroups, myGroups })`: de groep voor de opties van de oprichter, of `null` (A1).
-- `faceMenuItems({ on, me, people, founderGroupId, isVideo })`: de gezichtsacties in volgorde, uit `"thisIsMe"`, `"notOnIt"` en `"whoIsOn"`. `people` nog niet geladen: geen acties (A4). `faceMenuLabel(item)` geeft de tekst.
+- `faceMenuItems({ on, me, people, founderGroupId, isVideo })`: de gezichtsacties: `["whoIsOn"]` voor de oprichter, anders `["thisIsMe"]`. `people` nog niet geladen: geen acties (A4). `faceMenuLabel(item)` geeft de tekst ("Wie staat erop… 🔑", "Dit ben ik…").
+- `editMode(role)`: met `role` `"founder"` of `"member"`. Geeft `{ done, closeAfterAction, key }`: Klaar, of één handeling de stand sluit, en of de sleutel in de kop staat (A6, A7).
+- `editFaces({ role, me, faces, people, members, exifOrientation })`: per gezicht, in leesvolgorde, `{ faceId, label, remove, tap, dimmed, a11y }`. `tap` is `"whoIsThis"`, `"assignMe"` of `null`. `members` zijn de id's van de leden van de groep van de oprichter (A5–A7).
+- `whoIsThis({ me, faceUserId, members, consenting, people, faces })`: de lijst Wie is dit?: `{ current, rows }`. `current` is de persoon op dat gezicht (of `null`); `rows` zijn `{ userId, label, note, enabled }` met `note` "al op deze foto", "geen toestemming" of `null` (A7).
+- `chooseWho({ faceId, current, chosen })`: de aanroepen in volgorde, `{ call: "unassign" | "assign", userId, faceId? }`. `chosen` `null` is de ✕ (A7).
+- `noFaceRow({ role, me, people, faces, members })`: `{ chips, add }`, met per chip `{ userId, label, remove }` en `add` "+ Lid", "+ Ik" of `null` (A5–A7).
+- `noFaceChoices({ me, members, consenting, people, faces })`: de lijst achter "+ Lid": `{ userId, label, checked, enabled, note }` (A7).
+- `noFaceSave(before, after)`: `{ assign, unassign }`: de verschillen tussen de vinkjes vóór en na (A7).
+- `noFaceText(name)`: de zin van G3, met `null` voor jezelf.
+- `clusterCountText({ count, more })`: het getal op de rij in Leden, "99+", of `null` bij 0 (A12, G1).
 - `groupFaceView({ me, group })`: `{ faceSwitch, sortFaces, memberPhotos }` voor Leden en Bewerk groep (A2).
 - `consentRow({ myGroups, consent })`: `{ visible, value }`, met `value` "Aan", "Uit" of `null` zolang `myConsent` laadt (antwoord 6).
 - `displayedBox(box, exifOrientation)`: de plek in de rechtop gezette foto, ook als deel van 0 tot 1 (A8).
@@ -260,9 +283,7 @@ De oude app had geen gezichtsherkenning, geen personen en geen tags (gezocht in 
 - `faceCrop(box, { exifOrientation, image, size })`: waar de rechtop gezette foto staat in een vierkante uitsnede van `size` punten. Het gezicht staat in het midden, helemaal in beeld, en vult minstens de helft (antwoord 3).
 - `cropFormat(box, pixels)`: `"klein"` of `"groot"`, vóór het laden (de maat van het beeld is dan nog niet bekend). *Klein* als de grootste zijde van het gezicht in *klein* (langste zijde 512, WP25) minstens `pixels` pixels is (antwoord 3).
 - `peopleLine({ me, people, faces, exifOrientation })`: de namen van "Op deze foto" in volgorde, als `{ userId, label }` (A3).
-- `faceChoices({ faces, target, exifOrientation })`: per gezicht `"pick"`, `"current"` of `"taken"` voor dit doel, in leesvolgorde (A5, A7, A8).
 - `faceRefusal(error, { action, by, withFace, name })`: `{ title, message, toConsent }` (A9).
-- `clusterCard(cluster, max)`: `{ photos, sample }`: het aantal verschillende foto's, en hooguit `max` gezichten van verschillende foto's (A12).
 - **Bronscan:** de app-code buiten `src/lib` roept elke publieke functie van WP43 §A8 aan die dit WP gebruikt, en de functies hierboven die een scherm nodig heeft. Een gezichts-read staat niet in `src/navigation` of een `_layout`.
 
 ### Tests per invariant
@@ -273,11 +294,11 @@ De oude app had geen gezichtsherkenning, geen personen en geen tags (gezocht in 
 | A2 | `faces.test.ts` (`groupFaceView`) | live na `transferFounder`: gate |
 | A3 | `faces.test.ts` (`peopleLine`) | tikvlak, plek, voorlezen, WP32 B3: audit en gate |
 | A4 | `faces.test.ts` (`faceMenuItems`, `faceMenuLabel`) | web: bronscan van WP35 dekt het menu al |
-| A5–A7 | `faces.test.ts` (`faceChoices`) | de stap zelf, terug na aanzetten, de lijst van de oprichter: gate |
+| A5–A7 | `faces.test.ts` (`editMode`, `editFaces`, `whoIsThis`, `chooseWho`, `noFaceRow`, `noFaceChoices`, `noFaceSave`, `noFaceText`) | zoomen met kaders, vegen uit, de uitsnede, terug na aanzetten, de melding na een weigering: gate |
 | A8 | `faces.test.ts` (`displayedBox` per stand, `faceFrame`) | maat van het geladen beeld, tikvlak 44 pt, overlap: audit en gate |
 | A9 | `faces.test.ts` (`faceRefusal`) | waar de melding staat: gate |
 | A10–A11 | | dialogen, schakelaars, één wijziging per tik: audit en gate |
-| A12 | `faces.test.ts` (`clusterCard`, `faceCrop`, `cropFormat`) | de uitkomst-melding, live verdwijnen: gate |
+| A12 | `faces.test.ts` (`clusterCountText`, `faceCrop`, `cropFormat`); `facesWiring.test.ts` (`clusterSummaries`, `clusterCount`, geen `clusters`) | doorscrollen, bezig per kaart (G4): gate |
 | A13 | | filter en raster hangen af van C3: gate |
 | A14 | `app/tests/facesWiring.test.ts` (bronscan); `liveQueryAccess.test.ts` (bestaat) | alleen de foto in beeld: audit |
 | A15 | | de backend geeft het niet (WP43 A8) |
@@ -308,3 +329,28 @@ Uit de gate met dev-builds 104–106. Mockup: [`WP50-mockup-koppelen.html`](./WP
 - **G4. Bezig-toestand** per kaart bij toewijzen en "Geen lid" (design §6), andere kaarten bruikbaar.
 - **G5. Zoomen op Android** komt later, in een aparte Android-ronde.
 - **Open:** of een gewoon lid een automatisch toegewezen gezicht van een ander mag overnemen (wijzigt WP43 besluit 18; dan een eigen backend-WP). Tot dat besluit volgt de app de huidige backend: zo'n gezicht is voor een lid niet te kiezen.
+
+### A na de gate (2026-11-30)
+
+> A heeft A-invarianten 4 tot 7, 9 en 12, het testcontract en de tests aangepast aan G1 tot G4. Weg: `faceChoices` (de stap met een doel bestaat niet meer), `clusterCard` (de backend geeft `photoCount` en `samples`), en het item "notOnIt". Mockup [`WP50-mockup-koppelen.html`](./WP50-mockup-koppelen.html) wijkt op twee punten af van de tekst van G2. A volgt de tekst (D1).
+
+**Beslispunten**
+
+- **D1. Mockup en tekst van G2 verschillen.** Twee verschillen:
+  - Scherm 3 toont bij een tik op een naam een klein menu ("Iemand anders", "Bas staat er niet op"). G2 zegt: de lijst Wie is dit?, met die persoon bovenaan met ✕.
+  - Scherm 5 (gewoon lid) heeft Klaar. G2 zegt: geen Klaar.
+
+  A volgt de tekst. Advies: zo laten; de mockup bijwerken is niet nodig.
+- **D2. Vervangen is twee stappen.** Een gezicht met Bas aan Eva geven kan niet in één mutation (besluit 18): eerst `unassign` Bas, dan `assign` Eva.
+  - *Weigert de eerste stap* (Bas besliste zelf): er verandert niets.
+  - *Weigert de tweede stap* (Eva zei zelf "ik sta er niet op"): Bas is eraf en Eva staat er niet op.
+  - (a) Zo laten, met een melding die beide zegt ("Bas is eraf gehaald; Eva toewijzen lukte niet: …").
+  - (b) Een backend-mutation "vervang" die het in één transactie doet (eigen WP).
+
+  Advies: **(a)**. Het komt zelden voor, en de oprichter ziet meteen wat er staat.
+- **D3. Een vlag per gezicht "door het lid zelf".** Met zo'n vlag in `onPhoto` (per gezicht en per persoon zonder smoeltje) kan de app een ✕ of vervangen bij die leden vooraf uitzetten voor de oprichter. Nu krijgt hij de melding pas na de tik. Wat de vlag laat zien, kan de oprichter nu al afleiden (WP43 besluit 17, 19). Het is dus geen nieuw privacyrisico, maar het is wel een backend-WP.
+
+  Advies: **nog niet**. Eerst de gate met de melding. Botst de oprichter er vaak op, dan een kleine backend-WP. De vlag helpt niet bij D2 (Eva's beslissing gaat over de foto, niet over een gezicht).
+- **D4. "+ Lid" opslaan met meer leden** kan per lid weigeren (`MEMBER_DECIDED` als het lid zelf zei dat hij er niet op staat, `NO_CONSENT` niet, want grijs). Advies: één melding met de namen die niet lukten. De rest blijft bewaard. Geen backend.
+- **Randgeval, geen besluit nodig:** een "?" kan bij een verborgen lid horen. Voor de oprichter en voor een gewoon lid geeft de tik dan `MEMBER_DECIDED` (A-invariant 6).
+
