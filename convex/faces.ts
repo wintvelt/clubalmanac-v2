@@ -892,6 +892,66 @@ export const setConsent = mutation({
   },
 });
 
+// --- toestemming voor de huidige leden van een groep (WP52) ---------------------------
+
+const SOURCE_MAX_LENGTH = 500;
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
+/**
+ * WP52 §A1: zet voor elk huidig lid van de groep de toestemming aan, na
+ * akkoord buiten de app. Intern, dus alleen met deploy-rechten
+ * (`npx convex run`). Een lid dat al toestemming heeft, blijft precies zoals
+ * hij is; een lid bij wie het wissen loopt (A-keuze 17 van WP43) of waarvan
+ * het account wordt verwijderd, slaat hij over. Een open uitnodiging telt niet
+ * (geen lidmaatschap). Alleen de rij, zoals `setConsent`: geen planning.
+ * Geeft alleen tellingen terug.
+ */
+export const grantConsentForGroup = internalMutation({
+  args: { groupId: v.id("groups"), source: v.string() },
+  returns: v.object({
+    granted: v.number(),
+    already: v.number(),
+    skippedWiping: v.number(),
+    skippedDeleting: v.number(),
+  }),
+  handler: async (ctx, { groupId, source }) => {
+    if (!(await ctx.db.get(groupId))) throw new ConvexError({ code: "GROUP_NOT_FOUND" });
+    const text = source.trim();
+    if (text.length === 0 || text.length > SOURCE_MAX_LENGTH || CONTROL_CHARS.test(text)) {
+      throw new ConvexError({ code: "SOURCE_INVALID" });
+    }
+    const counts = { granted: 0, already: 0, skippedWiping: 0, skippedDeleting: 0 };
+    const at = Date.now();
+    const members = await ctx.db
+      .query("memberships")
+      .withIndex("by_group", (q) => q.eq("groupId", groupId))
+      .collect();
+    for (const m of members) {
+      const user = await ctx.db.get(m.userId);
+      if (!user || user.deletion) {
+        counts.skippedDeleting++;
+        continue;
+      }
+      const row = await ctx.db
+        .query("faceConsents")
+        .withIndex("by_user", (q) => q.eq("userId", m.userId))
+        .first();
+      if (row?.wiping) counts.skippedWiping++;
+      else if (row) counts.already++;
+      else {
+        await ctx.db.insert("faceConsents", {
+          userId: m.userId,
+          since: at,
+          source: { kind: "founder", text, at },
+        });
+        counts.granted++;
+      }
+    }
+    return counts;
+  },
+});
+
 // --- met de hand (A8) ----------------------------------------------------------------
 
 /**
