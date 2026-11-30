@@ -1,11 +1,10 @@
 import { useMutation } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { router, Stack, useLocalSearchParams } from "expo-router";
-import { useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { memo, useMemo, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react";
 import { Alert, FlatList, StyleSheet, Switch, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import type { Id } from "../../../convex/_generated/dataModel";
-import { showActionMenu } from "../components/ActionMenu";
 import { Button } from "../components/Button";
 import { FounderKey } from "../components/FounderButton";
 import { ListRow, ListSection } from "../components/ListRow";
@@ -29,7 +28,7 @@ import { formatPhotoDate } from "../lib/photos";
 import { videoLabel } from "../lib/videos";
 import { size, space, useTheme } from "../theme";
 import { columnsFor } from "./AlbumScreen";
-import { FaceCrop } from "./FaceParts";
+import { FaceCrop, MemberPickerSheet, type Target } from "./FaceParts";
 import { LoadError } from "./GroupParts";
 import { useMemberActions } from "./MemberActions";
 import { ActionsButton } from "./PhotoMenu";
@@ -570,7 +569,6 @@ function MemberActionsHeaderContent({
 // --- Gezichten indelen (besluit 4, A-invariant 12) -------------------------------------------
 
 type Cluster = FunctionReturnType<typeof api.faces.clusters>[number];
-type Member = FunctionReturnType<typeof api.faces.consentingMembers>[number];
 
 const CROP = 56;
 
@@ -625,7 +623,8 @@ function SortFacesContent({ groupId }: { groupId: Id<"groups"> }) {
 function Clusters({ groupId, me }: { groupId: Id<"groups">; me: Id<"users"> }) {
   const { colors } = useTheme();
   const clusters = useLiveQuery(api.faces.clusters, { groupId });
-  const members = useLiveQuery(api.faces.consentingMembers, { groupId });
+  // "Dit is…": voor welk groepje het blad met de lidkeuze open is.
+  const [choosing, setChoosing] = useState<{ cluster: Cluster; photos: number } | null>(null);
   const assignCluster = useMutation(api.faces.assignCluster);
   const markNotMember = useMutation(api.faces.markNotMember);
   // Een gelukte handeling bovenaan (de kaart verdwijnt live), een fout bij de kaart.
@@ -634,15 +633,21 @@ function Clusters({ groupId, me }: { groupId: Id<"groups">; me: Id<"users"> }) {
   const [busy, setBusy] = useState<string | null>(null);
   const inFlight = useRef(false);
 
-  if (clusters === undefined || members === undefined) {
+  // Per antwoord één keer: de kaarten (aantal foto's, drie gezichten). Een
+  // kaart die niet veranderde, houdt dezelfde gezichten (zie ClusterCardView).
+  const cards = useMemo(() => clusters?.map((cluster) => ({ cluster, card: clusterCard(cluster, 3) })), [clusters]);
+  // Handelingen via een ref: de kaarten hoeven niet opnieuw te tekenen als ze veranderen.
+  const handlers = useRef<{ assign: (c: Cluster, photos: number) => void; notMember: (c: Cluster) => void }>(null!);
+
+  // De kaarten verschijnen zodra de groepjes er zijn; de leden zijn pas nodig bij "Dit is…".
+  if (cards === undefined) {
     return (
       <Screen underHeader>
+        <SortFacesHeader />
         <LoadingState label="Gezichten laden…" />
       </Screen>
     );
   }
-
-  const nameOf = (m: Member) => (m._id === me ? "Jij" : m.name?.trim() || "Naam onbekend");
 
   const attempt = async (
     clusterId: string,
@@ -669,44 +674,31 @@ function Clusters({ groupId, me }: { groupId: Id<"groups">; me: Id<"users"> }) {
   const chooseMember = (cluster: Cluster, photos: number) => {
     setDone(null);
     setFailed(null);
-    if (members.length === 0) {
-      setFailed({
-        clusterId: cluster.clusterId,
-        status: {
-          kind: "error",
-          title: "Niemand te kiezen",
-          message: "Nog geen lid van deze groep heeft gezichtsherkenning aan.",
-        },
-      });
-      return;
-    }
-    const options = [...members.map(nameOf), "Annuleren"];
-    showActionMenu({ title: "Wie is dit?", options, cancelButtonIndex: options.length - 1 }, (index) => {
-      const m = members[index];
-      if (!m) return;
-      const isMe = m._id === me;
-      const name = m.name?.trim() || null;
-      const to = isMe ? "jou" : (name ?? "dit lid");
-      void attempt(
-        cluster.clusterId,
-        async () => {
-          const { assigned } = await assignCluster({ groupId, clusterId: cluster.clusterId, userId: m._id });
-          // 0 kan veel betekenen (de schakelaar ging net uit, het groepje is weg, het
-          // lid besliste al): geen reden noemen die misschien niet klopt.
-          if (assigned === 0) return { kind: "error", title: "Er is niets veranderd" };
-          return {
-            kind: "success",
-            title: `${photoCount(assigned)} toegewezen aan ${to}`,
-            message:
-              assigned < photos
-                ? `Bij de andere foto's besliste ${isMe ? "je" : "het lid"} zelf al, of ${isMe ? "sta je" : "staat het lid"} er al op.`
-                : undefined,
-          };
-        },
-        name,
-        "assignCluster",
-      );
-    });
+    setChoosing({ cluster, photos });
+  };
+
+  const assignTo = (cluster: Cluster, photos: number, target: Target) => {
+    const isMe = target.userId === me;
+    const to = isMe ? "jou" : (target.name ?? "dit lid");
+    void attempt(
+      cluster.clusterId,
+      async () => {
+        const { assigned } = await assignCluster({ groupId, clusterId: cluster.clusterId, userId: target.userId });
+        // 0 kan veel betekenen (de schakelaar ging net uit, het groepje is weg, het
+        // lid besliste al): geen reden noemen die misschien niet klopt.
+        if (assigned === 0) return { kind: "error", title: "Er is niets veranderd" };
+        return {
+          kind: "success",
+          title: `${photoCount(assigned)} toegewezen aan ${to}`,
+          message:
+            assigned < photos
+              ? `Bij de andere foto's besliste ${isMe ? "je" : "het lid"} zelf al, of ${isMe ? "sta je" : "staat het lid"} er al op.`
+              : undefined,
+        };
+      },
+      target.name,
+      "assignCluster",
+    );
   };
 
   const notMember = async (cluster: Cluster) => {
@@ -731,30 +723,39 @@ function Clusters({ groupId, me }: { groupId: Id<"groups">; me: Id<"users"> }) {
     );
   };
 
+  handlers.current = { assign: chooseMember, notMember: (c) => void notMember(c) };
+
   // Een gevirtualiseerde lijst: alleen kaarten in (of vlak bij) beeld laden hun uitsneden.
   return (
     <SafeAreaView edges={["left", "right"]} style={[styles.flex, { backgroundColor: colors.bg }]}>
-      <Stack.Screen options={{ headerRight: () => <FounderKey /> }} />
+      <SortFacesHeader />
+      <MemberPickerSheet
+        groupId={groupId}
+        me={me}
+        visible={choosing !== null}
+        onClose={() => setChoosing(null)}
+        onChoose={(target) => {
+          const c = choosing;
+          setChoosing(null);
+          if (c) assignTo(c.cluster, c.photos, target);
+        }}
+      />
       <FlatList
-        data={clusters}
-        keyExtractor={(c) => c.clusterId}
+        data={cards}
+        keyExtractor={(c) => c.cluster.clusterId}
         contentContainerStyle={[styles.column, styles.cards]}
         ListHeaderComponent={done ? <StatusNotice status={done} /> : undefined}
         ListEmptyComponent={<EmptyState icon="groups" title="Alles is ingedeeld" />}
-        renderItem={({ item: cluster }) => {
-          const card = clusterCard(cluster, 3);
-          return (
-            <ClusterCardView
-              cluster={cluster}
-              card={card}
-              busy={busy === cluster.clusterId}
-              disabled={busy !== null}
-              status={failed?.clusterId === cluster.clusterId ? failed.status : null}
-              onAssign={() => chooseMember(cluster, card.photos)}
-              onNotMember={() => void notMember(cluster)}
-            />
-          );
-        }}
+        renderItem={({ item: { cluster, card } }) => (
+          <ClusterCardView
+            cluster={cluster}
+            card={card}
+            busy={busy === cluster.clusterId}
+            disabled={busy !== null}
+            status={failed?.clusterId === cluster.clusterId ? failed.status : null}
+            handlers={handlers}
+          />
+        )}
         extraData={`${busy}:${failed?.clusterId ?? ""}`}
         initialNumToRender={4}
         windowSize={5}
@@ -765,46 +766,88 @@ function Clusters({ groupId, me }: { groupId: Id<"groups">; me: Id<"users"> }) {
   );
 }
 
-function ClusterCardView({
-  card,
-  busy,
-  disabled,
-  status,
-  onAssign,
-  onNotMember,
-}: {
-  cluster: Cluster;
-  card: { photos: number; sample: Cluster["faces"] };
-  busy: boolean;
-  disabled: boolean;
-  status: Status;
-  onAssign: () => void;
-  onNotMember: () => void;
-}) {
-  const { colors } = useTheme();
+// De titel met de sleutel ernaast. Een kenmerk, geen knop: niet rechtsboven
+// (iOS zet daar elk element in een knopvorm), niet tikbaar; VoiceOver leest
+// alleen de titel als kop.
+function SortFacesHeader() {
   return (
-    <View style={[styles.card, { backgroundColor: colors.surface }]}>
-      <View
-        style={styles.crops}
-        accessible
-        accessibilityRole="image"
-        accessibilityLabel={`Een groepje gezichten op ${photoCount(card.photos)}`}
-      >
-        {card.sample.map((f) => (
-          <FaceCrop key={f._id} face={f} size={CROP} />
-        ))}
-      </View>
-      <Text variant="albumMeta" color="muted">
-        {busy ? "Bezig…" : photoCount(card.photos)}
-      </Text>
-      <View style={styles.buttons}>
-        <SmallButton title="Dit is…" icon="user" disabled={disabled} onPress={onAssign} />
-        <SmallButton title="Geen lid" disabled={disabled} onPress={onNotMember} />
-      </View>
-      <StatusNotice status={status} />
-    </View>
+    <Stack.Screen
+      options={{
+        headerTitle: () => (
+          <View style={styles.navTitle} accessible accessibilityRole="header" accessibilityLabel="Gezichten indelen">
+            <Text variant="navTitle" numberOfLines={1} allowFontScaling={false}>
+              Gezichten indelen
+            </Text>
+            <FounderKey />
+          </View>
+        ),
+      }}
+    />
   );
 }
+
+type CardHandlers = { assign: (c: Cluster, photos: number) => void; notMember: (c: Cluster) => void };
+
+const ClusterCardView = memo(
+  function ClusterCardView({
+    cluster,
+    card,
+    busy,
+    disabled,
+    status,
+    handlers,
+  }: {
+    cluster: Cluster;
+    card: { photos: number; sample: Cluster["faces"] };
+    busy: boolean;
+    disabled: boolean;
+    status: Status;
+    handlers: RefObject<CardHandlers>;
+  }) {
+    const { colors } = useTheme();
+    return (
+      <View style={[styles.card, { backgroundColor: colors.surface }]}>
+        <View
+          style={styles.crops}
+          accessible
+          accessibilityRole="image"
+          accessibilityLabel={`Een groepje gezichten op ${photoCount(card.photos)}`}
+        >
+          {card.sample.map((f) => (
+            <FaceCrop key={f._id} face={f} size={CROP} />
+          ))}
+        </View>
+        <Text variant="albumMeta" color="muted">
+          {busy ? "Bezig…" : photoCount(card.photos)}
+        </Text>
+        <View style={styles.buttons}>
+          <SmallButton
+            title="Dit is…"
+            icon="user"
+            disabled={disabled}
+            onPress={() => handlers.current.assign(cluster, card.photos)}
+          />
+          <SmallButton title="Geen lid" disabled={disabled} onPress={() => handlers.current.notMember(cluster)} />
+        </View>
+        <StatusNotice status={status} />
+      </View>
+    );
+  },
+  // Een nieuw antwoord van `clusters` maakt nieuwe objecten; een kaart met
+  // dezelfde gezichten en hetzelfde aantal tekent niet opnieuw.
+  (a, b) =>
+    a.cluster.clusterId === b.cluster.clusterId &&
+    a.card.photos === b.card.photos &&
+    a.card.sample.length === b.card.sample.length &&
+    a.card.sample.every((f, i) => {
+      const g = b.card.sample[i]!;
+      return f._id === g._id && f.exifOrientation === g.exifOrientation && f.hasFormats === g.hasFormats;
+    }) &&
+    a.busy === b.busy &&
+    a.disabled === b.disabled &&
+    a.status === b.status &&
+    a.handlers === b.handlers,
+);
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
@@ -827,6 +870,7 @@ const styles = StyleSheet.create({
   headerSpace: { height: space.l },
   statusTop: { paddingTop: space.m },
   list: { paddingBottom: space.xxl },
+  navTitle: { flexDirection: "row", alignItems: "center", gap: space.xs },
   cards: { paddingVertical: space.l, paddingBottom: space.xxl, gap: space.m },
   card: { borderRadius: 14, padding: space.m, gap: space.s },
   crops: { flexDirection: "row", gap: space.s },

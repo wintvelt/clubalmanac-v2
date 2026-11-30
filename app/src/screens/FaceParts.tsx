@@ -20,7 +20,7 @@ import type { Id } from "../../../convex/_generated/dataModel";
 import { Button } from "../components/Button";
 import { FounderKey } from "../components/FounderButton";
 import { Icon } from "../components/Icon";
-import { ListRow, ListSection } from "../components/ListRow";
+import { ListSection } from "../components/ListRow";
 import { Notice } from "../components/Notice";
 import { PhotoImage } from "../components/Photo";
 import { QueryBoundary } from "../components/QueryBoundary";
@@ -382,7 +382,7 @@ export function useFaceActions({
 
 // --- De stap (A-invarianten 5, 7, 8) ------------------------------------------------------
 
-type Target = { userId: Id<"users">; name: string | null };
+export type Target = { userId: Id<"users">; name: string | null };
 
 // WP42 A14: op Android vult de Modal het scherm, dus ook de rand bovenaan.
 const EDGES =
@@ -485,15 +485,7 @@ function FaceStep({
           <View style={styles.headerButton} />
         </View>
         {!target && mode.kind === "founder" ? (
-          <QueryBoundary
-            fallback={() => (
-              <View style={styles.column}>
-                <Notice kind="error" title="Dat lukt nu niet" message="Probeer het later opnieuw." />
-              </View>
-            )}
-          >
-            <MemberChoice groupId={mode.groupId} me={me} onChoose={setTarget} />
-          </QueryBoundary>
+          <MemberPicker groupId={mode.groupId} me={me} self={false} onChoose={setTarget} />
         ) : target ? (
           <>
             <FacePicker
@@ -529,36 +521,157 @@ function FaceStep({
   );
 }
 
-/** A-invariant 7: een lid met toestemming kiezen, zonder de oprichter zelf. */
-function MemberChoice({
+/**
+ * Een lid kiezen (A-invariant 7, besluit Wouter in de gate): de leden van de
+ * groep, wie toestemming gaf te kiezen, de anderen grijs en niet te kiezen
+ * met "geen toestemming". Een eigen lijst, geen systeemmenu: dat kan geen
+ * grijze regel tonen. `self`: "Jij" bovenaan (Gezichten indelen) of niet
+ * (Wie staat erop…: dat doet de oprichter met "Dit ben ik…").
+ */
+export function MemberPicker({
   groupId,
   me,
+  self,
   onChoose,
 }: {
   groupId: Id<"groups">;
   me: Id<"users">;
+  self: boolean;
   onChoose: (target: Target) => void;
 }) {
-  const members = useLiveQuery(api.faces.consentingMembers, { groupId });
-  if (members === undefined) return <LoadingState label="Leden laden…" />;
-  const others = members.filter((m) => m._id !== me);
+  return (
+    <QueryBoundary
+      fallback={() => (
+        <View style={[styles.column, styles.list]}>
+          <Notice kind="error" title="Dat lukt nu niet" message="Probeer het later opnieuw." />
+        </View>
+      )}
+    >
+      <MemberPickerContent groupId={groupId} me={me} self={self} onChoose={onChoose} />
+    </QueryBoundary>
+  );
+}
+
+function MemberPickerContent({
+  groupId,
+  me,
+  self,
+  onChoose,
+}: {
+  groupId: Id<"groups">;
+  me: Id<"users">;
+  self: boolean;
+  onChoose: (target: Target) => void;
+}) {
+  const members = useLiveQuery(api.groups.listMembers, { groupId });
+  const consenting = useLiveQuery(api.faces.consentingMembers, { groupId });
+  if (members === undefined || consenting === undefined) return <LoadingState label="Leden laden…" />;
+  const allowed = new Set(consenting.map((m) => m._id as string));
+  const rows = members
+    .filter((m) => self || m.membership.userId !== me)
+    .map((m) => {
+      const isMe = m.membership.userId === me;
+      const name = m.user?.name?.trim() || null;
+      return {
+        userId: m.membership.userId,
+        name,
+        label: isMe ? "Jij" : (name ?? "Naam onbekend"),
+        isMe,
+        can: allowed.has(m.membership.userId),
+      };
+    })
+    .sort(
+      (a, b) =>
+        Number(b.isMe) - Number(a.isMe) ||
+        Number(b.can) - Number(a.can) ||
+        (a.name === null ? 1 : 0) - (b.name === null ? 1 : 0) ||
+        a.label.localeCompare(b.label, "nl"),
+    );
   return (
     <ScrollView contentContainerStyle={[styles.column, styles.list]}>
-      {others.length === 0 ? (
-        <Text color="muted">Nog geen ander lid van deze groep heeft gezichtsherkenning aan.</Text>
-      ) : (
-        <ListSection>
-          {others.map((m) => (
-            <ListRow
-              key={m._id}
-              title={m.name?.trim() || "Naam onbekend"}
-              icon="user"
-              onPress={() => onChoose({ userId: m._id, name: m.name?.trim() || null })}
-            />
-          ))}
-        </ListSection>
+      {!rows.some((r) => r.can) && (
+        <Text color="muted">{rows.length === 0 ? "Er is nog geen ander lid." : "Niemand te kiezen."}</Text>
       )}
+      <ListSection>
+        {rows.map((r) => (
+          <MemberPickRow
+            key={r.userId}
+            label={r.label}
+            can={r.can}
+            onPress={() => onChoose({ userId: r.userId, name: r.isMe ? null : r.name })}
+          />
+        ))}
+      </ListSection>
     </ScrollView>
+  );
+}
+
+function MemberPickRow({ label, can, onPress }: { label: string; can: boolean; onPress: () => void }) {
+  const { colors } = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={can ? label : `${label}, geen toestemming`}
+      accessibilityState={{ disabled: !can }}
+      disabled={!can}
+      onPress={onPress}
+      style={({ pressed }) => [styles.pickRow, pressed && can && { backgroundColor: colors.line }]}
+    >
+      <Icon name="user" color={can ? colors.primary : colors.muted} />
+      <View style={styles.pickText}>
+        <Text variant="listRow" color={can ? "text" : "muted"}>
+          {label}
+        </Text>
+        {!can && (
+          <Text variant="albumMeta" color="muted">
+            geen toestemming
+          </Text>
+        )}
+      </View>
+      {can && <Icon name="chevron" size={20} color={colors.muted} />}
+    </Pressable>
+  );
+}
+
+/** "Dit is…" bij Gezichten indelen: de lidkeuze in een blad, met Annuleren. */
+export function MemberPickerSheet({
+  groupId,
+  me,
+  visible,
+  onChoose,
+  onClose,
+}: {
+  groupId: Id<"groups">;
+  me: Id<"users">;
+  visible: boolean;
+  onChoose: (target: Target) => void;
+  onClose: () => void;
+}) {
+  const { colors } = useTheme();
+  return (
+    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+      <SafeAreaView edges={EDGES} style={[styles.fill, { backgroundColor: colors.bg }]}>
+        <View style={[styles.header, { borderBottomColor: colors.line }]}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={onClose}
+            hitSlop={space.s}
+            style={({ pressed }) => [styles.headerButton, pressed && styles.pressed]}
+          >
+            <Text variant="button" color="primary">
+              Annuleren
+            </Text>
+          </Pressable>
+          <View style={styles.headerTitle}>
+            <Text variant="navTitle" accessibilityRole="header" style={styles.centerText}>
+              Wie is dit?
+            </Text>
+          </View>
+          <View style={styles.headerButton} />
+        </View>
+        {visible && <MemberPicker groupId={groupId} me={me} self onChoose={onChoose} />}
+      </SafeAreaView>
+    </Modal>
   );
 }
 
@@ -798,4 +911,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: size.screenMargin,
   },
   list: { paddingVertical: space.l, gap: space.m },
+  pickRow: {
+    minHeight: size.row,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.m,
+    paddingHorizontal: space.l,
+    paddingVertical: space.s,
+  },
+  pickText: { flex: 1, gap: space.xs / 2 },
 });
