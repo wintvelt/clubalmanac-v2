@@ -10,6 +10,7 @@ import {
   clustersOf,
   consent,
   DAY,
+  docsOf,
   expectCode,
   face,
   faceAt,
@@ -322,13 +323,11 @@ describe("invariant 4: members zijn de leden met toestemming", () => {
     const { w, clusterId } = await parityWorld(t);
     // Audit S1: de rij bestaat nog, maar met `wiping`. Dat is geen toestemming
     // (zoals consentingMembers); dat er een rij is, is niet genoeg.
+    const row = (await docsOf(t, ["faceConsents"])).find((d) => d.doc.userId === w.users.carol);
+    expect(row, "carol heeft een toestemmingsrij").toBeDefined();
     await t.run(async (ctx) => {
-      const row = await ctx.db
-        .query("faceConsents")
-        .withIndex("by_user", (q) => q.eq("userId", w.users.carol))
-        .first();
-      expect(row, "carol heeft een toestemmingsrij").not.toBeNull();
-      await ctx.db.patch(row!._id, { wiping: true, wipingSince: Date.now() });
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      await (ctx.db as any).patch(row!.doc._id, { wiping: true, wipingSince: Date.now() });
     });
     const ids = (await membersOf(t, "bob", w.groups.club, clusterId)).members.map((m) => m.userId);
     expect(ids).not.toContain(w.users.carol);
