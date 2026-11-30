@@ -317,6 +317,24 @@ describe("invariant 4: members zijn de leden met toestemming", () => {
     expect(res.members.map((m) => m.userId)).not.toContain(w.users.dave);
   });
 
+  it("toestemming die nog gewist wordt (wiping): niet in members, ook vóór het wissen klaar is", async () => {
+    const t = newT();
+    const { w, clusterId } = await parityWorld(t);
+    // Audit S1: de rij bestaat nog, maar met `wiping`. Dat is geen toestemming
+    // (zoals consentingMembers); dat er een rij is, is niet genoeg.
+    await t.run(async (ctx) => {
+      const row = await ctx.db
+        .query("faceConsents")
+        .withIndex("by_user", (q) => q.eq("userId", w.users.carol))
+        .first();
+      expect(row, "carol heeft een toestemmingsrij").not.toBeNull();
+      await ctx.db.patch(row!._id, { wiping: true, wipingSince: Date.now() });
+    });
+    const ids = (await membersOf(t, "bob", w.groups.club, clusterId)).members.map((m) => m.userId);
+    expect(ids).not.toContain(w.users.carol);
+    expect([...ids].sort()).toEqual([w.users.alice, w.users.bob].map(String).sort());
+  });
+
   it("toestemming uit of uit de groep: niet meer in members", async () => {
     const t = newT();
     const { w, service, clusterId } = await parityWorld(t);
