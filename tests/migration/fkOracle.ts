@@ -96,6 +96,8 @@ export const MONITORED_FK_ORACLE: FkOracleEntry[] = [
   // WP49 §A8: de stand van de declaraties (open of dicht) per groep. Groep
   // weg haalt hem mee (G8), dus een losse verwijzing is drift.
   { table: "claimWindows", field: "groupId", target: "groups", required: true },
+  // WP53 §A2: de samenvatting van de groepjes; groep weg haalt ze mee.
+  { table: "clusterSummaries", field: "groupId", target: "groups", required: true },
 ];
 
 /**
@@ -129,6 +131,7 @@ export const MONITORED_TABLE_ORACLE: string[] = [
   "faceJobs",
   "expenseClaims",
   "claimWindows",
+  "clusterSummaries",
 ];
 
 /**
@@ -156,6 +159,7 @@ export const NOT_LOADED_BY_IMPORT = [
   "faceJobs",
   "expenseClaims",
   "claimWindows",
+  "clusterSummaries",
 ];
 
 /** De FK's op tabellen die de import wél vult. */

@@ -77,6 +77,18 @@ De leden van Blob bibliotheek gaven buiten de app akkoord. Deze stap zet hun toe
 - **Na een migratie-reset op dev:** de reset leegt `faceConsents`; draai deze stap dan opnieuw.
 - **Controle:** het antwoord geeft `granted`, `already`, `skippedWiping` en `skippedDeleting`; samen is dat het aantal leden van de groep. Een tweede keer geeft `granted: 0`.
 
+## Samenvatting van de groepjes opbouwen (WP53)
+
+Het scherm "Gezichten indelen" leest een samenvatting per groepje (`clusterSummaries`). Die wordt bijgehouden bij elke wijziging; voor data van vóór WP53 bouw je hem één keer op:
+- **Dev**, direct na de deploy van WP53:
+  ```sh
+  npx convex run faces:rebuildClusterSummaries '{}'
+  ```
+- **Prod:** hetzelfde met `--prod`, ook als daar nog geen groepjes zijn (dan doet hij niets).
+- Elke dag om 04:00 UTC vergelijkt `faces:checkClusterSummaries` de samenvattingen met een herberekening, in stappen; een verschil telt pas als het 5 minuten later nog is. MON1 meldt de uitkomst.
+- Na een groepje toewijzen in de app staat het lid meteen op de foto's; het herindelen loopt daarna als keten van stappen (`faces:classifyPhotos`, in het dashboard onder Scheduled functions). Een groot groepje is na een paar seconden klaar. Bij "groepjes: samenvatting wijkt af in groep …" herstelt hetzelfde commando het, voor één groep met `'{"groupId":"<id>"}'`.
+- Meldt MON1 "groepjes: controle van de samenvatting liep niet in 48 uur", kijk dan in het dashboard (Scheduled functions, Logs) of `faces:checkClusterSummaries` faalt. Met de hand draaien: `npx convex run faces:checkClusterSummaries '{}'`.
+
 ## Bijwerken
 
 Na een wijziging in `services/faces/` die op `main` staat: stap 2 opnieuw (pull, image bouwen, startscript kopiëren). De volgende run gebruikt de nieuwe image en het nieuwe script. Zonder die stap verandert er niets, ook niet als een checkout van branch wisselt.

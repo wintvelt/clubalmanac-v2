@@ -29,6 +29,7 @@ import {
 import { avatarFieldsOf } from "./lib/profilePhoto";
 import { removeOriginalsOfPhoto } from "./lib/filmOriginals";
 import { removeFacesOfPhoto, scanAfterRotate } from "./lib/faceCascade";
+import { touchPhoto } from "./lib/clusterSummaries";
 import { hasCompleteFormats, photoView, videoView } from "./lib/formatSet";
 import {
   applyOrientation,
@@ -809,6 +810,8 @@ export const attachFormats = internalMutation({
     if (photo.width === undefined && width !== undefined) patch.width = width;
     if (photo.height === undefined && height !== undefined) patch.height = height;
     await ctx.db.patch(photoId, patch);
+    // WP53: `hasFormats` in de voorbeelden van de groepjes.
+    await touchPhoto(ctx, photoId);
     return "attached";
   },
 });

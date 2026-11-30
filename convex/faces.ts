@@ -1,4 +1,5 @@
 import { ConvexError, v, type Infer } from "convex/values";
+import { paginationOptsValidator } from "convex/server";
 import {
   internalAction,
   internalMutation,
@@ -19,6 +20,14 @@ import { photo as photoShape, pick, publicProfile, publicProfileFields } from ".
 import { avatarFieldsOf } from "./lib/profilePhoto";
 import { constantTimeEqual } from "./lib/constantTime";
 import { dropEmbedding, faceOrientation, wipeFacesOfUser } from "./lib/faceCascade";
+import {
+  clustersOfGroup,
+  computeSummary,
+  sameSummary,
+  touchClusters,
+  touchPhoto,
+  writeSummary,
+} from "./lib/clusterSummaries";
 
 // WP43 — gezichtsherkenning. Spec: docs/work-packages/WP43-gezichtsherkenning.md
 // (besluiten 1-14, §A4 indelen, §A6 gegevens, §A7 routes, §A8 functies,
@@ -323,7 +332,7 @@ async function openNeighbours(
 
 type FaceState = Pick<
   Doc<"faces">,
-  "userId" | "how" | "hasEmbedding" | "cluster" | "expiresAt" | "open" | "notMember" | "ref" | "refScope" | "neverRef"
+  "userId" | "how" | "hasEmbedding" | "cluster" | "expiresAt" | "open" | "notMember" | "ref" | "refScope" | "neverRef" | "refPending"
 >;
 
 const STATE_KEYS = [
@@ -337,6 +346,7 @@ const STATE_KEYS = [
   "ref",
   "refScope",
   "neverRef",
+  "refPending",
 ] as const;
 
 /** Besluit 16a: vanaf zoveel referenties moet een nieuwe op een bestaande lijken. */
@@ -361,7 +371,8 @@ async function referenceVerdict(
   rejudge = false,
 ): Promise<boolean | undefined> {
   if (f.notMember === true || f.neverRef === true) return false;
-  if (!rejudge && f.userId === d.userId && isManual(f.how)) {
+  // A6b: "oordeel volgt" (assignCluster) wordt altijd beoordeeld, nooit als R4.
+  if (!rejudge && f.refPending !== true && f.userId === d.userId && isManual(f.how)) {
     if (f.ref !== undefined) return f.ref;
     // Met de hand aangewezen vóór het oordeel bestond (R4): geen voorbeeld,
     // tot het lid of de oprichter het opnieuw aanwijst.
@@ -468,6 +479,7 @@ async function classify(
   // 3. Schrijven; bij de eerste verwerking de groepjes.
   const pool = mode === "first" ? await openNeighbours(ctx, near, photoId, now) : [];
   const refsAfter = new Map<Id<"users">, Set<Id<"faces">>>();
+  const touched = new Set<string>();
   const forget: FaceState = {
     userId: undefined,
     how: undefined,
@@ -522,12 +534,17 @@ async function classify(
       next = { ...forget };
     }
     if (!a) next.neverRef = f.neverRef;
-    await writeState(ctx, f, next);
+    // WP53: een gewijzigd gezicht in een groepje → dat groepje opnieuw samenvatten.
+    if (await writeState(ctx, f, next)) {
+      if (f.cluster !== undefined) touched.add(f.cluster);
+      if (next.cluster !== undefined) touched.add(next.cluster);
+    }
   }
+  await touchClusters(ctx, touched);
   return refsAfter;
 }
 
-async function writeState(ctx: MutationCtx, f: Doc<"faces">, next: FaceState): Promise<void> {
+async function writeState(ctx: MutationCtx, f: Doc<"faces">, next: FaceState): Promise<boolean> {
   const patch: Partial<FaceState> = {};
   let changed = false;
   for (const key of STATE_KEYS) {
@@ -538,7 +555,7 @@ async function writeState(ctx: MutationCtx, f: Doc<"faces">, next: FaceState): P
       changed = true;
     }
   }
-  if (!changed) return;
+  if (!changed) return false;
   await ctx.db.patch(f._id, patch);
   // De kenmerken volgen: weg als het gezicht ze niet meer mag hebben, en
   // `open` gelijk voor de vector-index.
@@ -548,6 +565,7 @@ async function writeState(ctx: MutationCtx, f: Doc<"faces">, next: FaceState): P
     const e = await embeddingOf(ctx, f._id);
     if (e) await ctx.db.patch(e._id, { open: next.open });
   }
+  return true;
 }
 
 /**
@@ -669,6 +687,9 @@ export const reassessPhotos = internalMutation({
       }
       const before = referencesOn(faces);
       const after = await classify(ctx, photoId, "reassess", [], cache);
+      // WP53: publicaties, de schakelaar of de groep veranderden misschien
+      // zonder dat een gezicht veranderde; de groepjes van de foto opnieuw.
+      await touchPhoto(ctx, photoId);
       await afterReferenceChange(ctx, before, after, photoId);
     }
     return null;
@@ -1356,6 +1377,223 @@ export const clusters = query({
   },
 });
 
+// --- WP53: de samenvatting van de groepjes -------------------------------------------
+
+const summarySample = v.object({
+  _id: v.id("faces"),
+  photoId: v.id("photos"),
+  box: boxValidator,
+  exifOrientation: v.number(),
+  hasFormats: v.boolean(),
+});
+
+/**
+ * WP53 §A3: de groepjes van een groep, gepagineerd, grootste eerst
+ * (`by_group_count`, aflopend). Per groepje het aantal foto's en hooguit 3
+ * voorbeelden. Toegang zoals `clusters`: alleen de oprichter, en met de
+ * schakelaar uit een lege pagina. Leest hooguit `numItems` rijen.
+ */
+export const clusterSummaries = query({
+  args: { groupId: v.id("groups"), paginationOpts: paginationOptsValidator },
+  returns: v.object({
+    page: v.array(v.object({ clusterId: v.string(), photoCount: v.number(), samples: v.array(summarySample) })),
+    isDone: v.boolean(),
+    continueCursor: v.string(),
+  }),
+  handler: async (ctx, { groupId, paginationOpts }) => {
+    const { group } = await requireFounder(ctx, groupId);
+    if (group.faceRecognition !== true) return { page: [], isDone: true, continueCursor: "" };
+    const res = await ctx.db
+      .query("clusterSummaries")
+      .withIndex("by_group_count", (q) => q.eq("groupId", groupId))
+      .order("desc")
+      .paginate(paginationOpts);
+    return {
+      page: res.page.map((r) => ({
+        clusterId: r.cluster,
+        photoCount: r.photoCount,
+        samples: r.samples.map((x) => ({
+          _id: x.faceId,
+          photoId: x.photoId,
+          box: { x: x.box.x, y: x.box.y, w: x.box.w, h: x.box.h },
+          exifOrientation: x.exifOrientation,
+          hasFormats: x.hasFormats,
+        })),
+      })),
+      isDone: res.isDone,
+      continueCursor: res.continueCursor,
+    };
+  },
+});
+
+/** WP53 §A1.4: het aantal groepjes van een groep (de rij "Gezichten indelen"). */
+export const clusterCount = query({
+  args: { groupId: v.id("groups") },
+  // Fix-cyclus 1: hooguit 100 rijen gelezen; meer dan 99 is `{ 99, more }` ("99+").
+  returns: v.object({ count: v.number(), more: v.boolean() }),
+  handler: async (ctx, { groupId }) => {
+    const { group } = await requireFounder(ctx, groupId);
+    if (group.faceRecognition !== true) return { count: 0, more: false };
+    const rows = await ctx.db
+      .query("clusterSummaries")
+      .withIndex("by_group_count", (q) => q.eq("groupId", groupId))
+      .take(COUNT_LIMIT + 1);
+    return rows.length > COUNT_LIMIT ? { count: COUNT_LIMIT, more: true } : { count: rows.length, more: false };
+  },
+});
+
+const COUNT_LIMIT = 99;
+
+const REBUILD_BATCH = 100;
+
+/**
+ * WP53 §A5: herberekent alle samenvattingen van één groep, of (zonder
+ * `groupId`) van elke groep, in stappen. Idempotent; haalt rijen weg die er
+ * niet horen (ook in een groep met de schakelaar uit).
+ */
+export const rebuildClusterSummaries = internalMutation({
+  args: { groupId: v.optional(v.id("groups")), clusters: v.optional(v.array(v.string())) },
+  returns: v.null(),
+  handler: async (ctx, { groupId, clusters }) => {
+    if (groupId === undefined) {
+      for (const g of await ctx.db.query("groups").collect()) {
+        await ctx.scheduler.runAfter(0, internal.faces.rebuildClusterSummaries, { groupId: g._id });
+      }
+      return null;
+    }
+    const keys = clusters ?? (await clustersOfGroup(ctx.db, groupId));
+    for (const key of keys.slice(0, REBUILD_BATCH)) await writeSummary(ctx, groupId, key);
+    if (keys.length > REBUILD_BATCH) {
+      await ctx.scheduler.runAfter(0, internal.faces.rebuildClusterSummaries, {
+        groupId,
+        clusters: keys.slice(REBUILD_BATCH),
+      });
+    }
+    return null;
+  },
+});
+
+/** Of de samenvatting van één (groep, groepje) afwijkt van een herberekening (A2, zonder klok). */
+async function summaryDiffers(ctx: { db: QueryCtx["db"] }, groupId: Id<"groups">, cluster: string): Promise<boolean> {
+  const want = await computeSummary(ctx, groupId, cluster);
+  const row = await ctx.db
+    .query("clusterSummaries")
+    .withIndex("by_group_cluster", (q) => q.eq("groupId", groupId).eq("cluster", cluster))
+    .first();
+  return !want ? row !== null : !row || !sameSummary(row, want);
+}
+
+const CHECKS_KEPT = 14;
+const CHECK_STALE_MS = 48 * 60 * 60 * 1000;
+/** Fix-cyclus 2: zoveel groepjes vergelijkt de controle per aanroep. */
+export const CHECK_BATCH = 50;
+/** Fix-cyclus 2: een verschil telt pas als het er na zoveel tijd nog is. */
+const RECHECK_AFTER_MS = 5 * 60 * 1000;
+
+/**
+ * WP53 §A6: dagelijks (cron "faces summary check", 04:00 UTC) per groep met
+ * de schakelaar aan de opgeslagen samenvattingen tegen een herberekening. De
+ * sleutels van een groep worden één keer opgebouwd; per aanroep hooguit
+ * CHECK_BATCH groepjes, dan opnieuw gepland. Een verschil wordt 5 minuten
+ * later nog eens bekeken (een geplande herberekening telt niet). De uitkomst
+ * in `clusterSummaryChecks`; MON1 leest alleen die rij.
+ */
+export const checkClusterSummaries = internalMutation({
+  args: {
+    checkId: v.optional(v.id("clusterSummaryChecks")),
+    groupId: v.optional(v.id("groups")),
+    keys: v.optional(v.array(v.string())),
+    after: v.optional(v.string()),
+    recheck: v.optional(v.boolean()),
+  },
+  returns: v.null(),
+  handler: async (ctx, { checkId, groupId, keys, after, recheck }) => {
+    let id = checkId;
+    if (id === undefined) {
+      id = await ctx.db.insert("clusterSummaryChecks", { startedAt: Date.now(), differing: [], suspects: [] });
+      const all = await ctx.db.query("clusterSummaryChecks").withIndex("by_started").order("desc").collect();
+      for (const old of all.slice(CHECKS_KEPT)) await ctx.db.delete(old._id);
+    }
+    const check = await ctx.db.get(id);
+    if (!check) return null;
+    const suspects = check.suspects ?? [];
+
+    // De tweede vergelijking: wat dan nog afwijkt, telt.
+    if (recheck) {
+      // Ook in stappen van hooguit CHECK_BATCH (fix-cyclus 3).
+      const differing = new Set<string>(check.differing);
+      for (const sus of suspects.slice(0, CHECK_BATCH)) {
+        const gid = ctx.db.normalizeId("groups", sus.groupId);
+        if (gid && (await summaryDiffers(ctx, gid, sus.cluster))) differing.add(sus.groupId);
+      }
+      const rest = suspects.slice(CHECK_BATCH);
+      if (rest.length > 0) {
+        await ctx.db.patch(id, { differing: [...differing], suspects: rest });
+        await ctx.scheduler.runAfter(0, internal.faces.checkClusterSummaries, { checkId: id, recheck: true });
+        return null;
+      }
+      await ctx.db.patch(id, { differing: [...differing], suspects: [], finishedAt: Date.now() });
+      return null;
+    }
+
+    // Een groep in stappen.
+    if (groupId !== undefined && keys !== undefined) {
+      const found = [...suspects];
+      for (const key of keys.slice(0, CHECK_BATCH)) {
+        if (await summaryDiffers(ctx, groupId, key)) found.push({ groupId, cluster: key });
+      }
+      if (found.length !== suspects.length) await ctx.db.patch(id, { suspects: found });
+      const rest = keys.slice(CHECK_BATCH);
+      await ctx.scheduler.runAfter(
+        0,
+        internal.faces.checkClusterSummaries,
+        rest.length > 0 ? { checkId: id, groupId, keys: rest, after } : { checkId: id, after: groupId },
+      );
+      return null;
+    }
+
+    // De volgende groep met de schakelaar aan.
+    const next = (await ctx.db.query("groups").collect())
+      .filter((g) => g.faceRecognition === true && (after === undefined || g._id > after))
+      .sort((a, b) => (a._id < b._id ? -1 : a._id > b._id ? 1 : 0))[0];
+    if (next) {
+      const groupKeys = await clustersOfGroup(ctx.db, next._id);
+      await ctx.scheduler.runAfter(0, internal.faces.checkClusterSummaries, {
+        checkId: id,
+        groupId: next._id,
+        keys: groupKeys,
+        after,
+      });
+      return null;
+    }
+    if (suspects.length === 0) {
+      await ctx.db.patch(id, { finishedAt: Date.now() });
+      return null;
+    }
+    await ctx.scheduler.runAfter(RECHECK_AFTER_MS, internal.faces.checkClusterSummaries, { checkId: id, recheck: true });
+    return null;
+  },
+});
+
+/**
+ * Voor MON1: de uitkomst van de laatste afgeronde controle. Herberekent
+ * niets. Geen "gezicht" in de regels (andere controles filteren erop).
+ */
+async function clusterSummaryDriftLines(ctx: { db: QueryCtx["db"] }, now: number): Promise<string[]> {
+  const lines: string[] = [];
+  const recent = await ctx.db.query("clusterSummaryChecks").withIndex("by_started").order("desc").take(CHECKS_KEPT);
+  const last = recent.find((c) => c.finishedAt !== undefined);
+  for (const groupId of last?.differing ?? []) {
+    lines.push(`groepjes: samenvatting wijkt af in groep ${groupId} (faces:rebuildClusterSummaries)`);
+  }
+  const anySummary = await ctx.db.query("clusterSummaries").first();
+  if (anySummary && (!last || now - last.finishedAt! > CHECK_STALE_MS)) {
+    const when = last ? new Date(last.finishedAt!).toISOString() : "nooit";
+    lines.push(`groepjes: controle van de samenvatting liep niet in 48 uur (laatste: ${when}; faces:checkClusterSummaries)`);
+  }
+  return lines;
+}
+
 /**
  * Zijn deel van een groepje in één keer aan een lid van de groep met
  * toestemming (A4 Groepjes 5): per foto een beslissing van de oprichter met
@@ -1373,25 +1611,87 @@ export const assignCluster = mutation({
     for (const f of await openFacesInCluster(ctx, groupId, clusterId)) {
       if (!perPhoto.has(f.photoId)) perPhoto.set(f.photoId, f);
     }
-    let assigned = 0;
-    const cache: ReferenceCache = new Map();
-    // Besluit 15, A4 Groepjes 5: N foto's geven samen één nieuwe beoordeling.
-    const changes: ReferenceChanges = new Map();
+    // A6b (WP53 fix-cyclus 2): in deze mutation alleen per foto de beslissing
+    // van de oprichter met dat gezicht, en het gezicht uit het groepje (het lid
+    // staat er meteen op; de kaart verdwijnt meteen). Het herindelen (het
+    // oordeel van besluit 16, referenties, andere foto's, besluit 15) volgt
+    // gepland, in stukken van hooguit ASSIGN_STEP foto's.
+    const done: Id<"photos">[] = [];
     for (const [photoId, face] of perPhoto) {
       if ((await decisionOf(ctx, photoId, userId)).member) continue;
       const faces = await facesOfPhoto(ctx, photoId);
       if (faces.some((f) => f.userId === userId && f._id !== face._id)) continue;
-      const before = referencesOn(faces);
       await writeDecision(ctx, photoId, userId, "founder", true, face.box, { scope: groupId });
-      if (face.hasEmbedding !== true) await markForService(ctx, photoId);
-      const after = await classify(ctx, photoId, "reassess", [], cache);
-      if ((await ctx.db.get(face._id))?.userId === userId) assigned++;
-      referenceChanges(before, after, changes);
+      // Meteen van het lid (onPhoto), uit het groepje; het oordeel van besluit
+      // 16 (`ref`) volgt in de geplande stap.
+      await ctx.db.patch(face._id, {
+        userId,
+        how: "founder",
+        refPending: true,
+        cluster: undefined,
+        expiresAt: undefined,
+        open: undefined,
+      });
+      const e = await embeddingOf(ctx, face._id);
+      if (e?.open) await ctx.db.patch(e._id, { open: undefined });
+      done.push(photoId);
     }
-    await scheduleReferenceChanges(ctx, changes, undefined);
-    return { assigned };
+    await touchClusters(ctx, [clusterId]);
+    // De keten (fix-cyclus 3): alleen de eerste stap; die plant de volgende.
+    if (done.length > 0) await ctx.scheduler.runAfter(0, internal.faces.classifyPhotos, {});
+    return { assigned: done.length };
   },
 });
+
+/** A6b: zoveel foto's deelt een stap van de keten na `assignCluster` opnieuw in. */
+const ASSIGN_STEP = 10;
+
+const referenceChangeArg = v.object({
+  userId: v.id("users"),
+  kind: v.union(v.literal("added"), v.literal("lost")),
+});
+
+/**
+ * A6b (fix-cyclus 3): de keten na `assignCluster`. Elke stap deelt de foto's
+ * van hooguit ASSIGN_STEP gezichten met "oordeel volgt" (`refPending`, index)
+ * opnieuw in; de beoordeling haalt de markering weg. De referenties van een
+ * lid één keer per stap (cache). De wijzigingen in de referenties gaan mee
+ * naar de volgende stap; alleen de laatste plant `reassessUser` (besluit 15,
+ * ontdubbeld per lid). Een gezicht dat in het venster al beoordeeld werd, is
+ * geen werk meer.
+ */
+export const classifyPhotos = internalMutation({
+  args: { changes: v.optional(v.array(referenceChangeArg)) },
+  returns: v.null(),
+  handler: async (ctx, { changes: carried }) => {
+    const changes: ReferenceChanges = new Map();
+    for (const c of carried ?? []) changes.set(c.userId, c.kind);
+    const pending = await ctx.db
+      .query("faces")
+      .withIndex("by_refPending", (q) => q.eq("refPending", true))
+      .take(ASSIGN_STEP * 5);
+    const photoIds = [...new Set(pending.map((f) => f.photoId))].slice(0, ASSIGN_STEP);
+    const cache: ReferenceCache = new Map();
+    for (const photoId of photoIds) {
+      const before = referencesOn(await facesOfPhoto(ctx, photoId));
+      const after = await classify(ctx, photoId, "reassess", [], cache);
+      referenceChanges(before, after, changes);
+    }
+    const more = await ctx.db
+      .query("faces")
+      .withIndex("by_refPending", (q) => q.eq("refPending", true))
+      .first();
+    if (more && photoIds.length > 0) {
+      await ctx.scheduler.runAfter(0, internal.faces.classifyPhotos, {
+        changes: [...changes].map(([userId, kind]) => ({ userId, kind })),
+      });
+      return null;
+    }
+    await scheduleReferenceChanges(ctx, changes, undefined);
+    return null;
+  },
+});
+
 
 /** Zijn deel van een groepje als "geen lid" (besluit 10): kenmerken meteen weg, het kader blijft. */
 export const markNotMember = mutation({
@@ -1412,6 +1712,7 @@ export const markNotMember = mutation({
       });
       marked++;
     }
+    await touchClusters(ctx, [clusterId]); // WP53
     return { marked };
   },
 });
@@ -1441,6 +1742,10 @@ export const forgetExpired = internalMutation({
         ...(f.userId === undefined ? { hasEmbedding: undefined } : {}),
       });
     }
+    await touchClusters(
+      ctx,
+      expired.map((f) => f.cluster),
+    ); // WP53
     const lastSuccess = await ctx.db
       .query("faceRuns")
       .withIndex("by_succeeded", (q) => q.gte("succeededAt", 0))
@@ -1577,9 +1882,11 @@ export const sweepSwitchedOff = internalMutation({
   args: { cursor: v.optional(sweepCursor) },
   returns: v.null(),
   handler: async (ctx, { cursor }) => {
+    const touched = new Set<string>();
     const next = await photosOutsideSwitch(ctx, cursor ?? null, SWEEP_BATCH, async (_photoId, _since, faces) => {
       for (const f of faces) {
         if (!sweepable(f)) continue;
+        if (f.cluster !== undefined) touched.add(f.cluster);
         await dropEmbedding(ctx, f._id);
         await ctx.db.patch(f._id, {
           hasEmbedding: undefined,
@@ -1590,6 +1897,7 @@ export const sweepSwitchedOff = internalMutation({
         });
       }
     });
+    await touchClusters(ctx, touched); // WP53
     if (next) await ctx.scheduler.runAfter(0, internal.faces.sweepSwitchedOff, { cursor: next });
     return null;
   },
@@ -1902,6 +2210,11 @@ export const storeResult = internalMutation({
       again: undefined,
     });
     const after = await classify(ctx, photo._id, first ? "first" : "again", outcome.near);
+    // WP53: de groepjes van de vervangen gezichten (een nieuwe ronde vergeet ze).
+    await touchClusters(
+      ctx,
+      old.map((f) => f.cluster),
+    );
     await afterReferenceChange(ctx, before, after, photo._id);
     await ctx.db.patch(run._id, { stored: run.stored + 1 });
     return "stored" as const;
@@ -2175,6 +2488,8 @@ export async function faceDriftLines(ctx: { db: QueryCtx["db"] }): Promise<strin
       `gezichtskenmerken: ${stuck} gezicht(en) met kenmerken op foto's zonder groep met de schakelaar aan (faces:sweepSwitchedOff)`,
     );
   }
+  // WP53 §A6: de samenvatting van de groepjes tegen een herberekening.
+  lines.push(...(await clusterSummaryDriftLines(ctx, now)));
   const overdue = await ctx.db
     .query("faces")
     .withIndex("by_expires", (q) => q.gte("expiresAt", 0).lt("expiresAt", now - OVERDUE_MS))

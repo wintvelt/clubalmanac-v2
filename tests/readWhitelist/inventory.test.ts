@@ -52,6 +52,10 @@ const EXPECTED_PUBLIC_QUERIES = [
   // foto, de foto's van een lid (alleen met toegang en gedeelde groep), de
   // leden met toestemming van een groep, en de groepjes (alleen de oprichter,
   // besluit 9). Nooit kenmerken (tests/faces/).
+  // WP53 §A3: de samenvatting van de groepjes (gepagineerd) en hun aantal;
+  // alleen de oprichter, zoals clusters (tests/faces/wp53.test.ts).
+  "faces:clusterCount",
+  "faces:clusterSummaries",
   "faces:clusters",
   "faces:consentingMembers",
   "faces:myConsent",
