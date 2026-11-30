@@ -123,6 +123,18 @@ De vergelijking draait **niet** in `integrityCheck` (dat zou per groepje alle ge
   - Het woord "gezicht" staat niet in deze regels (andere controles filteren erop).
 - MON1 herstelt niets zelf (WP10: detect-only), en herberekent geen samenvatting.
 
+### A6b. `assignCluster` en `markNotMember` in stukken (fix-cyclus 2, prestaties voor WP50)
+
+Gemeten op dev: `assignCluster` doet per foto een beslissing plus opnieuw indelen (±30 reads en de kenmerken per gezicht) en per lid met toestemming ±350 reads voor zijn referenties; bij 5 leden en 50 foto's ±3250 reads in één mutation.
+
+- **In de mutation zelf** alleen:
+  - `assignCluster`: per foto de beslissing van de oprichter met dat gezicht (zodat het lid er meteen op staat, `photosOf` en `onPhoto`), het gezicht uit het groepje, en de samenvatting van dat groepje herberekend (de kaart verdwijnt live uit `clusterSummaries` en `clusterCount`);
+  - `markNotMember`: de markering en de kenmerken weg (besluit 10: meteen), en de samenvatting herberekend.
+- **Gepland in stukken:** het opnieuw indelen (het oordeel van besluit 16 per gezicht, de referenties, de beoordeling van andere foto's, de poort van besluit 15 en het ontdubbelen per lid) in geplande mutations van hooguit 10 foto's. Het eindresultaat is hetzelfde als wanneer alles in één mutation gebeurt.
+- **Referenties één keer per aanroep:** binnen één mutation worden de referenties van een lid één keer gelezen (een cache per aanroep), niet per foto.
+- **Bovengrens (gate):** de mutation zelf leest bij een groepje van 60 foto's en 5 leden met toestemming hooguit ±400 documenten; elke geplande stap hooguit ±1000. Te zien in de logs van het Convex-dashboard (documents read per functie). convex-test telt geen reads; de tests pinnen het gedrag (A8).
+- **Een tweede `assignCluster` of `markNotMember` tijdens het geplande werk** doet niets dubbel: het groepje heeft dan geen open gezichten meer in de groep (antwoord 0), en er komt geen tweede beslissing per foto.
+
 ### A7. Wat B bouwt
 
 - schema: `clusterSummaries` (A2).
@@ -134,6 +146,6 @@ De vergelijking draait **niet** in `integrityCheck` (dat zou per groepje alle ge
 
 `tests/faces/wp53.test.ts`: na elke gebeurtenis van A4 een vergelijking tussen alle pagina's van `clusterSummaries` (met kleine pagina's, dus ook de paginering) en wat `clusters` geeft, voor beide groepen; de toegang; de vorm; de volgorde; `clusterCount`; de opbouw op data zonder samenvattingen; de regel in MON1. Aangepast: `tests/migration/fkOracle.ts`, `tests/faces/inventory.test.ts` en `tests/readWhitelist/inventory.test.ts`.
 
-Fix-cyclus 2: `tests/faces/wp53.test.ts` (de controle over meer groepjes dan `CHECK_BATCH`, een afwijking voorbij de eerste stap, en de tweede vergelijking).
+Fix-cyclus 2: `tests/faces/wp53.test.ts` (de controle over meer groepjes dan `CHECK_BATCH`, een afwijking voorbij de eerste stap, en de tweede vergelijking). Ook A6b: het groepje verdwijnt meteen, het eindresultaat na het geplande werk is gelijk aan `clusters` en de verwachte toewijzingen, geplande stukken van hooguit 10 foto's, en een tweede aanroep tijdens het geplande werk.
 
 Fix-cyclus 1: `tests/faces/wp53.test.ts` aangepast en uitgebreid (het venster tussen verlopen en wisronde, de controle buiten MON1, `clusterCount` als `{ count, more }`, `attachFormats`, geen rijen voor een groep die uit staat); `tests/crons/registration.test.ts` (twaalf crons).
