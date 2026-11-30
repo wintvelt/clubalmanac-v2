@@ -811,3 +811,103 @@ describe("fix-cyclus 2 (A6b): assignCluster en markNotMember in stukken", () => 
     await check(t, w);
   }, 120_000);
 });
+
+// --- fix-cyclus 3 -------------------------------------------------------------------
+
+describe("fix-cyclus 3 (A6b): het venster tussen assignCluster en het geplande stuk", () => {
+  const reassessRef = (
+    internal as unknown as {
+      faces: {
+        reassessPhotos: FunctionReference<"mutation", "internal", { photoIds: Id<"photos">[]; rescan: boolean }>;
+      };
+    }
+  ).faces.reassessPhotos;
+
+  it("A: een beoordeling in het venster maakt het gezicht van de oprichter toch een referentie", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    await consent(t, "carol");
+    const service = new FakeService();
+    const p = await seedPhoto(t, w.users.alice, { albums: inClub(w) });
+    service.set(p.photoId, [face(LEFT, person(95))]);
+    await settle(t, service);
+    const clusterId = (await allSummaries(t, "bob", w.groups.club))[0]!.clusterId;
+    await as.bob(t).mutation(facesApi.assignCluster, { groupId: w.groups.club, clusterId, userId: w.users.carol });
+    // Vóór het geplande stuk: een andere beoordeling van dezelfde foto.
+    await t.mutation(reassessRef, { photoIds: [p.photoId], rescan: false });
+    await settle(t, service);
+    expect(await whoAt(t, "alice", p.photoId, LEFT)).toBe(w.users.carol);
+    const fresh = await seedPhoto(t, w.users.bob, { albums: inClub(w) });
+    service.set(fresh.photoId, [face(LEFT, sameAs(95))]);
+    await settle(t, service);
+    expect(await whoAt(t, "alice", fresh.photoId, LEFT)).toBe(w.users.carol);
+  });
+
+  it("B: de stukken lopen als keten, en er komt hooguit één reassessUser voor het lid", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    await consent(t, "carol");
+    await consent(t, "alice");
+    const service = new FakeService();
+    const photos: Id<"photos">[] = [];
+    for (let i = 0; i < 25; i++) {
+      const p = await seedPhoto(t, w.users.alice, { albums: inClub(w) });
+      service.set(p.photoId, [face(LEFT, i === 0 ? person(96) : sameAs(96))]);
+      photos.push(p.photoId);
+    }
+    await settle(t, service);
+    const clusterId = (await allSummaries(t, "bob", w.groups.club)).find((c) => c.photoCount === 25)!.clusterId;
+    const before = new Set((await jobs(t)).map((j) => j.name + JSON.stringify(j.args) + j.scheduledTime));
+    const isNew = (j: Job) => !before.has(j.name + JSON.stringify(j.args) + j.scheduledTime);
+    await as.bob(t).mutation(facesApi.assignCluster, { groupId: w.groups.club, clusterId, userId: w.users.carol });
+    const pendingSteps = (await jobs(t)).filter(
+      (j) => isNew(j) && j.state.kind === "pending" && photos.some((p) => JSON.stringify(j.args).includes(p)),
+    );
+    expect(pendingSteps.length, "geplande stukken direct na de mutation (keten: één)").toBeLessThanOrEqual(1);
+    // Stuk voor stuk laten lopen, met tussendoor ander werk.
+    for (let i = 0; i < 10; i++) {
+      await drainSoon(t);
+      await consent(t, "alice", i % 2 === 0 ? false : true).catch(() => undefined);
+    }
+    await settle(t, service);
+    const userJobs = (await jobs(t)).filter(
+      (j) => isNew(j) && j.name.endsWith("reassessUser") && JSON.stringify(j.args).includes(w.users.carol),
+    );
+    expect(userJobs.length, "reassessUser voor carol").toBeLessThanOrEqual(1);
+    for (const p of photos) expect(await whoAt(t, "bob", p, LEFT)).toBe(w.users.carol);
+    await check(t, w);
+  }, 120_000);
+});
+
+describe("fix-cyclus 3: de tweede vergelijking met meer verdachten dan CHECK_BATCH", () => {
+  it("alle groepjes wijken af: de controle loopt af en meldt de groep", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    const n = ((facesModule as unknown as { CHECK_BATCH?: number }).CHECK_BATCH ?? 100) + 5;
+    await as.dave(t).mutation(groupsFaces.setFaceRecognition, { groupId: w.groups.other, on: false });
+    const service = new FakeService();
+    for (let i = 0; i < n; i++) {
+      const p = await seedPhoto(t, w.users.alice, { albums: inClub(w) });
+      service.set(p.photoId, [face(LEFT, person(i))]);
+    }
+    await settle(t, service);
+    await t.run(async (ctx) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const db = ctx.db as any;
+      for (const row of (await db.query("clusterSummaries").collect()) as R[]) {
+        await db.patch(row._id, { photoCount: (row.photoCount as number) + 3 });
+      }
+    });
+    const before = new Set((await jobs(t)).map((j) => JSON.stringify(j)));
+    await t.mutation(checkRef, {});
+    await drain(t);
+    const lines = ((await t.query(internal.migration.integrityReport, {})) as string[]).filter(
+      (l) => /groepjes/i.test(l) && /samenvatting/i.test(l) && !/liep niet/i.test(l),
+    );
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(w.groups.club);
+    // De tweede vergelijking ging ook in stappen: na de eerste ronde minstens twee stappen erbij.
+    const steps = (await jobs(t)).filter((j) => !before.has(JSON.stringify(j)) && j.name.endsWith("checkClusterSummaries"));
+    expect(steps.length).toBeGreaterThanOrEqual(4);
+  }, 120_000);
+});
