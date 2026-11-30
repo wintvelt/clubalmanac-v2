@@ -53,4 +53,51 @@ Op dev gaf `assignCluster` voor het grootste groepje van Blob bibliotheek `{ ass
 
 ## Spec-criticus aanvullingen (A vult in)
 
-(Leeg in draft.)
+> A, 2026-11-30. Geen oude code: de functie is nieuw. Bronnen: `assignCluster`, `openFacesInCluster`, `decisionOf`, `consentingMembers` en `clusterSummaries` in `convex/faces.ts`, en de bestaande gezichtstests.
+
+### A1. Keuzes
+
+1. **`already` blijft één getal.**
+   - De app heeft alleen het getal nodig, voor "al op x/y" en om het lid grijs te tonen.
+   - Een splitsing zou de oprichter per lid laten zien op hoeveel foto's dat lid zelf "ik sta er niet op" zei. Die beslissing ziet hij nergens anders. Eén getal verraadt niets meer dan `assigned` van `assignCluster` nu al doet.
+   - Het verschil, voor WP50: `already` telt twee soorten foto's. Op de ene staat het lid al op een ander gezicht. Op de andere besliste het lid zelf over de foto, "staat erop" of "staat er niet op". "Al op" klopt dus voor de eerste soort en is bij de tweede een benadering. Dat is bewust.
+2. **De gedeelde regel bestaat uit twee delen, en beide delen gebruiken de query en `assignCluster`.**
+   - **De ronde:** welke foto's er meedoen, en per foto welk gezicht uit het groepje. Dat is het eerste open gezicht per foto uit `openFacesInCluster`, oudste eerst. `photoCount` is het aantal foto's in deze ronde.
+   - **De overslaanregel:** één pure functie die zelf niets leest. Hij krijgt per foto en lid wat er al gelezen is: de gezichten op de foto, het gezicht uit het groepje en of het lid zelf over de foto besliste. Hij zegt of `assignCluster` die foto voor dat lid overslaat.
+   - Waarom zo: de query leest per foto één keer de gezichten en de beslissingen, en past de regel dan toe op elk lid. Dat zijn ongeveer twee index-reads per foto, en niet een read per foto per lid. Bij 49 foto's en 16 leden zou dat laatste ongeveer 800 reads zijn. `assignCluster` mag zijn eigen reads houden, zolang hij dezelfde ronde en dezelfde functie gebruikt.
+
+### A2. Gedrag dat de draft niet noemt
+
+- **`photoCount` volgt de klok, net als `assignCluster`:** een verlopen gezicht telt niet, ook als de wisronde het nog niet heeft gewist. In dat venster van hooguit een uur kan dit getal lager zijn dan `photoCount` van `clusterSummaries` (WP53 §A2 "Open"). Voor "al op x/y" gebruikt de app het getal van `clusterMembers`.
+- **Wat niet meetelt als `already`:**
+  - een beslissing van de oprichter, ook "staat er niet op", want `assignCluster` overschrijft die;
+  - een foto van het groepje die alleen in een andere groep staat.
+- Een foto die in beide groepen staat, telt in beide groepen mee.
+- **Een onbekend of leeg groepje is geen fout:** `photoCount` is 0 en elk lid met toestemming staat erin met 0.
+- Altijd geldt `0 ≤ already ≤ photoCount`.
+- **`members`:**
+  - Elk lid staat er één keer in.
+  - De oprichter zelf staat erin als hij toestemming gaf.
+  - Een lid zonder toestemming staat er niet in, ook niet als zijn toestemming aan het wissen is.
+  - De volgorde ligt niet vast: de app koppelt op `userId` met `consentingMembers`.
+- **Toegang**, precies als `clusterSummaries`:
+  - een lid of admin die de groep niet oprichtte: `NOT_ALLOWED`;
+  - een niet-lid, de webmaster of een onbekende groep: `NOT_MEMBER`;
+  - de schakelaar uit: `{ photoCount: 0, members: [] }`.
+- **Wat "licht" betekent (invariant 5):**
+  - De leden en hun toestemming lezen mag. Dat aantal hangt af van het aantal leden, en niet van het aantal foto's.
+  - Wat niet mag: foto's, gezichten of beslissingen van de groep lezen buiten het groepje, en elke read op `faceEmbeddings`.
+  - Op `faces` leest de query alleen via `by_cluster` en `by_photo`.
+  - De query heeft geen query zonder index en geen `.filter`, zodat het aantal gelezen documenten gelijk is aan het aantal dat hij teruggeeft.
+- **Een momentopname:** tussen de query en `assignCluster` kan er iets veranderen. `assigned` van de mutation blijft leidend voor wat de app daarna meldt. Direct na `assignCluster` zijn de toegewezen foto's uit het groepje. Daarna is `photoCount` dus lager met `assigned`, en voor dat lid geldt `already = photoCount`.
+
+### A3. Tests
+
+`tests/faces/wp54.test.ts`. `assignCluster` is het orakel voor `already`: de tests rekenen niet zelf uit wat hij overslaat, ze laten hem lopen. De pariteitswereld heeft zes foto's met een onbekende in de club en één in Ander. Daarin staat:
+
+- carol op een ander gezicht (P0);
+- carol met een eigen "niet" (P1);
+- alice op een ander gezicht via de oprichter (P2);
+- alice met een "niet" van de oprichter (P3).
+
+Verwacht: carol 2, alice 1 en bob 0. Dat is vooraf gecontroleerd met `assignCluster`. Invariant 5 meet de echte handler met een recorder om `ctx.db` (zoals `tests/http/uploadReservationReads.test.ts`). Als de groep met 20 foto's groeit en het groepje gelijk blijft, moet de query precies even veel lezen.
