@@ -26,7 +26,8 @@ describe("bronscan: de schermen gebruiken de backend van WP43", () => {
     "faces.onPhoto",
     "faces.photosOf",
     "faces.consentingMembers",
-    "faces.clusters",
+    "faces.clusterSummaries",
+    "faces.clusterCount",
     "faces.assignCluster",
     "faces.markNotMember",
     "groups.setFaceRecognition",
@@ -48,11 +49,25 @@ describe("bronscan: de schermen gebruiken de logica (testcontract)", () => {
     "faceCrop",
     "cropFormat",
     "peopleLine",
-    "faceChoices",
     "faceRefusal",
-    "clusterCard",
+    "editMode",
+    "editFaces",
+    "whoIsThis",
+    "chooseWho",
+    "noFaceRow",
+    "noFaceChoices",
+    "noFaceSave",
+    "noFaceText",
+    "clusterCountText",
   ])("%s( wordt buiten src/lib aangeroepen", (name) => {
     expect(uses(new RegExp(`\\b${name}\\(`)), `geen aanroep van ${name}( in de app-code`).not.toEqual([]);
+  });
+});
+
+describe("bronscan: de oude groepjes-read is weg (G1)", () => {
+  it("api.faces.clusters wordt nergens in de app gebruikt (wel clusterSummaries en clusterCount)", () => {
+    const hits = files.filter(({ text }) => /\bapi\.faces\.clusters\b/.test(text)).map(({ f }) => f);
+    expect(hits).toEqual([]);
   });
 });
 

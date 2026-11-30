@@ -120,41 +120,35 @@ describe("founderFaceGroup: de groep voor de opties van de oprichter", () => {
 
 // --- De acties (A-invariant 4) -------------------------------------------------------
 
-describe("faceMenuItems: de gezichtsacties onder Acties", () => {
+describe("faceMenuItems: één item onder Acties (G2)", () => {
   const base = { on: true, me: ME, people: [], founderGroupId: null, isVideo: false };
 
   it("de foto doet niet mee: geen", () => {
     expect(need("faceMenuItems")({ ...base, on: false, people: [{ _id: ME }], founderGroupId: "g-mine-on" })).toEqual([]);
   });
 
-  it("onPhoto laadt nog: geen, zodat niet eerst het verkeerde item staat", () => {
+  it("onPhoto laadt nog: geen", () => {
     expect(need("faceMenuItems")({ ...base, people: undefined })).toEqual([]);
   });
 
-  it("de caller staat er niet op (ook zonder toestemming): Dit ben ik…", () => {
+  it("een gewoon lid: alleen Dit ben ik…, ook als hij al op de foto staat (geen los Ik sta hier niet op)", () => {
     expect(need("faceMenuItems")({ ...base, people: [{ _id: "u-other" }] })).toEqual(["thisIsMe"]);
+    expect(need("faceMenuItems")({ ...base, people: [{ _id: "u-other" }, { _id: ME }] })).toEqual(["thisIsMe"]);
   });
 
-  it("de caller staat erop: Ik sta hier niet op", () => {
-    expect(need("faceMenuItems")({ ...base, people: [{ _id: "u-other" }, { _id: ME }] })).toEqual(["notOnIt"]);
-  });
-
-  it("oprichter: daarna Wie staat erop…", () => {
-    expect(need("faceMenuItems")({ ...base, founderGroupId: "g-mine-on" })).toEqual(["thisIsMe", "whoIsOn"]);
-    expect(need("faceMenuItems")({ ...base, people: [{ _id: ME }], founderGroupId: "g-mine-on" })).toEqual([
-      "notOnIt",
-      "whoIsOn",
-    ]);
+  it("de oprichter: alleen Wie staat erop…, ook als hij zelf op de foto staat", () => {
+    expect(need("faceMenuItems")({ ...base, founderGroupId: "g-mine-on" })).toEqual(["whoIsOn"]);
+    expect(need("faceMenuItems")({ ...base, people: [{ _id: ME }], founderGroupId: "g-mine-on" })).toEqual(["whoIsOn"]);
   });
 
   it("een filmpje: geen (C8)", () => {
     expect(need("faceMenuItems")({ ...base, isVideo: true, founderGroupId: "g-mine-on" })).toEqual([]);
+    expect(need("faceMenuItems")({ ...base, isVideo: true })).toEqual([]);
   });
 
-  it("de teksten", () => {
+  it("de teksten, met de sleutel als emoji bij de oprichter (C4)", () => {
     expect(need("faceMenuLabel")("thisIsMe")).toBe("Dit ben ik…");
-    expect(need("faceMenuLabel")("notOnIt")).toBe("Ik sta hier niet op");
-    expect(need("faceMenuLabel")("whoIsOn")).toBe("Wie staat erop…");
+    expect(need("faceMenuLabel")("whoIsOn")).toBe("Wie staat erop… 🔑");
   });
 });
 
@@ -396,32 +390,6 @@ describe("peopleLine: de namen onder de foto", () => {
   });
 });
 
-// --- Kiezen in de stap (A-invarianten 5, 7, 8) -----------------------------------------
-
-describe("faceChoices: welk gezicht te kiezen is", () => {
-  const faces = [
-    { _id: "f1", box: { x: 0.7, y: 0.3, w: 0.1, h: 0.1 }, userId: null },
-    { _id: "f2", box: { x: 0.1, y: 0.3, w: 0.1, h: 0.1 }, userId: "u-roos" },
-    { _id: "f3", box: { x: 0.4, y: 0.3, w: 0.1, h: 0.1 }, userId: "u-pim" },
-  ];
-
-  it("onbekend: te kiezen; van het doel: huidig; van een ander: niet te kiezen; van links naar rechts", () => {
-    expect(need("faceChoices")({ faces, target: "u-pim", exifOrientation: 1 })).toEqual([
-      { faceId: "f2", state: "taken" },
-      { faceId: "f3", state: "current" },
-      { faceId: "f1", state: "pick" },
-    ]);
-  });
-
-  it("de leesvolgorde volgt de getoonde foto (gespiegeld)", () => {
-    expect(need("faceChoices")({ faces, target: ME, exifOrientation: 2 }).map((c) => c.faceId)).toEqual(["f1", "f3", "f2"]);
-  });
-
-  it("voor de caller zelf: elk gezicht van een ander is niet te kiezen", () => {
-    expect(need("faceChoices")({ faces, target: ME, exifOrientation: 1 }).map((c) => c.state)).toEqual(["taken", "taken", "pick"]);
-  });
-});
-
 // --- Weigeringen (A-invariant 9) -------------------------------------------------------
 
 describe("faceRefusal: de melding bij een weigering", () => {
@@ -447,6 +415,8 @@ describe("faceRefusal: de melding bij een weigering", () => {
   it("MEMBER_DECIDED bij jezelf met een gezicht: over het gezicht, zonder naam, en anders dan bij de oprichter", () => {
     const mine = need("faceRefusal")(refused("MEMBER_DECIDED"), self);
     expect(text(mine)).toMatch(/gezicht/i);
+    // G3: de weg zonder gezicht heet "zonder smoeltje".
+    expect(text(mine)).toMatch(/zonder smoeltje/);
     expect(text(mine)).not.toContain("Roos");
     expect(text(mine)).not.toEqual(text(need("faceRefusal")(refused("MEMBER_DECIDED"), founder)));
   });
@@ -476,25 +446,262 @@ describe("faceRefusal: de melding bij een weigering", () => {
   });
 });
 
-// --- Kaarten bij Gezichten indelen (A-invariant 12) ------------------------------------
+// --- De bewerkstand "Wie staat erop?" (G2, A-invarianten 5-7) --------------------------
+//
+// Eén foto, verzonnen. De groep van de oprichter: ik, Roos, Pim, Daan, Eva,
+// Koen (geen toestemming), Gijs en een lid zonder naam. Iris en Joost staan op
+// de foto via een andere groep. Van links naar rechts: Roos, ik, Pim, een vrij
+// gezicht, Iris. Zonder smoeltje: Daan, Joost en het lid zonder naam.
 
-describe("clusterCard: een kaart per groepje", () => {
-  const f = (id: string, photoId: string) => ({ _id: id, photoId, box: { x: 0.1, y: 0.1, w: 0.1, h: 0.1 } });
-  const cluster = {
-    clusterId: "c1",
-    faces: [f("f1", "p1"), f("f2", "p1"), f("f3", "p2"), f("f4", "p3"), f("f5", "p4")],
-  };
+const box = (x: number) => ({ x, y: 0.3, w: 0.1, h: 0.1 });
+const EDIT_FACES = [
+  { _id: "f1", box: box(0.7), userId: null },
+  { _id: "f2", box: box(0.1), userId: "u-roos" },
+  { _id: "f3", box: box(0.4), userId: ME },
+  { _id: "f4", box: box(0.55), userId: "u-pim" },
+  { _id: "f5", box: box(0.85), userId: "u-iris" },
+];
+const EDIT_PEOPLE = [
+  { _id: ME, name: "Mijn naam" },
+  { _id: "u-roos", name: "Roos" },
+  { _id: "u-pim", name: "Pim" },
+  { _id: "u-iris", name: "Iris" },
+  { _id: "u-daan", name: "Daan" },
+  { _id: "u-nameless" },
+  { _id: "u-joost", name: "Joost" },
+];
+const GROUP_MEMBERS = [
+  { _id: ME, name: "Mijn naam" },
+  { _id: "u-roos", name: "Roos" },
+  { _id: "u-pim", name: "Pim" },
+  { _id: "u-daan", name: "Daan" },
+  { _id: "u-eva", name: "Eva" },
+  { _id: "u-koen", name: "Koen" },
+  { _id: "u-gijs", name: "Gijs" },
+  { _id: "u-nameless" },
+];
+const MEMBER_IDS = GROUP_MEMBERS.map((m) => m._id);
+const CONSENTING = MEMBER_IDS.filter((id) => id !== "u-koen");
 
-  it("het aantal verschillende foto's", () => {
-    expect(need("clusterCard")(cluster, 3).photos).toBe(4);
+describe("editMode: Klaar of één handeling", () => {
+  it("de oprichter: Klaar sluit, een handeling niet; de sleutel in de kop", () => {
+    expect(need("editMode")("founder")).toEqual({ done: true, closeAfterAction: false, key: true });
   });
 
-  it("hooguit max gezichten, elk van een andere foto, in de volgorde van de backend", () => {
-    expect(need("clusterCard")(cluster, 3).sample.map((x) => x._id)).toEqual(["f1", "f3", "f4"]);
+  it("een gewoon lid: geen Klaar, één handeling sluit de stand, geen sleutel", () => {
+    expect(need("editMode")("member")).toEqual({ done: false, closeAfterAction: true, key: false });
+  });
+});
+
+describe("editFaces: labels en wat een tik op een kader doet", () => {
+  const edit = (role: "founder" | "member", exifOrientation: number | undefined = 1) =>
+    need("editFaces")({ role, me: ME, faces: EDIT_FACES, people: EDIT_PEOPLE, members: MEMBER_IDS, exifOrientation });
+  const shape = (rows: ReturnType<typeof edit>) =>
+    rows.map(({ faceId, label, remove, tap, dimmed }) => ({ faceId, label, remove, tap, dimmed }));
+
+  it("de oprichter: elk kader van zijn groep opent Wie is dit?; ✕ bij elke naam uit zijn groep; buiten zijn groep gedimd", () => {
+    expect(shape(edit("founder"))).toEqual([
+      { faceId: "f2", label: "Roos", remove: true, tap: "whoIsThis", dimmed: false },
+      { faceId: "f3", label: "Jij", remove: true, tap: "whoIsThis", dimmed: false },
+      { faceId: "f4", label: "Pim", remove: true, tap: "whoIsThis", dimmed: false },
+      { faceId: "f1", label: "?", remove: false, tap: "whoIsThis", dimmed: false },
+      { faceId: "f5", label: "Iris", remove: false, tap: null, dimmed: true },
+    ]);
   });
 
-  it("minder foto's dan max: zoveel gezichten als foto's", () => {
-    const two = { clusterId: "c2", faces: [f("f1", "p1"), f("f2", "p1"), f("f3", "p2")] };
-    expect(need("clusterCard")(two, 3)).toEqual({ photos: 2, sample: [two.faces[0], two.faces[2]] });
+  it("een gewoon lid: een vrij kader maakt het Jij; ✕ alleen bij Jij; kaders van anderen gedimd en niet te kiezen (besluit 18)", () => {
+    expect(shape(edit("member"))).toEqual([
+      { faceId: "f2", label: "Roos", remove: false, tap: null, dimmed: true },
+      { faceId: "f3", label: "Jij", remove: true, tap: null, dimmed: false },
+      { faceId: "f4", label: "Pim", remove: false, tap: null, dimmed: true },
+      { faceId: "f1", label: "?", remove: false, tap: "assignMe", dimmed: false },
+      { faceId: "f5", label: "Iris", remove: false, tap: null, dimmed: true },
+    ]);
+  });
+
+  it("VoiceOver: een kader van een ander dat niet te kiezen is, zegt dat", () => {
+    const byFace = new Map(edit("member").map((r) => [r.faceId, r.a11y]));
+    expect(byFace.get("f2")).toBe("Roos, niet te kiezen");
+    expect(byFace.get("f5")).toBe("Iris, niet te kiezen");
+    const founder = new Map(edit("founder").map((r) => [r.faceId, r.a11y]));
+    expect(founder.get("f5")).toBe("Iris, niet te kiezen");
+    expect(founder.get("f2")).not.toMatch(/niet te kiezen/);
+  });
+
+  it("een vrij kader noemt geen naam, ook niet voor VoiceOver", () => {
+    for (const role of ["founder", "member"] as const) {
+      const free = edit(role).find((r) => r.faceId === "f1")!;
+      for (const p of EDIT_PEOPLE) if (p.name) expect(free.a11y).not.toContain(p.name);
+    }
+  });
+
+  it("leesvolgorde zoals de foto getoond wordt (gespiegeld)", () => {
+    expect(edit("member", 2).map((r) => r.faceId)).toEqual(["f5", "f1", "f4", "f3", "f2"]);
+  });
+
+  it("zonder naam: Naam onbekend", () => {
+    const rows = need("editFaces")({
+      role: "member",
+      me: ME,
+      faces: [{ _id: "f9", box: box(0.2), userId: "u-nameless" }],
+      people: [{ _id: "u-nameless" }],
+      members: MEMBER_IDS,
+      exifOrientation: 1,
+    });
+    expect(rows[0]).toMatchObject({ label: "Naam onbekend", a11y: "Naam onbekend, niet te kiezen" });
+  });
+});
+
+describe("whoIsThis: de lijst Wie is dit? (oprichter)", () => {
+  const who = (faceUserId: string | null, consenting: readonly string[] = CONSENTING, people = EDIT_PEOPLE, faces = EDIT_FACES) =>
+    need("whoIsThis")({ me: ME, faceUserId, members: GROUP_MEMBERS, consenting, people, faces });
+
+  it("op een gezicht met een naam: die persoon bovenaan; dan vrij, dan al op deze foto, dan geen toestemming", () => {
+    expect(who("u-pim")).toEqual({
+      current: { userId: "u-pim", label: "Pim" },
+      rows: [
+        { userId: "u-eva", label: "Eva", note: null, enabled: true },
+        { userId: "u-gijs", label: "Gijs", note: null, enabled: true },
+        { userId: ME, label: "Jij", note: "al op deze foto", enabled: true },
+        { userId: "u-daan", label: "Daan", note: "al op deze foto", enabled: true },
+        { userId: "u-roos", label: "Roos", note: "al op deze foto", enabled: true },
+        { userId: "u-nameless", label: "Naam onbekend", note: "al op deze foto", enabled: true },
+        { userId: "u-koen", label: "Koen", note: "geen toestemming", enabled: false },
+      ],
+    });
+  });
+
+  it("op een vrij gezicht: niemand bovenaan, en de persoon van een ander gezicht staat bij al op deze foto", () => {
+    const list = who(null);
+    expect(list.current).toBeNull();
+    expect(list.rows.find((r) => r.userId === "u-pim")).toEqual({ userId: "u-pim", label: "Pim", note: "al op deze foto", enabled: true });
+  });
+
+  it("alleen leden van de groep: wie via een andere groep op de foto staat, komt niet in de lijst", () => {
+    const ids = who(null).rows.map((r) => r.userId);
+    expect(ids).not.toContain("u-iris");
+    expect(ids).not.toContain("u-joost");
+  });
+
+  it("Jij vooraan bij wie vrij is; zonder eigen toestemming grijs", () => {
+    const facesWithoutMe = EDIT_FACES.filter((f) => f.userId !== ME);
+    const peopleWithoutMe = EDIT_PEOPLE.filter((p) => p._id !== ME);
+    expect(who(null, CONSENTING, peopleWithoutMe, facesWithoutMe).rows[0]).toEqual({ userId: ME, label: "Jij", note: null, enabled: true });
+    const noOwnConsent = who(null, CONSENTING.filter((id) => id !== ME), peopleWithoutMe, facesWithoutMe);
+    expect(noOwnConsent.rows.find((r) => r.userId === ME)).toEqual({ userId: ME, label: "Jij", note: "geen toestemming", enabled: false });
+  });
+});
+
+describe("chooseWho: de aanroepen na een keuze in Wie is dit?", () => {
+  it("vrij gezicht: toewijzen met dat gezicht", () => {
+    expect(need("chooseWho")({ faceId: "f1", current: null, chosen: "u-eva" })).toEqual([
+      { call: "assign", userId: "u-eva", faceId: "f1" },
+    ]);
+  });
+
+  it("gezicht met een naam: eerst die persoon eraf, dan de keuze erop (besluit 18, D2)", () => {
+    expect(need("chooseWho")({ faceId: "f4", current: "u-pim", chosen: "u-eva" })).toEqual([
+      { call: "unassign", userId: "u-pim" },
+      { call: "assign", userId: "u-eva", faceId: "f4" },
+    ]);
+  });
+
+  it("dezelfde persoon nog eens: niets", () => {
+    expect(need("chooseWho")({ faceId: "f4", current: "u-pim", chosen: "u-pim" })).toEqual([]);
+  });
+
+  it("✕ bovenaan: alleen weghalen", () => {
+    expect(need("chooseWho")({ faceId: "f4", current: "u-pim", chosen: null })).toEqual([{ call: "unassign", userId: "u-pim" }]);
+    expect(need("chooseWho")({ faceId: "f1", current: null, chosen: null })).toEqual([]);
+  });
+});
+
+describe("noFaceRow: Zonder smoeltje onder de foto", () => {
+  const row = (role: "founder" | "member", people = EDIT_PEOPLE, faces = EDIT_FACES) =>
+    need("noFaceRow")({ role, me: ME, people, faces, members: MEMBER_IDS });
+
+  it("de oprichter: wie zonder kader op de foto staat, op naam, zonder naam onderaan; ✕ alleen bij leden van zijn groep; + Lid", () => {
+    expect(row("founder")).toEqual({
+      chips: [
+        { userId: "u-daan", label: "Daan", remove: true },
+        { userId: "u-joost", label: "Joost", remove: false },
+        { userId: "u-nameless", label: "Naam onbekend", remove: true },
+      ],
+      add: "+ Lid",
+    });
+  });
+
+  it("een gewoon lid dat op een kader staat: geen ✕ bij anderen, geen + Ik", () => {
+    expect(row("member")).toEqual({
+      chips: [
+        { userId: "u-daan", label: "Daan", remove: false },
+        { userId: "u-joost", label: "Joost", remove: false },
+        { userId: "u-nameless", label: "Naam onbekend", remove: false },
+      ],
+      add: null,
+    });
+  });
+
+  it("een gewoon lid zonder smoeltje: Jij vooraan met ✕, geen + Ik", () => {
+    const faces = EDIT_FACES.filter((f) => f.userId !== ME);
+    const r = row("member", EDIT_PEOPLE, faces);
+    expect(r.chips[0]).toEqual({ userId: ME, label: "Jij", remove: true });
+    expect(r.add).toBeNull();
+  });
+
+  it("een gewoon lid dat niet op de foto staat: + Ik", () => {
+    const r = row("member", EDIT_PEOPLE.filter((p) => p._id !== ME), EDIT_FACES.filter((f) => f.userId !== ME));
+    expect(r.add).toBe("+ Ik");
+    expect(r.chips.map((c) => c.userId)).not.toContain(ME);
+  });
+});
+
+describe("noFaceChoices en noFaceSave: + Lid met vinkjes (oprichter)", () => {
+  it("de leden van de groep die niet op een kader staan; wie zonder smoeltje op de foto staat, aangevinkt; zonder toestemming grijs en onderaan", () => {
+    expect(
+      need("noFaceChoices")({ me: ME, members: GROUP_MEMBERS, consenting: CONSENTING, people: EDIT_PEOPLE, faces: EDIT_FACES }),
+    ).toEqual([
+      { userId: "u-daan", label: "Daan", checked: true, enabled: true, note: null },
+      { userId: "u-eva", label: "Eva", checked: false, enabled: true, note: null },
+      { userId: "u-gijs", label: "Gijs", checked: false, enabled: true, note: null },
+      { userId: "u-nameless", label: "Naam onbekend", checked: true, enabled: true, note: null },
+      { userId: "u-koen", label: "Koen", checked: false, enabled: false, note: "geen toestemming" },
+    ]);
+  });
+
+  it("Jij vooraan als je niet op een kader staat", () => {
+    const rows = need("noFaceChoices")({
+      me: ME,
+      members: GROUP_MEMBERS,
+      consenting: CONSENTING,
+      people: EDIT_PEOPLE.filter((p) => p._id !== ME),
+      faces: EDIT_FACES.filter((f) => f.userId !== ME),
+    });
+    expect(rows[0]).toEqual({ userId: ME, label: "Jij", checked: false, enabled: true, note: null });
+  });
+
+  it("Opslaan: wie erbij kwam toewijzen, wie uitgevinkt werd weghalen; niets veranderd: niets", () => {
+    expect(need("noFaceSave")(["u-daan", "u-nameless"], ["u-nameless", "u-eva", "u-gijs"])).toEqual({
+      assign: ["u-eva", "u-gijs"],
+      unassign: ["u-daan"],
+    });
+    expect(need("noFaceSave")(["u-daan"], ["u-daan"])).toEqual({ assign: [], unassign: [] });
+  });
+});
+
+describe("noFaceText: de zinnen van G3", () => {
+  it("jijzelf en een ander", () => {
+    expect(need("noFaceText")(null)).toBe("Ik sta erop, maar zonder smoeltje");
+    expect(need("noFaceText")("Roos")).toBe("Roos staat erop, maar zonder smoeltje");
+  });
+});
+
+// --- Gezichten indelen (G1, A-invariant 12) ----------------------------------------------
+
+describe("clusterCountText: het aantal groepjes op de rij in Leden", () => {
+  it("het getal, 99+ bij meer, en geen getal bij 0", () => {
+    expect(need("clusterCountText")({ count: 4, more: false })).toBe("4");
+    expect(need("clusterCountText")({ count: 99, more: true })).toBe("99+");
+    expect(need("clusterCountText")({ count: 0, more: false })).toBeNull();
   });
 });
