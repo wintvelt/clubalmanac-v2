@@ -1,6 +1,7 @@
 import type { MutationCtx } from "../_generated/server";
 import type { Id } from "../_generated/dataModel";
 import { internal } from "../_generated/api";
+import { touchClusters, touchPhoto } from "./clusterSummaries";
 
 // WP43 §A10 — de cascades van gezichtsherkenning op andere modules: foto weg
 // (P12), draaien (P8), account weg en toestemming uit (U20, FC1), en de kring
@@ -60,6 +61,11 @@ export async function removeFacesOfPhoto(ctx: MutationCtx, photoId: Id<"photos">
     .withIndex("by_photo", (q) => q.eq("photoId", photoId))
     .collect();
   for (const d of decisions) await ctx.db.delete(d._id);
+  // WP53: de groepjes van de gezichten van deze foto.
+  await touchClusters(
+    ctx,
+    faces.map((f) => f.cluster),
+  );
   for (const userId of lostReferences) {
     await ctx.scheduler.runAfter(0, internal.faces.reassessUser, { userId, rescan: false });
   }
@@ -85,6 +91,8 @@ export async function scanAfterRotate(
   const done = scan.firstResultAt !== undefined && scan.orientation === orientation;
   const todo = !done || scan.again === true;
   if (scan.todo !== todo) await ctx.db.patch(scan._id, { todo });
+  // WP53: de stand in de voorbeelden van de groepjes meteen.
+  await touchPhoto(ctx, photoId);
 }
 
 /**

@@ -1,4 +1,5 @@
 import { ConvexError, v, type Infer } from "convex/values";
+import { paginationOptsValidator } from "convex/server";
 import {
   internalAction,
   internalMutation,
@@ -19,6 +20,14 @@ import { photo as photoShape, pick, publicProfile, publicProfileFields } from ".
 import { avatarFieldsOf } from "./lib/profilePhoto";
 import { constantTimeEqual } from "./lib/constantTime";
 import { dropEmbedding, faceOrientation, wipeFacesOfUser } from "./lib/faceCascade";
+import {
+  clustersOfGroup,
+  computeSummary,
+  sameSummary,
+  touchClusters,
+  touchPhoto,
+  writeSummary,
+} from "./lib/clusterSummaries";
 
 // WP43 — gezichtsherkenning. Spec: docs/work-packages/WP43-gezichtsherkenning.md
 // (besluiten 1-14, §A4 indelen, §A6 gegevens, §A7 routes, §A8 functies,
@@ -468,6 +477,7 @@ async function classify(
   // 3. Schrijven; bij de eerste verwerking de groepjes.
   const pool = mode === "first" ? await openNeighbours(ctx, near, photoId, now) : [];
   const refsAfter = new Map<Id<"users">, Set<Id<"faces">>>();
+  const touched = new Set<string>();
   const forget: FaceState = {
     userId: undefined,
     how: undefined,
@@ -522,12 +532,17 @@ async function classify(
       next = { ...forget };
     }
     if (!a) next.neverRef = f.neverRef;
-    await writeState(ctx, f, next);
+    // WP53: een gewijzigd gezicht in een groepje → dat groepje opnieuw samenvatten.
+    if (await writeState(ctx, f, next)) {
+      if (f.cluster !== undefined) touched.add(f.cluster);
+      if (next.cluster !== undefined) touched.add(next.cluster);
+    }
   }
+  await touchClusters(ctx, touched);
   return refsAfter;
 }
 
-async function writeState(ctx: MutationCtx, f: Doc<"faces">, next: FaceState): Promise<void> {
+async function writeState(ctx: MutationCtx, f: Doc<"faces">, next: FaceState): Promise<boolean> {
   const patch: Partial<FaceState> = {};
   let changed = false;
   for (const key of STATE_KEYS) {
@@ -538,7 +553,7 @@ async function writeState(ctx: MutationCtx, f: Doc<"faces">, next: FaceState): P
       changed = true;
     }
   }
-  if (!changed) return;
+  if (!changed) return false;
   await ctx.db.patch(f._id, patch);
   // De kenmerken volgen: weg als het gezicht ze niet meer mag hebben, en
   // `open` gelijk voor de vector-index.
@@ -548,6 +563,7 @@ async function writeState(ctx: MutationCtx, f: Doc<"faces">, next: FaceState): P
     const e = await embeddingOf(ctx, f._id);
     if (e) await ctx.db.patch(e._id, { open: next.open });
   }
+  return true;
 }
 
 /**
@@ -669,6 +685,9 @@ export const reassessPhotos = internalMutation({
       }
       const before = referencesOn(faces);
       const after = await classify(ctx, photoId, "reassess", [], cache);
+      // WP53: publicaties, de schakelaar of de groep veranderden misschien
+      // zonder dat een gezicht veranderde; de groepjes van de foto opnieuw.
+      await touchPhoto(ctx, photoId);
       await afterReferenceChange(ctx, before, after, photoId);
     }
     return null;
@@ -1356,6 +1375,131 @@ export const clusters = query({
   },
 });
 
+// --- WP53: de samenvatting van de groepjes -------------------------------------------
+
+const summarySample = v.object({
+  _id: v.id("faces"),
+  photoId: v.id("photos"),
+  box: boxValidator,
+  exifOrientation: v.number(),
+  hasFormats: v.boolean(),
+});
+
+/**
+ * WP53 §A3: de groepjes van een groep, gepagineerd, grootste eerst
+ * (`by_group_count`, aflopend). Per groepje het aantal foto's en hooguit 3
+ * voorbeelden. Toegang zoals `clusters`: alleen de oprichter, en met de
+ * schakelaar uit een lege pagina. Leest hooguit `numItems` rijen.
+ */
+export const clusterSummaries = query({
+  args: { groupId: v.id("groups"), paginationOpts: paginationOptsValidator },
+  returns: v.object({
+    page: v.array(v.object({ clusterId: v.string(), photoCount: v.number(), samples: v.array(summarySample) })),
+    isDone: v.boolean(),
+    continueCursor: v.string(),
+  }),
+  handler: async (ctx, { groupId, paginationOpts }) => {
+    const { group } = await requireFounder(ctx, groupId);
+    if (group.faceRecognition !== true) return { page: [], isDone: true, continueCursor: "" };
+    const res = await ctx.db
+      .query("clusterSummaries")
+      .withIndex("by_group_count", (q) => q.eq("groupId", groupId))
+      .order("desc")
+      .paginate(paginationOpts);
+    return {
+      page: res.page.map((r) => ({
+        clusterId: r.cluster,
+        photoCount: r.photoCount,
+        samples: r.samples.map((x) => ({
+          _id: x.faceId,
+          photoId: x.photoId,
+          box: { x: x.box.x, y: x.box.y, w: x.box.w, h: x.box.h },
+          exifOrientation: x.exifOrientation,
+          hasFormats: x.hasFormats,
+        })),
+      })),
+      isDone: res.isDone,
+      continueCursor: res.continueCursor,
+    };
+  },
+});
+
+/** WP53 §A1.4: het aantal groepjes van een groep (de rij "Gezichten indelen"). */
+export const clusterCount = query({
+  args: { groupId: v.id("groups") },
+  returns: v.number(),
+  handler: async (ctx, { groupId }) => {
+    const { group } = await requireFounder(ctx, groupId);
+    if (group.faceRecognition !== true) return 0;
+    const rows = await ctx.db
+      .query("clusterSummaries")
+      .withIndex("by_group_count", (q) => q.eq("groupId", groupId))
+      .collect();
+    return rows.length;
+  },
+});
+
+const REBUILD_BATCH = 100;
+
+/**
+ * WP53 §A5: herberekent alle samenvattingen van één groep, of (zonder
+ * `groupId`) van elke groep, in stappen. Idempotent; haalt rijen weg die er
+ * niet horen (ook in een groep met de schakelaar uit).
+ */
+export const rebuildClusterSummaries = internalMutation({
+  args: { groupId: v.optional(v.id("groups")), clusters: v.optional(v.array(v.string())) },
+  returns: v.null(),
+  handler: async (ctx, { groupId, clusters }) => {
+    if (groupId === undefined) {
+      for (const g of await ctx.db.query("groups").collect()) {
+        await ctx.scheduler.runAfter(0, internal.faces.rebuildClusterSummaries, { groupId: g._id });
+      }
+      return null;
+    }
+    const keys = clusters ?? (await clustersOfGroup(ctx.db, groupId));
+    for (const key of keys.slice(0, REBUILD_BATCH)) await writeSummary(ctx, groupId, key);
+    if (keys.length > REBUILD_BATCH) {
+      await ctx.scheduler.runAfter(0, internal.faces.rebuildClusterSummaries, {
+        groupId,
+        clusters: keys.slice(REBUILD_BATCH),
+      });
+    }
+    return null;
+  },
+});
+
+/**
+ * WP53 §A6, voor MON1: per groep met de schakelaar aan de opgeslagen
+ * samenvattingen tegen een herberekening. Een regel per groep met verschil.
+ */
+async function clusterSummaryDriftLines(ctx: { db: QueryCtx["db"] }, now: number): Promise<string[]> {
+  const lines: string[] = [];
+  for (const group of await ctx.db.query("groups").collect()) {
+    if (group.faceRecognition !== true) continue;
+    const rows = new Map(
+      (
+        await ctx.db
+          .query("clusterSummaries")
+          .withIndex("by_group_count", (q) => q.eq("groupId", group._id))
+          .collect()
+      ).map((r) => [r.cluster, r]),
+    );
+    let differs = false;
+    for (const key of await clustersOfGroup(ctx.db, group._id)) {
+      const want = await computeSummary(ctx, group._id, key, now);
+      const row = rows.get(key);
+      if (!want ? row !== undefined : !row || !sameSummary(row, want)) {
+        differs = true;
+        break;
+      }
+    }
+    if (differs) {
+      lines.push(`groepjes: samenvatting wijkt af in groep ${group._id} (faces:rebuildClusterSummaries)`);
+    }
+  }
+  return lines;
+}
+
 /**
  * Zijn deel van een groepje in één keer aan een lid van de groep met
  * toestemming (A4 Groepjes 5): per foto een beslissing van de oprichter met
@@ -1412,6 +1556,7 @@ export const markNotMember = mutation({
       });
       marked++;
     }
+    await touchClusters(ctx, [clusterId]); // WP53
     return { marked };
   },
 });
@@ -1441,6 +1586,10 @@ export const forgetExpired = internalMutation({
         ...(f.userId === undefined ? { hasEmbedding: undefined } : {}),
       });
     }
+    await touchClusters(
+      ctx,
+      expired.map((f) => f.cluster),
+    ); // WP53
     const lastSuccess = await ctx.db
       .query("faceRuns")
       .withIndex("by_succeeded", (q) => q.gte("succeededAt", 0))
@@ -1577,9 +1726,11 @@ export const sweepSwitchedOff = internalMutation({
   args: { cursor: v.optional(sweepCursor) },
   returns: v.null(),
   handler: async (ctx, { cursor }) => {
+    const touched = new Set<string>();
     const next = await photosOutsideSwitch(ctx, cursor ?? null, SWEEP_BATCH, async (_photoId, _since, faces) => {
       for (const f of faces) {
         if (!sweepable(f)) continue;
+        if (f.cluster !== undefined) touched.add(f.cluster);
         await dropEmbedding(ctx, f._id);
         await ctx.db.patch(f._id, {
           hasEmbedding: undefined,
@@ -1590,6 +1741,7 @@ export const sweepSwitchedOff = internalMutation({
         });
       }
     });
+    await touchClusters(ctx, touched); // WP53
     if (next) await ctx.scheduler.runAfter(0, internal.faces.sweepSwitchedOff, { cursor: next });
     return null;
   },
@@ -1902,6 +2054,11 @@ export const storeResult = internalMutation({
       again: undefined,
     });
     const after = await classify(ctx, photo._id, first ? "first" : "again", outcome.near);
+    // WP53: de groepjes van de vervangen gezichten (een nieuwe ronde vergeet ze).
+    await touchClusters(
+      ctx,
+      old.map((f) => f.cluster),
+    );
     await afterReferenceChange(ctx, before, after, photo._id);
     await ctx.db.patch(run._id, { stored: run.stored + 1 });
     return "stored" as const;
@@ -2175,6 +2332,8 @@ export async function faceDriftLines(ctx: { db: QueryCtx["db"] }): Promise<strin
       `gezichtskenmerken: ${stuck} gezicht(en) met kenmerken op foto's zonder groep met de schakelaar aan (faces:sweepSwitchedOff)`,
     );
   }
+  // WP53 §A6: de samenvatting van de groepjes tegen een herberekening.
+  lines.push(...(await clusterSummaryDriftLines(ctx, now)));
   const overdue = await ctx.db
     .query("faces")
     .withIndex("by_expires", (q) => q.gte("expiresAt", 0).lt("expiresAt", now - OVERDUE_MS))

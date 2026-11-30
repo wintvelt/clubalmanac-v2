@@ -660,6 +660,30 @@ export default defineSchema({
     startedAt: v.number(),
   }).index("by_started", ["startedAt"]),
 
+  // WP53 §A2: per (groep, groepje) het aantal foto's in het deel van die groep
+  // met een open gezicht in dat groepje, en hooguit 3 voorbeeldgezichten. Een
+  // groepje zonder open gezichten in de groep heeft geen rij. Herberekend op
+  // de plekken van A4 (lib/clusterSummaries.ts). Geen kenmerken of scores; de
+  // id's in `samples` zijn geen FK voor WP10.
+  clusterSummaries: defineTable({
+    groupId: v.id("groups"),
+    cluster: v.string(),
+    photoCount: v.number(),
+    samples: v.array(
+      v.object({
+        faceId: v.id("faces"),
+        photoId: v.id("photos"),
+        box: v.object({ x: v.number(), y: v.number(), w: v.number(), h: v.number() }),
+        exifOrientation: v.number(),
+        hasFormats: v.boolean(),
+      }),
+    ),
+    updatedAt: v.number(),
+  })
+    .index("by_group_count", ["groupId", "photoCount"])
+    .index("by_group_cluster", ["groupId", "cluster"])
+    .index("by_cluster", ["cluster"]),
+
   // Eén rij per run van de service. Geen verwijzing; ouder dan 14 dagen gaat
   // weg (behalve de laatste geslaagde, voor MON1). `key` is het `runId` dat de
   // service krijgt. `succeededAt`: afgemeld en niet elke foto mislukt (A11).

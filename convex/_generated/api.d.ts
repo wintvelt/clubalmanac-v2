@@ -25,6 +25,7 @@ import type * as invites from "../invites.js";
 import type * as lib_accountState from "../lib/accountState.js";
 import type * as lib_auth from "../lib/auth.js";
 import type * as lib_claimShape from "../lib/claimShape.js";
+import type * as lib_clusterSummaries from "../lib/clusterSummaries.js";
 import type * as lib_constantTime from "../lib/constantTime.js";
 import type * as lib_constants from "../lib/constants.js";
 import type * as lib_email from "../lib/email.js";
@@ -87,6 +88,7 @@ declare const fullApi: ApiFromModules<{
   "lib/accountState": typeof lib_accountState;
   "lib/auth": typeof lib_auth;
   "lib/claimShape": typeof lib_claimShape;
+  "lib/clusterSummaries": typeof lib_clusterSummaries;
   "lib/constantTime": typeof lib_constantTime;
   "lib/constants": typeof lib_constants;
   "lib/email": typeof lib_email;

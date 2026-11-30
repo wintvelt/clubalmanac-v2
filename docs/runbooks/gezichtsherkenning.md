@@ -77,6 +77,16 @@ De leden van Blob bibliotheek gaven buiten de app akkoord. Deze stap zet hun toe
 - **Na een migratie-reset op dev:** de reset leegt `faceConsents`; draai deze stap dan opnieuw.
 - **Controle:** het antwoord geeft `granted`, `already`, `skippedWiping` en `skippedDeleting`; samen is dat het aantal leden van de groep. Een tweede keer geeft `granted: 0`.
 
+## Samenvatting van de groepjes opbouwen (WP53)
+
+Het scherm "Gezichten indelen" leest een samenvatting per groepje (`clusterSummaries`). Die wordt bijgehouden bij elke wijziging; voor data van vóór WP53 bouw je hem één keer op:
+- **Dev**, direct na de deploy van WP53:
+  ```sh
+  npx convex run faces:rebuildClusterSummaries '{}'
+  ```
+- **Prod:** hetzelfde met `--prod`, ook als daar nog geen groepjes zijn (dan doet hij niets).
+- Hetzelfde commando herstelt een afwijking die MON1 meldt ("groepjes: samenvatting wijkt af in groep …"); voor één groep met `'{"groupId":"<id>"}'`.
+
 ## Bijwerken
 
 Na een wijziging in `services/faces/` die op `main` staat: stap 2 opnieuw (pull, image bouwen, startscript kopiëren). De volgende run gebruikt de nieuwe image en het nieuwe script. Zonder die stap verandert er niets, ook niet als een checkout van branch wisselt.
