@@ -1325,8 +1325,6 @@ function FaceFrameLayer({
   const { colors } = useTheme();
   const screenReader = useScreenReader();
   const z = Math.max(zoom, 1);
-  const gap = LABEL_GAP / z;
-  const height = LABEL_HEIGHT / z;
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
       {shown.map((c) => (
@@ -1345,24 +1343,21 @@ function FaceFrameLayer({
           />
         ))}
       {shown.map((c) => {
-        const below = c.rect.top + c.rect.height + gap;
-        const above = below + height > frame.height && c.rect.top - gap - height >= 0;
+        const place = labelPlace(c, shown, z, frame);
         return (
-          // Het label bij het kader, gecentreerd; alleen de ✕ is een knop.
+          // Het label bij het kader, zo dat het geen ander gezicht bedekt. Een
+          // tik op het label telt als een tik op het kader; de ✕ is een eigen knop.
           <View
             key={`l-${c.faceId}`}
             pointerEvents="box-none"
-            style={[
-              styles.labelSlot,
-              {
-                left: c.rect.left + c.rect.width / 2 - LABEL_SLOT / 2,
-                top: above ? c.rect.top - gap - LABEL_HEIGHT : below,
-                transform: [{ scale: 1 / z }],
-                transformOrigin: above ? "50% 100%" : "50% 0%",
-              },
-            ]}
+            style={[styles.labelSlot, place.slot, { transform: [{ scale: 1 / z }], transformOrigin: place.origin }]}
           >
-            <View pointerEvents="box-none" style={[styles.label, c.dimmed && styles.dim]}>
+            <Pressable
+              accessible={false}
+              disabled={c.tap === null || pick.busy}
+              onPress={() => pick.tapFace(c)}
+              style={[styles.label, c.dimmed && styles.dim]}
+            >
               <View
                 pointerEvents="none"
                 accessibilityElementsHidden={screenReader}
@@ -1373,12 +1368,73 @@ function FaceFrameLayer({
                 </Text>
               </View>
               {c.remove && <RemoveButton label={c.label} onPress={() => pick.remove(c.userId!)} onPhoto />}
-            </View>
+            </Pressable>
           </View>
         );
       })}
     </View>
   );
+}
+
+type Side = "below" | "above" | "right" | "left";
+
+/**
+ * Waar het label van een kader komt (in punten van de foto, zonder zoom):
+ * onder, boven, rechts of links, de eerste plek die binnen de foto valt en
+ * geen ander gezicht raakt; anders onder. De maat is een schatting (de tekst
+ * is kort; de ✕ is 26 pt), op schermmaat gedeeld door de zoom.
+ */
+function labelPlace(
+  c: ShownEdit,
+  all: readonly ShownEdit[],
+  z: number,
+  frame: Size,
+): { slot: { left: number; top: number; alignItems: "center" | "flex-start" | "flex-end" }; origin: string } {
+  const w = (c.label.length * 8 + 20 + (c.remove ? 30 : 0)) / z;
+  const h = LABEL_HEIGHT / z;
+  const gap = LABEL_GAP / z;
+  const { left, top, width, height } = c.rect;
+  const cx = left + width / 2;
+  const cy = top + height / 2;
+  const box: Record<Side, Rect> = {
+    below: { left: cx - w / 2, top: top + height + gap, width: w, height: h },
+    above: { left: cx - w / 2, top: top - gap - h, width: w, height: h },
+    right: { left: left + width + gap, top: cy - h / 2, width: w, height: h },
+    left: { left: left - gap - w, top: cy - h / 2, width: w, height: h },
+  };
+  const inside = (r: Rect) =>
+    r.left >= 0 && r.top >= 0 && r.left + r.width <= frame.width && r.top + r.height <= frame.height;
+  const hits = (r: Rect) =>
+    all.some(
+      (o) =>
+        o.faceId !== c.faceId &&
+        r.left < o.rect.left + o.rect.width &&
+        o.rect.left < r.left + r.width &&
+        r.top < o.rect.top + o.rect.height &&
+        o.rect.top < r.top + r.height,
+    );
+  const sides: Side[] = ["below", "above", "right", "left"];
+  const side = sides.find((s) => inside(box[s]) && !hits(box[s])) ?? sides.find((s) => inside(box[s])) ?? "below";
+  // De slot is LABEL_SLOT breed (op schermmaat) en LABEL_HEIGHT hoog; geschaald met 1/zoom rond `origin`.
+  switch (side) {
+    case "below":
+      return { slot: { left: cx - LABEL_SLOT / 2, top: box.below.top, alignItems: "center" }, origin: "50% 0%" };
+    case "above":
+      return {
+        slot: { left: cx - LABEL_SLOT / 2, top: top - gap - LABEL_HEIGHT, alignItems: "center" },
+        origin: "50% 100%",
+      };
+    case "right":
+      return {
+        slot: { left: left + width + gap, top: cy - LABEL_HEIGHT / 2, alignItems: "flex-start" },
+        origin: "0% 50%",
+      };
+    case "left":
+      return {
+        slot: { left: left - gap - LABEL_SLOT, top: cy - LABEL_HEIGHT / 2, alignItems: "flex-end" },
+        origin: "100% 50%",
+      };
+  }
 }
 
 const LABEL_SLOT = 240;
@@ -1535,7 +1591,7 @@ const styles = StyleSheet.create({
     backgroundColor: "transparent",
   },
   remove: { width: 26, height: 26, borderRadius: 13, alignItems: "center", justifyContent: "center" },
-  labelSlot: { position: "absolute", width: 240, alignItems: "center" },
+  labelSlot: { position: "absolute", width: 240, height: 30, justifyContent: "center" },
   label: {
     flexDirection: "row",
     alignItems: "center",
