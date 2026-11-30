@@ -1486,9 +1486,8 @@ export const clusterCount = query({
 const COUNT_LIMIT = 99;
 
 const REBUILD_BATCH = 100;
-/** WP55: geschatte index-reads per publicatie bij het opbouwen van de sleutels, en per samenvatting. */
+/** WP55: geschatte index-reads per publicatie bij het opbouwen van de sleutels. */
 const PER_PUBLICATION = 2;
-const PER_SUMMARY = 20;
 
 /**
  * WP53 §A5: herberekent alle samenvattingen van één groep, of (zonder
@@ -1523,12 +1522,13 @@ export const rebuildClusterSummaries = internalMutation({
       keys = all;
     }
     // Hooguit REBUILD_BATCH per stap, en minder als het budget eerder op is (minstens één).
+    // Een groepje van P foto's kost ±11 + P reads: na elke samenvatting de echte stand.
     const budget = new Budget(ctx, FULL);
     let done = 0;
     while (done < keys.length && done < REBUILD_BATCH) {
       await writeSummary(ctx, groupId, keys[done]!);
       done++;
-      if (await budget.used(PER_SUMMARY)) break;
+      if (done < keys.length && (await budget.now())) break;
     }
     if (keys.length > done) {
       await ctx.scheduler.runAfter(0, internal.faces.rebuildClusterSummaries, {
@@ -1589,13 +1589,19 @@ export const checkClusterSummaries = internalMutation({
 
     // De tweede vergelijking: wat dan nog afwijkt, telt.
     if (recheck) {
-      // Ook in stappen van hooguit CHECK_BATCH (fix-cyclus 3).
+      // Ook in stappen van hooguit CHECK_BATCH (fix-cyclus 3), en minder als
+      // het budget eerder op is (WP55: na elk groepje de echte stand).
+      const budget = new Budget(ctx, HALF);
       const differing = new Set<string>(check.differing);
-      for (const sus of suspects.slice(0, CHECK_BATCH)) {
+      let done = 0;
+      while (done < suspects.length && done < CHECK_BATCH) {
+        const sus = suspects[done]!;
         const gid = ctx.db.normalizeId("groups", sus.groupId);
         if (gid && (await summaryDiffers(ctx, gid, sus.cluster))) differing.add(sus.groupId);
+        done++;
+        if (done < suspects.length && (await budget.now())) break;
       }
-      const rest = suspects.slice(CHECK_BATCH);
+      const rest = suspects.slice(done);
       if (rest.length > 0) {
         await ctx.db.patch(id, { differing: [...differing], suspects: rest });
         await ctx.scheduler.runAfter(0, internal.faces.checkClusterSummaries, { checkId: id, recheck: true });
@@ -1622,12 +1628,19 @@ export const checkClusterSummaries = internalMutation({
 
     // Een groep in stappen.
     if (groupId !== undefined && keys !== undefined) {
+      // Hooguit CHECK_BATCH groepjes, en minder als het budget eerder op is
+      // (WP55: een groepje kan groot zijn, dus na elk groepje de echte stand).
+      const budget = new Budget(ctx, HALF);
       const found = [...suspects];
-      for (const key of keys.slice(0, CHECK_BATCH)) {
+      let done = 0;
+      while (done < keys.length && done < CHECK_BATCH) {
+        const key = keys[done]!;
         if (await summaryDiffers(ctx, groupId, key)) found.push({ groupId, cluster: key });
+        done++;
+        if (done < keys.length && (await budget.now())) break;
       }
       if (found.length !== suspects.length) await ctx.db.patch(id, { suspects: found });
-      const rest = keys.slice(CHECK_BATCH);
+      const rest = keys.slice(done);
       await ctx.scheduler.runAfter(
         0,
         internal.faces.checkClusterSummaries,
