@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import type { FunctionReference } from "convex/server";
+import { getFunctionName, type FunctionReference } from "convex/server";
+import crons from "../../convex/crons";
 import { api, internal } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import schema from "../../convex/schema";
@@ -20,6 +21,7 @@ import {
   FIXED_NOW,
   forget,
   groupsFaces,
+  HOUR,
   inClub,
   inOther,
   LEFT,
@@ -65,10 +67,15 @@ const wp53 = (
         { groupId: Id<"groups">; paginationOpts: { numItems: number; cursor: string | null } },
         Page
       >;
-      clusterCount: FunctionReference<"query", "public", { groupId: Id<"groups"> }, number>;
+      clusterCount: FunctionReference<"query", "public", { groupId: Id<"groups"> }, { count: number; more: boolean }>;
     };
   }
 ).faces;
+const checkRef = (
+  internal as unknown as {
+    faces: { checkClusterSummaries: FunctionReference<"mutation", "internal", Record<string, never>> };
+  }
+).faces.checkClusterSummaries;
 const rebuildRef = (
   internal as unknown as {
     faces: { rebuildClusterSummaries: FunctionReference<"mutation", "internal", { groupId?: Id<"groups"> }> };
@@ -122,7 +129,10 @@ async function check(t: T, w: World): Promise<void> {
     for (let i = 1; i < got.length; i++) {
       expect(got[i - 1]!.photoCount, `${key}: grootste eerst`).toBeGreaterThanOrEqual(got[i]!.photoCount);
     }
-    expect(await as[who](t).query(wp53.clusterCount, { groupId })).toBe(want.size);
+    expect(await as[who](t).query(wp53.clusterCount, { groupId })).toEqual({
+      count: Math.min(want.size, 99),
+      more: want.size > 99,
+    });
   }
 }
 
@@ -178,7 +188,7 @@ describe("invariant 1 en 3: vorm, volgorde, telling", () => {
     });
     expect(first.page).toHaveLength(10);
     expect(first.isDone).toBe(false);
-    expect(await as.bob(t).query(wp53.clusterCount, { groupId: w.groups.club })).toBe(25);
+    expect(await as.bob(t).query(wp53.clusterCount, { groupId: w.groups.club })).toEqual({ count: 25, more: false });
   });
 });
 
@@ -207,7 +217,7 @@ describe("invariant 4: toegang zoals clusters", () => {
     });
     expect(res.page).toEqual([]);
     expect(res.isDone).toBe(true);
-    expect(await as.bob(t).query(wp53.clusterCount, { groupId: w.groups.club })).toBe(0);
+    expect(await as.bob(t).query(wp53.clusterCount, { groupId: w.groups.club })).toEqual({ count: 0, more: false });
   });
 });
 
@@ -411,29 +421,57 @@ describe("invariant 6: opbouw voor bestaande data", () => {
   });
 });
 
-describe("invariant 7: een afwijking valt op in MON1", () => {
-  const lines = async (t: T) =>
+describe("invariant 7 (fix-cyclus 1): de controle buiten MON1, MON1 leest de uitkomst", () => {
+  const drift = async (t: T) =>
     ((await t.query(internal.migration.integrityReport, {})) as string[]).filter(
-      (l) => /groepjes/i.test(l) && /samenvatting/i.test(l),
+      (l) => /groepjes/i.test(l) && /samenvatting/i.test(l) && !/liep niet/i.test(l),
     );
+  const notRun = async (t: T) =>
+    ((await t.query(internal.migration.integrityReport, {})) as string[]).filter(
+      (l) => /groepjes/i.test(l) && /controle/i.test(l) && /liep niet/i.test(l),
+    );
+  const runCheck = async (t: T) => {
+    await t.mutation(checkRef, {});
+    await drain(t);
+  };
 
-  it("geen regel als alles klopt; een regel met de groep als een rij afwijkt", async () => {
+  it("de cron 'faces summary check' draait dagelijks om 04:00 UTC", () => {
+    const job = (crons as unknown as { crons: Record<string, { name: string; schedule: R }> }).crons["faces summary check"];
+    expect(job, "cron 'faces summary check'").toBeDefined();
+    expect(job!.schedule).toEqual({ type: "daily", hourUTC: 4, minuteUTC: 0 });
+    expect(job!.name).toBe(getFunctionName(checkRef));
+  });
+
+  it("geen regel als alles klopt", async () => {
     const t = newT();
     const w = await seedWorld(t);
     await strangers(t, w);
-    expect(await lines(t)).toEqual([]);
+    await runCheck(t);
+    expect(await drift(t)).toEqual([]);
+    expect(await notRun(t)).toEqual([]);
+  });
+
+  it("MON1 herberekent zelf niets: een afwijkende rij geeft pas een regel na de controle", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    await strangers(t, w);
+    await runCheck(t);
     await t.run(async (ctx) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const db = ctx.db as any;
       const [row] = (await db.query("clusterSummaries").collect()) as R[];
       await db.patch(row!._id, { photoCount: (row!.photoCount as number) + 5 });
     });
-    const found = await lines(t);
+    expect(await drift(t)).toEqual([]);
+    await runCheck(t);
+    const found = await drift(t);
     expect(found).toHaveLength(1);
     expect(found[0]).toMatch(new RegExp(`${w.groups.club}|${w.groups.other}`));
+    expect(found[0]).toContain("faces:rebuildClusterSummaries");
+    expect(found[0]).not.toMatch(/gezicht/i);
   });
 
-  it("een ontbrekende rij geeft ook een regel", async () => {
+  it("een ontbrekende rij geeft ook een regel na de controle", async () => {
     const t = newT();
     const w = await seedWorld(t);
     await strangers(t, w);
@@ -443,7 +481,99 @@ describe("invariant 7: een afwijking valt op in MON1", () => {
       const [row] = (await db.query("clusterSummaries").collect()) as R[];
       await db.delete(row!._id);
     });
-    expect((await lines(t)).length).toBeGreaterThan(0);
+    await runCheck(t);
+    expect((await drift(t)).length).toBeGreaterThan(0);
+  });
+
+  it("een controle die niet liep: een regel; na de controle weg; na 49 uur zonder controle terug", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    await strangers(t, w);
+    expect(await notRun(t)).toHaveLength(1);
+    await runCheck(t);
+    expect(await notRun(t)).toEqual([]);
+    vi.setSystemTime(Date.now() + 49 * HOUR);
+    expect(await notRun(t)).toHaveLength(1);
+  });
+
+  it("zonder samenvattingen geen regel 'liep niet'", async () => {
+    const t = newT();
+    await seedWorld(t);
+    expect(await notRun(t)).toEqual([]);
+  });
+
+  it("het venster tussen verlopen en de wisronde: geen afwijking; de read toont het gezicht nog, na de wisronde niet", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    await strangers(t, w);
+    const before = await allSummaries(t, "bob", w.groups.club);
+    expect(before.length).toBeGreaterThan(0);
+    // 30 dagen en tien minuten: verlopen, maar de wisronde (:40) liep nog niet.
+    vi.setSystemTime(FIXED_NOW + 30 * DAY + 10 * 60_000);
+    await runCheck(t);
+    expect(await drift(t)).toEqual([]);
+    expect(await allSummaries(t, "bob", w.groups.club)).toEqual(before);
+    await forget(t);
+    await drain(t);
+    expect(await allSummaries(t, "bob", w.groups.club)).toEqual([]);
+    await runCheck(t);
+    expect(await drift(t)).toEqual([]);
+  });
+});
+
+describe("fix-cyclus 1: clusterCount als { count, more }", () => {
+  async function nClusters(t: T, w: World, n: number) {
+    const service = new FakeService();
+    for (let i = 0; i < n; i++) {
+      const p = await seedPhoto(t, w.users.alice, { albums: inClub(w) });
+      service.set(p.photoId, [face(LEFT, person(i))]);
+    }
+    await settle(t, service);
+  }
+  it.each([
+    [99, { count: 99, more: false }],
+    [100, { count: 99, more: true }],
+    [105, { count: 99, more: true }],
+  ])("%i groepjes: %o", async (n, want) => {
+    const t = newT();
+    const w = await seedWorld(t);
+    await nClusters(t, w, n);
+    expect(await as.bob(t).query(wp53.clusterCount, { groupId: w.groups.club })).toEqual(want);
+  }, 120_000);
+});
+
+describe("fix-cyclus 1: testgaten uit de audit", () => {
+  it("X11: nieuwe formaten (attachFormats) maken hasFormats meteen waar in de voorbeelden", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    const { photos } = await strangers(t, w);
+    await t.run(async (ctx) => {
+      const photo = await ctx.db.get(photos[0]!);
+      await ctx.storage.delete(photo!.formats!.groot);
+    });
+    await t.mutation(rebuildRef, { groupId: w.groups.club });
+    await drain(t);
+    const [klein, groot] = await t.run(async (ctx) => [
+      await ctx.storage.store(new Blob([new Uint8Array([0xff, 0xd8, 0xff, 7])])),
+      await ctx.storage.store(new Blob([new Uint8Array([0xff, 0xd8, 0xff, 8])])),
+    ]);
+    await t.mutation(internal.photos.attachFormats, { photoId: photos[0]!, klein: klein!, groot: groot! });
+    await check(t, w);
+    const samples = (await allSummaries(t, "bob", w.groups.club)).flatMap((x) => x.samples);
+    expect(samples.find((x) => x.photoId === photos[0])?.hasFormats).toBe(true);
+  });
+
+  it("X14: een groep met de schakelaar uit heeft geen rijen meer", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    const { service } = await strangers(t, w);
+    await as.bob(t).mutation(groupsFaces.setFaceRecognition, { groupId: w.groups.club, on: false });
+    await settle(t, service);
+    expect((await docsOf(t, ["clusterSummaries"])).some((d) => d.doc.groupId === w.groups.club)).toBe(false);
+    // Ook de opbouw maakt ze niet.
+    await t.mutation(rebuildRef, {});
+    await drain(t);
+    expect((await docsOf(t, ["clusterSummaries"])).some((d) => d.doc.groupId === w.groups.club)).toBe(false);
   });
 });
 
