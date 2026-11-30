@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getFunctionName } from "convex/server";
 import crons from "../../convex/crons";
 import { internal } from "../../convex/_generated/api";
@@ -45,6 +45,24 @@ import {
 // voor "dezelfde regels als nu" (§B1.3).
 
 useFacesEnv();
+
+// MON1 plant bij drift een mail. Zonder Mailjet-env faalt die geplande
+// action (UNVERIFIED_SENDER), en dan slaat `expectNoFailures` aan op de mail
+// in plaats van op de controle. Zoals tests/monitoring/integrity.test.ts:
+// de env gezet en Mailjet nagespeeld (`useFacesEnv` haalt de stub weer weg).
+const MAILJET_ENV = ["MAILJET_VERIFIED_SENDERS", "MAILJET_API_KEY", "MAILJET_API_SECRET"] as const;
+beforeEach(() => {
+  process.env.MAILJET_VERIFIED_SENDERS = "info@clubalmanac.com";
+  process.env.MAILJET_API_KEY = "k";
+  process.env.MAILJET_API_SECRET = "s";
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(new Response(JSON.stringify({ Messages: [{ Status: "success" }] }), { status: 200 })),
+  );
+});
+afterEach(() => {
+  for (const n of MAILJET_ENV) delete process.env[n];
+});
 
 type Cron = { name: string; schedule: { type: string; hourUTC?: number; minuteUTC?: number } };
 const allCrons = () => (crons as unknown as { crons: Record<string, Cron> }).crons;
@@ -236,8 +254,9 @@ describe("B1 op 2× prod, na een volledige ronde over Blob bibliotheek", () => {
 
   it("MON1 zelf blijft onder 75% van de grenzen en is schoon (eigen beelden per foto, zoals prod)", async () => {
     const t = newThreeQuarterLimitedT();
-    delete process.env.FACES_SECRET;
     const world = await scaleWorld(t, { n: SCALE, groups: prodLike.groups, kind, on: ["A"], distinctBlobs: true });
+    // Na `scaleWorld`: `seedWorld` zet het geheim (en dan zou MON1 "geen geslaagde run" melden).
+    delete process.env.FACES_SECRET;
     await afterBlobRound(t, world);
     await runReferencesCheck(t);
     await runSwitchCheck(t);
