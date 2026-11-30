@@ -532,6 +532,10 @@ export default defineSchema({
     since: v.number(),
     wiping: v.optional(v.boolean()),
     wipingSince: v.optional(v.number()),
+    // WP52 §A2: de oprichter legde de toestemming vast namens het lid, na
+    // akkoord buiten de app (`grantConsentForGroup`), met de tekst van de
+    // operator en de tijd. Zelf aangezet: geen bron. Geen verwijzing.
+    source: v.optional(v.object({ kind: v.literal("founder"), text: v.string(), at: v.number() })),
   }).index("by_user", ["userId"]),
 
   // Wat er voor een lid gepland staat (A6 "Planning apart"), één rij per lid:

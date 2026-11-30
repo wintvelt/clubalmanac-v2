@@ -63,6 +63,19 @@ Na die deploy staat gezichtsherkenning in elke groep uit. Op een deployment met 
 2. Zet je hem later aan, dan zijn die groepjes weg en geeft het aanzetten een volledige ronde over de foto's van de groep: prod ±1500 foto's (±0,5 GB, ±€0,20, 15 tot 45 minuten), dev ±1063.
 3. Staan er bij de controle van 04:30 nog kenmerken bij een groep die uit staat, dan komt er één keer een mail met een regel over `gezichtskenmerken` en de schakelaar. Na deze deploy is dat verwacht.
 
+## Toestemming voor de huidige leden (WP52)
+
+De leden van Blob bibliotheek gaven buiten de app akkoord. Deze stap zet hun toestemming aan, met als bron dat de oprichter het vastlegde. Wie later lid wordt, zet het zelf aan; wie niet wil, zet het uit in zijn profiel.
+
+- **Wanneer:** één keer per deployment. Op prod pas als de backend van WP43 daar staat.
+- **Het id van de groep:** Convex-dashboard → Data → tabel `groups` → "Blob bibliotheek" → `_id`.
+- **Dev:**
+  ```sh
+  npx convex run faces:grantConsentForGroup '{"groupId":"<id>","source":"Akkoord buiten de app, vastgelegd door <oprichter> op <datum>"}'
+  ```
+- **Prod:** hetzelfde commando met `--prod` erachter.
+- **Controle:** het antwoord geeft `granted`, `already`, `skippedWiping` en `skippedDeleting`; samen is dat het aantal leden van de groep. Een tweede keer geeft `granted: 0`.
+
 ## Bijwerken
 
 Na een wijziging in `services/faces/` die op `main` staat: stap 2 opnieuw (pull, image bouwen, startscript kopiëren). De volgende run gebruikt de nieuwe image en het nieuwe script. Zonder die stap verandert er niets, ook niet als een checkout van branch wisselt.
