@@ -4,6 +4,7 @@ import crons from "../../convex/crons";
 import { api, internal } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import schema from "../../convex/schema";
+import * as facesModule from "../../convex/faces";
 import { seedMember } from "../_helpers/membership";
 import { deleteAccount } from "../_helpers/deleteAccount";
 import {
@@ -12,6 +13,7 @@ import {
   consent,
   DAY,
   docsOf,
+  drainSoon,
   drain,
   expectCode,
   face,
@@ -35,6 +37,7 @@ import {
   seedWorld,
   settle,
   useFacesEnv,
+  whoAt,
   type R,
   type T,
   type Who,
@@ -593,4 +596,218 @@ describe("het schema", () => {
     expect(idx.by_group_cluster).toEqual(["groupId", "cluster"]);
     expect(JSON.stringify(t!.documentType)).not.toMatch(/"type":"any"|"type":"record"/);
   });
+});
+
+// --- fix-cyclus 2 -------------------------------------------------------------------
+
+type Job = { name: string; args: unknown[]; scheduledTime: number; state: { kind: string } };
+async function jobs(t: T): Promise<Job[]> {
+  return (await t.run(async (ctx) => await ctx.db.system.query("_scheduled_functions").collect())) as unknown as Job[];
+}
+
+describe("fix-cyclus 2: de controle binnen een groep in stappen", () => {
+  const drift = async (t: T) =>
+    ((await t.query(internal.migration.integrityReport, {})) as string[]).filter(
+      (l) => /groepjes/i.test(l) && /samenvatting/i.test(l) && !/liep niet/i.test(l),
+    );
+  const batch = () => (facesModule as unknown as { CHECK_BATCH?: number }).CHECK_BATCH;
+
+  /** Meer groepjes in de club dan CHECK_BATCH; Ander uit. */
+  async function manyClusters(t: T, w: World): Promise<number> {
+    const n = (batch() ?? 100) + 5;
+    await as.dave(t).mutation(groupsFaces.setFaceRecognition, { groupId: w.groups.other, on: false });
+    const service = new FakeService();
+    for (let i = 0; i < n; i++) {
+      const p = await seedPhoto(t, w.users.alice, { albums: inClub(w) });
+      service.set(p.photoId, [face(LEFT, person(i))]);
+    }
+    await settle(t, service);
+    return n;
+  }
+
+  async function corrupt(t: T, pick: (rows: R[]) => R): Promise<void> {
+    await t.run(async (ctx) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const db = ctx.db as any;
+      const row = pick((await db.query("clusterSummaries").collect()) as R[]);
+      await db.patch(row._id, { photoCount: (row.photoCount as number) + 7 });
+    });
+  }
+
+  it("CHECK_BATCH is geëxporteerd en hooguit 100", () => {
+    expect(typeof batch()).toBe("number");
+    expect(batch()!).toBeGreaterThan(0);
+    expect(batch()!).toBeLessThanOrEqual(100);
+  });
+
+  it("een groep met meer groepjes dan CHECK_BATCH wordt over meerdere aanroepen gecontroleerd", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    await manyClusters(t, w);
+    const before = new Set((await jobs(t)).map((j) => JSON.stringify(j)));
+    await t.mutation(checkRef, {});
+    await drain(t);
+    const steps = (await jobs(t)).filter(
+      (j) => !before.has(JSON.stringify(j)) && j.name.endsWith("checkClusterSummaries"),
+    );
+    expect(steps.length, "geplande stappen van de controle").toBeGreaterThanOrEqual(2);
+    expect(await drift(t)).toEqual([]);
+  }, 120_000);
+
+  it.each([
+    ["de laatste op sleutel", (rows: R[]) => [...rows].sort((a, b) => (a.cluster < b.cluster ? 1 : -1))[0]!],
+    ["de eerste op sleutel", (rows: R[]) => [...rows].sort((a, b) => (a.cluster < b.cluster ? -1 : 1))[0]!],
+    ["de laatst gemaakte", (rows: R[]) => [...rows].sort((a, b) => b._creationTime - a._creationTime)[0]!],
+    ["de eerst gemaakte", (rows: R[]) => [...rows].sort((a, b) => a._creationTime - b._creationTime)[0]!],
+  ])("een afwijking in %s groepje wordt gevonden", async (_label, pick) => {
+    const t = newT();
+    const w = await seedWorld(t);
+    await manyClusters(t, w);
+    await corrupt(t, pick);
+    await t.mutation(checkRef, {});
+    await drain(t);
+    const lines = await drift(t);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(w.groups.club);
+  }, 120_000);
+
+  it("een verschil dat binnen 5 minuten verdwijnt (een geplande herberekening), telt niet", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    await strangers(t, w);
+    await corrupt(t, (rows) => rows.find((r) => r.groupId === w.groups.club)!);
+    await t.mutation(checkRef, {});
+    await drainSoon(t); // de eerste vergelijking; de tweede staat 5 minuten later
+    await t.mutation(rebuildRef, { groupId: w.groups.club });
+    await drainSoon(t);
+    vi.advanceTimersByTime(6 * 60_000);
+    await drain(t);
+    expect(await drift(t)).toEqual([]);
+  });
+
+  it("een verschil dat blijft, telt na de tweede vergelijking", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    await strangers(t, w);
+    await corrupt(t, (rows) => rows.find((r) => r.groupId === w.groups.club)!);
+    await t.mutation(checkRef, {});
+    await drain(t);
+    const lines = await drift(t);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(w.groups.club);
+  });
+});
+
+describe("fix-cyclus 2 (A6b): assignCluster en markNotMember in stukken", () => {
+  const MEMBERS = ["alice", "bob", "carol", "frank"] as const;
+
+  /** 60 foto's in de club met dezelfde onbekende (90); vier leden met toestemming en een referentie. */
+  async function bigCluster(t: T, w: World) {
+    const service = new FakeService();
+    for (const [i, who] of MEMBERS.entries()) {
+      await consent(t, who);
+      const p = await seedPhoto(t, w.users[who], { albums: inClub(w) });
+      service.set(p.photoId, [face(LEFT, person(10 + i))]);
+      await settle(t, service);
+      const faceId = await faceAt(t, who, p.photoId, LEFT);
+      await as[who](t).mutation(facesApi.assign, { photoId: p.photoId, userId: w.users[who], faceId });
+    }
+    await settle(t, service);
+    const photos: Id<"photos">[] = [];
+    for (let i = 0; i < 60; i++) {
+      const p = await seedPhoto(t, w.users.alice, { albums: inClub(w) });
+      service.set(p.photoId, [face(LEFT, i === 0 ? person(90) : sameAs(90))]);
+      photos.push(p.photoId);
+    }
+    await settle(t, service);
+    const cluster = (await allSummaries(t, "bob", w.groups.club)).find((c) => c.photoCount === 60)!;
+    expect(cluster, "het groepje van 60").toBeDefined();
+    return { service, photos, clusterId: cluster.clusterId };
+  }
+
+  it("assignCluster: het groepje verdwijnt meteen, en het lid staat meteen op de foto's", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    const { photos, clusterId } = await bigCluster(t, w);
+    const countBefore = await as.bob(t).query(wp53.clusterCount, { groupId: w.groups.club });
+    const res = await as.bob(t).mutation(facesApi.assignCluster, {
+      groupId: w.groups.club,
+      clusterId,
+      userId: w.users.carol,
+    });
+    expect(res).toEqual({ assigned: 60 });
+    // Zonder iets te laten lopen:
+    expect((await allSummaries(t, "bob", w.groups.club)).some((c) => c.clusterId === clusterId)).toBe(false);
+    expect((await as.bob(t).query(wp53.clusterCount, { groupId: w.groups.club })).count).toBe(countBefore.count - 1);
+    const carolPhotos = new Set(await (async () => (await as.bob(t).query(facesApi.photosOf, { userId: w.users.carol })).map((x) => x.photo._id as string))());
+    for (const p of photos) expect(carolPhotos.has(p), p).toBe(true);
+  }, 120_000);
+
+  it("assignCluster: het werk staat gepland in stukken van hooguit 10 foto's; het eindresultaat klopt", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    const { service, photos, clusterId } = await bigCluster(t, w);
+    const before = new Set((await jobs(t)).map((j) => JSON.stringify(j)));
+    await as.bob(t).mutation(facesApi.assignCluster, { groupId: w.groups.club, clusterId, userId: w.users.carol });
+    const planned = (await jobs(t)).filter((j) => !before.has(JSON.stringify(j)));
+    // Het herindelen staat gepland, per stap hooguit 10 foto's, samen alle 60
+    // (A6b). De stappen noemen hun foto's in een lijst in de argumenten.
+    const photoSet = new Set<string>(photos);
+    const covered = new Set<string>();
+    for (const j of planned) {
+      for (const arg of j.args as R[]) {
+        for (const value of Object.values(arg ?? {})) {
+          if (Array.isArray(value) && value.some((x) => photoSet.has(x as string))) {
+            expect(value.length, `${j.name}: foto's per stap`).toBeLessThanOrEqual(10);
+            for (const x of value) if (photoSet.has(x as string)) covered.add(x as string);
+          }
+        }
+      }
+    }
+    expect(covered.size, "foto's in geplande stappen").toBe(60);
+    await settle(t, service);
+    await check(t, w);
+    for (const p of photos) expect(await whoAt(t, "alice", p, LEFT)).toBe(w.users.carol);
+    // De referenties van de oprichter tellen in de club (besluit 16c): een nieuwe foto is carol.
+    const fresh = await seedPhoto(t, w.users.bob, { albums: inClub(w) });
+    service.set(fresh.photoId, [face(LEFT, sameAs(90))]);
+    await settle(t, service);
+    expect(await whoAt(t, "alice", fresh.photoId, LEFT)).toBe(w.users.carol);
+  }, 120_000);
+
+  it("een tweede assignCluster tijdens het geplande werk doet niets dubbel", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    const { service, photos, clusterId } = await bigCluster(t, w);
+    await as.bob(t).mutation(facesApi.assignCluster, { groupId: w.groups.club, clusterId, userId: w.users.carol });
+    const second = await as.bob(t).mutation(facesApi.assignCluster, {
+      groupId: w.groups.club,
+      clusterId,
+      userId: w.users.carol,
+    });
+    expect(second).toEqual({ assigned: 0 });
+    await settle(t, service);
+    const decisions = (await docsOf(t, ["photoPeople"])).filter(
+      (d) => d.doc.userId === w.users.carol && photos.includes(d.doc.photoId as Id<"photos">),
+    );
+    expect(decisions).toHaveLength(60);
+    await check(t, w);
+  }, 120_000);
+
+  it("markNotMember: het groepje en de kenmerken meteen weg; na het geplande werk gelijk aan clusters", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    const { service, clusterId } = await bigCluster(t, w);
+    expect(await as.bob(t).mutation(facesApi.markNotMember, { groupId: w.groups.club, clusterId })).toEqual({
+      marked: 60,
+    });
+    expect((await allSummaries(t, "bob", w.groups.club)).some((c) => c.clusterId === clusterId)).toBe(false);
+    const open = (await docsOf(t, ["faces"])).filter((d) => d.doc.cluster === clusterId && d.doc.hasEmbedding === true);
+    expect(open).toEqual([]);
+    expect(await as.bob(t).mutation(facesApi.markNotMember, { groupId: w.groups.club, clusterId })).toEqual({
+      marked: 0,
+    });
+    await settle(t, service);
+    await check(t, w);
+  }, 120_000);
 });
