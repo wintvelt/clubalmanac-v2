@@ -513,6 +513,18 @@ export default defineSchema({
     lastHeartbeatAt: v.number(),
   }).index("by_runAt", ["runAt"]),
 
+  // WP55 besluit B1: de uitkomst van de dagelijkse controle van de
+  // verwijzingen (`monitoring:checkReferences`, in stappen over
+  // `MONITORED_FKS`). `lines`: de eerste 1000 regels; `total`: alle regels.
+  // MON1 leest alleen de laatste afgeronde rij. Geen verwijzing (dus niet in
+  // `MONITORED_FKS`); hooguit de laatste 14 blijven.
+  referenceChecks: defineTable({
+    startedAt: v.number(),
+    finishedAt: v.optional(v.number()),
+    lines: v.array(v.string()),
+    total: v.number(),
+  }).index("by_started", ["startedAt"]),
+
   // ──────────────────────────────────────────────────────────────────
   // Gezichtsherkenning (WP43, convex/faces.ts)
   // ──────────────────────────────────────────────────────────────────
@@ -578,7 +590,9 @@ export default defineSchema({
   })
     .index("by_photo", ["photoId"])
     .index("by_photoCreated", ["photoCreatedAt"])
-    .index("by_todo", ["todo"])
+    // WP55 §A3: claimen loopt de open rijen langs in de volgorde van de foto's,
+    // in stappen met een cursor op `photoCreatedAt`.
+    .index("by_todo_created", ["todo", "photoCreatedAt"])
     .index("by_model", ["model"])
     .index("by_failures", ["failures"]),
 
@@ -700,6 +714,17 @@ export default defineSchema({
     // Fix-cyclus 2: groepjes met een verschil bij de eerste vergelijking; ze
     // tellen pas als afwijkend als het verschil 5 minuten later nog is.
     suspects: v.optional(v.array(v.object({ groupId: v.string(), cluster: v.string() }))),
+  }).index("by_started", ["startedAt"]),
+
+  // WP55 §A5: de uitkomst van de dagelijkse controle op kenmerken buiten een
+  // groep met de schakelaar aan (`faces:checkSwitchedOff`, in stappen).
+  // `count`: het aantal gezichten dat het vangnet zou wissen en dat daar al
+  // langer dan twee uur staat. MON1 leest alleen de laatste afgeronde rij.
+  // Geen verwijzing; hooguit de laatste 14 blijven.
+  faceSwitchChecks: defineTable({
+    startedAt: v.number(),
+    finishedAt: v.optional(v.number()),
+    count: v.number(),
   }).index("by_started", ["startedAt"]),
 
   // Eén rij per run van de service. Geen verwijzing; ouder dan 14 dagen gaat

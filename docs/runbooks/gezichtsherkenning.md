@@ -58,7 +58,7 @@ Alles als gebruiker `macserver`, in een terminal (SSH of Scherm delen). Eerst de
 
 ## Prod naast dev
 
-Dezelfde image en hetzelfde startscript, met een tweede instellingenbestand en een tweede LaunchAgent. De runs van dev en prod delen de lock van het startscript: loopt de ene, dan slaat de andere één keer over en probeert het 15 minuten later opnieuw. Voorwaarde: de backend van WP43, WP52, WP53 en WP54 staat op prod.
+Dezelfde image en hetzelfde startscript, met een tweede instellingenbestand en een tweede LaunchAgent. De runs van dev en prod delen de lock van het startscript: loopt de ene, dan slaat de andere één keer over en probeert het 15 minuten later opnieuw. Voorwaarde: de backend van WP43, WP52, WP53, WP54 en WP55 staat op prod.
 
 1. Maak het geheim, zet het op prod en in het bestand op de host. Het geheim komt niet in beeld:
    ```sh
@@ -85,7 +85,7 @@ Dezelfde image en hetzelfde startscript, met een tweede instellingenbestand en e
 Na die deploy staat gezichtsherkenning in elke groep uit. Op een deployment met bestaande gezichten (dev, en prod als daar al iets staat), direct na de deploy en vóór 04:15 UTC:
 1. Zet de schakelaar aan in elke groep waarvan de groepjes moeten blijven (het commando staat bij de steekproef). Om 04:15 UTC wist het vangnet (FG3) de kenmerken van automatische toewijzingen en groepjes in groepen die dan nog uit staan; de beslissingen met de hand blijven.
 2. Zet je hem later aan, dan zijn die groepjes weg en geeft het aanzetten een volledige ronde over de foto's van de groep: prod ±1500 foto's (±0,5 GB, ±€0,20, 15 tot 45 minuten), dev ±1063.
-3. Staan er bij de controle van 04:30 nog kenmerken bij een groep die uit staat, dan komt er één keer een mail met een regel over `gezichtskenmerken` en de schakelaar. Na deze deploy is dat verwacht.
+3. Staan er bij de controle van 04:20 nog kenmerken bij een groep die uit staat, dan komt er om 04:30 één keer een mail met een regel over `gezichtskenmerken` en de schakelaar. Na deze deploy is dat verwacht.
 
 ## Toestemming voor de huidige leden (WP52)
 
@@ -112,6 +112,16 @@ Het scherm "Gezichten indelen" leest een samenvatting per groepje (`clusterSumma
 - Elke dag om 04:00 UTC vergelijkt `faces:checkClusterSummaries` de samenvattingen met een herberekening, in stappen; een verschil telt pas als het 5 minuten later nog is. MON1 meldt de uitkomst.
 - Na een groepje toewijzen in de app staat het lid meteen op de foto's; het herindelen loopt daarna als keten van stappen (`faces:classifyPhotos`, in het dashboard onder Scheduled functions). Een groot groepje is na een paar seconden klaar. Bij "groepjes: samenvatting wijkt af in groep …" herstelt hetzelfde commando het, voor één groep met `'{"groupId":"<id>"}'`.
 - Meldt MON1 "groepjes: controle van de samenvatting liep niet in 48 uur", kijk dan in het dashboard (Scheduled functions, Logs) of `faces:checkClusterSummaries` faalt. Met de hand draaien: `npx convex run faces:checkClusterSummaries '{}'`.
+
+## Kenmerken buiten de schakelaar: de controle (WP55)
+
+Elke dag om 04:20 UTC, na het vangnet (04:15), telt `faces:checkSwitchedOff` in stappen de gezichten met kenmerken op foto's in geen groep met de schakelaar aan. MON1 (04:30) leest alleen de uitkomst.
+- **"gezichtskenmerken: N gezicht(en) … (faces:sweepSwitchedOff)":** het vangnet liet ze staan. Kijk in het dashboard of `faces:sweepSwitchedOff` faalt.
+- **"schakelaar: controle op kenmerken liep niet in 48 uur":** kijk in het dashboard (Scheduled functions, Logs) of `faces:checkSwitchedOff` of het vangnet faalt.
+- **Met de hand:** `npx convex run faces:checkSwitchedOff '{}'`, voor prod met `--prod`.
+- Is de controle om 04:30 nog niet klaar, dan meldt MON1 de vorige.
+
+De verwijzingen (alle tabellen, niet alleen die van de gezichten) controleert `monitoring:checkReferences` om 03:45 UTC op dezelfde manier; zie [external-services](../conventions/external-services.md) bij Mailjet, WP10.
 
 ## Bijwerken
 

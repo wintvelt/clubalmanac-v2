@@ -70,6 +70,11 @@ De drie mails over gemelde foto's gaan niet naar een eigenaar wiens account word
 
 WP10-monitoring (`convex/monitoring.ts`) gebruikt dezelfde `info@`-sender en `getWebmasterEmails()`-bestemming als `problemReport`. Geen nieuwe env-vars: `WEBMASTER_EMAILS` is bestaand. Best-effort: lege `WEBMASTER_EMAILS` → no-op zonder throw (mag de daily cron niet stuk maken).
 
+**Controle van de verwijzingen (WP55 B1).** MON1 (04:30 UTC) controleert de verwijzingen (`MONITORED_FKS`) niet zelf. Dat doet de cron `references check` (03:45 UTC, `monitoring:checkReferences`) in stappen; MON1 meldt de regels van de laatste afgeronde controle, hooguit 1000, en de rest als aantal. Na een deploy meldt MON1 pas losse verwijzingen na de eerste nacht.
+- Met de hand: `npx convex run monitoring:checkReferences '{}'` (met `--prod` voor prod), daarna MON1 of de volgende nacht afwachten.
+- Meldt MON1 "verwijzingen: controle liep niet in 48 uur": kijk in het dashboard (Scheduled functions, Logs) of `monitoring:checkReferences` faalt.
+- `verify` (`integrityReport`, WP12) doet de hele controle nog in één keer. Bij de omvang van prod haalt hij de grenzen van Convex niet meer; gebruik hem op dev en bij een migratie.
+
 ## Backend: Convex
 
 ### Live queries meten in het dashboard (WP15a)
@@ -459,6 +464,7 @@ Installeren, bijwerken, stoppen en verhuizen: [runbook](../runbooks/gezichtsherk
 - **Wissen blijft hangen:** meldt MON1 "toestemming: wissen loopt al langer dan een uur voor lid …", dan kan dat lid zijn toestemming niet aanzetten (`CONSENT_WIPING`). Kijk in het dashboard (Logs, Scheduled functions) of `faces:wipeUser` faalt.
 - **Bekijken op dev:** `npx convex run faces:status` (tellingen, laatste run) en `npx convex run faces:inspect '{"userId":"<id>"}'` (de foto's van een lid). Geen van beide geeft kenmerken. De steekproef (`faces:sample`, een interne action) geeft de bytes zelf, geen storage-link (besluit 17).
 - **Samenvatting van de groepjes (WP53):** dagelijks om 04:00 UTC gecontroleerd (cron `faces summary check`); MON1 meldt een afwijking of een controle die niet liep. Herstel en opbouw staan in het runbook.
+- **Kenmerken buiten de schakelaar (WP55):** dagelijks om 04:20 UTC, na het vangnet, telt `faces:checkSwitchedOff` (cron `faces switch check`) in stappen de kenmerken die het vangnet laat staan. MON1 meldt de uitkomst ("gezichtskenmerken: N gezicht(en) … (faces:sweepSwitchedOff)"), of "schakelaar: controle op kenmerken liep niet in 48 uur" als de controle niet afrondde. Met de hand: `npx convex run faces:checkSwitchedOff '{}'` (met `--prod` voor prod). Bij "liep niet": kijk in het dashboard of `faces:checkSwitchedOff` of het vangnet (`faces:sweepSwitchedOff`) faalt.
 - **Image:** de base-image staat op digest en de pip-pakketten op hash (besluit 17); bijwerken staat in de kop van `services/faces/Containerfile` en `requirements.txt`.
 
 ## Clubboek → Declaraties (WP45)

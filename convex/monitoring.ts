@@ -7,6 +7,7 @@ import { getWebmasterEmails } from "./lib/auth";
 import { INFO_SENDER, sendMailjetMessage } from "./lib/mailjet";
 import { ACCOUNT_DELETION_REPORT_AFTER_MS } from "./lib/constants";
 import { faceDriftLines } from "./faces";
+import { Budget, HALF } from "./lib/budget";
 import {
   monitorDriftAlertTemplate,
   monitorHeartbeatTemplate,
@@ -24,8 +25,11 @@ import {
 //   - Eén Convex-mutation = één transactie = één consistente snapshot van álle
 //     tabellen ⇒ invariant 11 (race-resistentie) structureel cadeau: er is geen
 //     tussen-read waarin een gelijktijdige user-mutation een vals-positief kan
-//     injecteren. De hele scan draait daarom in deze ene mutation; opsplitsen
-//     over meerdere mutations/actions zou de invariant breken.
+//     injecteren. De scan draait daarom in deze ene mutation.
+//     Uitzondering (WP55 besluit B1): de verwijzingen (`MONITORED_FKS`) zijn
+//     bij de omvang van prod te veel voor één transactie. Die controleert
+//     `checkReferences` in stappen, met een rij en zijn doel steeds in
+//     dezelfde stap; MON1 leest de uitkomst.
 //   - Read-only-discipline (invariant 10 + 2d): de mutation schrijft uitsluitend
 //     naar `monitoringRuns` en queue't de alert-action. Géén writes naar
 //     bron-tabellen — detect-only, nooit self-healing.
@@ -156,6 +160,23 @@ const OPTIONAL_FKS = MONITORED_FKS.filter((fk) => !fk.required);
 
 type DriftRow = { table: string; id: string; detail: string };
 
+/**
+ * WP55 B1: de regel voor één verwijzing van één rij, één definitie voor de
+ * volledige controle in één keer (`integrityReport`, verify) en de controle in
+ * stappen (`checkReferences`, MON1). Een optioneel veld dat leeg is, telt niet.
+ * `exists` zoekt het doel op (in dezelfde transactie als de rij).
+ */
+export async function referenceLineOf(
+  table: TableNames,
+  doc: { _id: string },
+  fk: { field: string; required: boolean },
+  exists: (ref: string) => Promise<boolean>,
+): Promise<string | null> {
+  const ref = (doc as Record<string, unknown>)[fk.field];
+  if (ref === undefined || ref === null) return fk.required ? `${table}/${doc._id}: ${fk.field} ontbreekt` : null;
+  return (await exists(ref as string)) ? null : `${table}/${doc._id}: ${fk.field} dangling`;
+}
+
 // WP25 A-invariant 14: zo lang mag een nieuwe foto zonder formaten zijn.
 const FORMATS_GRACE_MS = 60 * 60 * 1000;
 
@@ -209,9 +230,17 @@ function hashSignature(lines: string[]): string {
  *
  * Levert de gesorteerde drift-regels op; leeg = schoon.
  */
-export async function collectDriftLines(ctx: {
-  db: QueryCtx["db"];
-}): Promise<string[]> {
+export async function collectDriftLines(
+  ctx: { db: QueryCtx["db"] },
+  opts: {
+    /**
+     * WP55 B1: `full` (standaard; `integrityReport`, verify) controleert de
+     * verwijzingen hier in één keer; `outcome` (MON1) leest de uitkomst van
+     * `checkReferences`.
+     */
+    references?: "full" | "outcome";
+  } = {},
+): Promise<string[]> {
   const now = Date.now();
   const driftRows: DriftRow[] = [];
 
@@ -302,38 +331,39 @@ export async function collectDriftLines(ctx: {
   }
 
   // ── (2c) FK-integriteit ────────────────────────────────────────────
-  for (const { table, field } of REQUIRED_FKS) {
-    const docs = await ctx.db.query(table).collect();
-    // WP45 F2: veel declaraties wijzen naar weinig groepen en leden. Elke
-    // verwijzing één keer opzoeken houdt de scan binnen de 4096 db-aanroepen
-    // van één functie (tests/expenseClaims/scale.test.ts).
-    const seen = DEDUPED_FK_TABLES.has(table) ? new Map<string, boolean>() : null;
-    for (const doc of docs) {
-      const ref = (doc as Record<string, unknown>)[field];
-      if (ref === undefined || ref === null) {
-        driftRows.push({ table, id: doc._id, detail: `${field} ontbreekt` });
-        continue;
-      }
-      let exists = seen?.get(ref as string);
-      if (exists === undefined) {
-        exists = (await ctx.db.get(ref as Id<TableNames>)) !== null;
-        seen?.set(ref as string, exists);
-      }
-      if (!exists) {
-        driftRows.push({ table, id: doc._id, detail: `${field} dangling` });
-      }
-    }
-  }
-  for (const { table, field } of OPTIONAL_FKS) {
-    const docs = await ctx.db.query(table).collect();
-    for (const doc of docs) {
-      const ref = (doc as Record<string, unknown>)[field];
-      if (ref === undefined || ref === null) continue; // ongezet = geen drift
-      const target = await ctx.db.get(ref as Id<TableNames>);
-      if (target === null) {
-        driftRows.push({ table, id: doc._id, detail: `${field} dangling` });
+  // WP55 B1: MON1 leest de uitkomst van de controle in stappen
+  // (`checkReferences`); `integrityReport` (verify) doet hem hier in één keer.
+  const referenceLines: string[] = [];
+  if ((opts.references ?? "full") === "full") {
+    const lookup = async (ref: string) => (await ctx.db.get(ref as Id<TableNames>)) !== null;
+    for (const fk of REQUIRED_FKS) {
+      const docs = await ctx.db.query(fk.table).collect();
+      // WP45 F2: veel declaraties wijzen naar weinig groepen en leden. Elke
+      // verwijzing één keer opzoeken houdt de scan binnen de 4096 db-aanroepen
+      // van één functie (tests/expenseClaims/scale.test.ts).
+      const seen = DEDUPED_FK_TABLES.has(fk.table) ? new Map<string, boolean>() : null;
+      const exists = async (ref: string): Promise<boolean> => {
+        let found = seen?.get(ref);
+        if (found === undefined) {
+          found = await lookup(ref);
+          seen?.set(ref, found);
+        }
+        return found;
+      };
+      for (const doc of docs) {
+        const line = await referenceLineOf(fk.table, doc, fk, exists);
+        if (line) referenceLines.push(line);
       }
     }
+    for (const fk of OPTIONAL_FKS) {
+      const docs = await ctx.db.query(fk.table).collect();
+      for (const doc of docs) {
+        const line = await referenceLineOf(fk.table, doc, fk, lookup);
+        if (line) referenceLines.push(line);
+      }
+    }
+  } else {
+    referenceLines.push(...(await referenceCheckLines(ctx.db, now)));
   }
 
   // ── WP43 §A11: gezichtsherkenning ──────────────────────────────────
@@ -341,7 +371,7 @@ export async function collectDriftLines(ctx: {
   // mislukten. Altijd: kenmerken zonder lid van meer dan 31 dagen (FC2).
   const faceLines = await faceDriftLines(ctx);
 
-  return [...driftRows.map((r) => `${r.table}/${r.id}: ${r.detail}`), ...faceLines].sort();
+  return [...driftRows.map((r) => `${r.table}/${r.id}: ${r.detail}`), ...referenceLines, ...faceLines].sort();
 }
 
 export const integrityCheck = internalMutation({
@@ -351,7 +381,8 @@ export const integrityCheck = internalMutation({
     const now = Date.now();
 
     // ── Drift-samenvatting + signature ─────────────────────────────────
-    const lines = await collectDriftLines(ctx);
+    // WP55 B1: de verwijzingen uit de uitkomst van `checkReferences`.
+    const lines = await collectDriftLines(ctx, { references: "outcome" });
     const driftFound = lines.length > 0;
     const signature = driftFound ? hashSignature(lines) : "";
 
@@ -423,6 +454,142 @@ export const integrityCheck = internalMutation({
     return null;
   },
 });
+
+// ── WP55 besluit B1: de controle van de verwijzingen in stappen ────────────
+//
+// Elke rij van elke tabel in `MONITORED_FKS` komt één keer per controle aan
+// de beurt, tabel voor tabel op `_creationTime`. Een rij en het doel van zijn
+// verwijzingen worden in dezelfde stap gelezen, dus een cascade die beide
+// weghaalt geeft geen regel. Elke stap blijft onder de helft van de grenzen
+// en plant zichzelf opnieuw. Alleen lezen: hij schrijft alleen zijn eigen rij
+// in `referenceChecks`. MON1 leest alleen die rij.
+
+const REFERENCE_PAGE = 100;
+/** Zoveel regels bewaart een controle; MON1 meldt de rest als aantal. */
+const REFERENCE_LINES_KEPT = 1000;
+const REFERENCE_CHECKS_KEPT = 14;
+const REFERENCE_CHECK_STALE_MS = 48 * 60 * 60 * 1000;
+
+/** De tabellen van `MONITORED_FKS` in volgorde, elk met zijn verwijzingen. */
+const REFERENCE_TABLES: { table: TableNames; fks: { field: string; required: boolean }[] }[] = [
+  ...new Set(MONITORED_FKS.map((fk) => fk.table)),
+].map((table) => ({ table, fks: MONITORED_FKS.filter((fk) => fk.table === table) }));
+
+/**
+ * Dagelijks (cron "references check", na de opruimronde van 03:30 en vóór
+ * MON1). Zonder `checkId` legt hij alleen het begin vast en plant hij de
+ * eerste stap, zodat een stap die vastloopt toch als begonnen telt.
+ * Met de hand: `npx convex run monitoring:checkReferences '{}'`.
+ */
+export const checkReferences = internalMutation({
+  args: {
+    checkId: v.optional(v.id("referenceChecks")),
+    // Fix-cyclus: de cursor op naam. `table` is de tabel die bezig is, `done`
+    // de tabellen die klaar zijn; zo slaat een deploy halverwege (een tabel
+    // erbij, eraf of verschoven in de lijst) niets over en doet hij niets dubbel.
+    table: v.optional(v.string()),
+    after: v.optional(v.number()),
+    done: v.optional(v.array(v.string())),
+  },
+  returns: v.null(),
+  handler: async (ctx, { checkId, table, after, done }) => {
+    if (checkId === undefined) {
+      const id = await ctx.db.insert("referenceChecks", { startedAt: Date.now(), lines: [], total: 0 });
+      const all = await ctx.db.query("referenceChecks").withIndex("by_started").order("desc").collect();
+      for (const old of all.slice(REFERENCE_CHECKS_KEPT)) await ctx.db.delete(old._id);
+      await ctx.scheduler.runAfter(0, internal.monitoring.checkReferences, { checkId: id });
+      return null;
+    }
+    const check = await ctx.db.get(checkId);
+    if (!check || check.finishedAt !== undefined) return null;
+
+    const known = new Map<string, boolean>();
+    const exists = async (ref: string): Promise<boolean> => {
+      let found = known.get(ref);
+      if (found === undefined) {
+        found = (await ctx.db.get(ref as Id<TableNames>)) !== null;
+        known.set(ref, found);
+      }
+      return found;
+    };
+    const budget = new Budget(ctx, HALF);
+    const finished = new Set<string>(done ?? []);
+    const found: string[] = [];
+    // De tabel die bezig was, als hij nog in de lijst staat; anders de eerste die niet klaar is.
+    let current = REFERENCE_TABLES.find((r) => r.table === table && !finished.has(r.table));
+    let cursor = current ? (after ?? -1) : -1;
+    current ??= REFERENCE_TABLES.find((r) => !finished.has(r.table));
+    let more = false;
+    walk: while (current) {
+      const { table: name, fks } = current;
+      const from = cursor;
+      const page = await ctx.db
+        .query(name)
+        .withIndex("by_creation_time", (q) => q.gt("_creationTime", from))
+        .take(REFERENCE_PAGE);
+      if (page.length === 0) {
+        finished.add(name);
+        current = REFERENCE_TABLES.find((r) => !finished.has(r.table));
+        cursor = -1;
+        continue;
+      }
+      // Een index-read voor de pagina, en hooguit één `get` per verwijzing.
+      let reads = 1;
+      for (const doc of page) {
+        for (const fk of fks) {
+          const line = await referenceLineOf(name, doc, fk, exists);
+          if (line) found.push(line);
+        }
+        reads += fks.length;
+        cursor = doc._creationTime;
+        if (await budget.used(reads)) {
+          more = true;
+          break walk;
+        }
+        reads = 0;
+      }
+    }
+    const lines = [...check.lines, ...found].slice(0, REFERENCE_LINES_KEPT);
+    const total = check.total + found.length;
+    if (more && current) {
+      await ctx.db.patch(checkId, { lines, total });
+      await ctx.scheduler.runAfter(0, internal.monitoring.checkReferences, {
+        checkId,
+        table: current.table,
+        after: cursor,
+        done: [...finished],
+      });
+      return null;
+    }
+    await ctx.db.patch(checkId, { lines, total, finishedAt: Date.now() });
+    return null;
+  },
+});
+
+/**
+ * Voor MON1: de regels van de laatste afgeronde controle van de verwijzingen,
+ * en "liep niet" als er een controle meer dan 48 uur geleden begon en er
+ * sinds 48 uur geen afgerond is. Nooit begonnen: geen regel. Geen "gezicht",
+ * "groepjes" of "schakelaar" in de eigen regels (andere controles filteren op
+ * die woorden).
+ */
+async function referenceCheckLines(db: QueryCtx["db"], now: number): Promise<string[]> {
+  const recent = await db.query("referenceChecks").withIndex("by_started").order("desc").take(REFERENCE_CHECKS_KEPT);
+  const last = recent.find((c) => c.finishedAt !== undefined);
+  const lines = last ? [...last.lines] : [];
+  if (last && last.total > last.lines.length) {
+    lines.push(
+      `verwijzingen: nog ${last.total - last.lines.length} losse verwijzing(en) niet getoond (monitoring:checkReferences)`,
+    );
+  }
+  const startedLongAgo = recent.some((c) => now - c.startedAt > REFERENCE_CHECK_STALE_MS);
+  const finishedRecently = last !== undefined && now - last.finishedAt! <= REFERENCE_CHECK_STALE_MS;
+  if (startedLongAgo && !finishedRecently) {
+    const when = last ? new Date(last.finishedAt!).toISOString() : "nooit";
+    lines.push(`verwijzingen: controle liep niet in 48 uur (laatste afgerond: ${when}; monitoring:checkReferences)`);
+  }
+  return lines;
+}
 
 // Mailjet-action voor drift-alert + heartbeat. Best-effort: lege/ontbrekende
 // WEBMASTER_EMAILS → no-op zonder throw (mag scheduler niet stuk maken), gelijk

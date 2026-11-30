@@ -34,6 +34,7 @@ import { internal } from "../../convex/_generated/api";
 import schema from "../../convex/schema";
 import type { Id } from "../../convex/_generated/dataModel";
 import { modules } from "../_helpers/modules";
+import { runReferencesCheck } from "../faces/_scale";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const FIXED_NOW = new Date("2026-06-01T04:30:00.000Z").getTime();
@@ -346,6 +347,8 @@ describe("integrityCheck — FK-integriteit (inv 2c)", () => {
       }),
     );
     await t.run((ctx) => ctx.db.delete(albumId));
+    // WP55 B1: MON1 leest de uitkomst van de controle van de verwijzingen.
+    await runReferencesCheck(t);
 
     expect(await runMonitorDelta(t)).toBe(1);
   });
@@ -390,6 +393,8 @@ describe("integrityCheck — FK-integriteit (inv 2c)", () => {
       await ctx.db.delete(photoId);
       await ctx.storage.delete(storageId);
     });
+    // WP55 B1: MON1 leest de uitkomst van de controle van de verwijzingen.
+    await runReferencesCheck(t);
 
     expect(await runMonitorDelta(t)).toBe(1);
   });
