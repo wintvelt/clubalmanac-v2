@@ -610,13 +610,18 @@ export default defineSchema({
     // N3: dit gezicht had "geen lid" en wordt nooit een referentie, ook niet
     // na "dit ben ik niet" en opnieuw aanwijzen; gaat mee naar dezelfde plek.
     neverRef: v.optional(v.boolean()),
+    // WP53 A6b: "oordeel volgt". Gegeven door assignCluster; de eerste
+    // beoordeling van de foto beoordeelt dit gezicht volgens besluit 16 (nooit
+    // als oude aanwijzing, R4) en haalt de markering weg.
+    refPending: v.optional(v.boolean()),
   })
     .index("by_photo", ["photoId"])
     .index("by_user", ["userId"])
     .index("by_user_how", ["userId", "how"])
     .index("by_expires", ["expiresAt"])
     .index("by_cluster", ["cluster"])
-    .index("by_how", ["how"]),
+    .index("by_how", ["how"])
+    .index("by_refPending", ["refPending"]),
 
   // De kenmerken (128 getallen) van één gezicht. Verlaten de backend nooit
   // (invariant 12). `open` volgt `faces.open`: de vector-index zoekt alleen in

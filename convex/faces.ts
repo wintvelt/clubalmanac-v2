@@ -332,7 +332,7 @@ async function openNeighbours(
 
 type FaceState = Pick<
   Doc<"faces">,
-  "userId" | "how" | "hasEmbedding" | "cluster" | "expiresAt" | "open" | "notMember" | "ref" | "refScope" | "neverRef"
+  "userId" | "how" | "hasEmbedding" | "cluster" | "expiresAt" | "open" | "notMember" | "ref" | "refScope" | "neverRef" | "refPending"
 >;
 
 const STATE_KEYS = [
@@ -346,6 +346,7 @@ const STATE_KEYS = [
   "ref",
   "refScope",
   "neverRef",
+  "refPending",
 ] as const;
 
 /** Besluit 16a: vanaf zoveel referenties moet een nieuwe op een bestaande lijken. */
@@ -370,7 +371,8 @@ async function referenceVerdict(
   rejudge = false,
 ): Promise<boolean | undefined> {
   if (f.notMember === true || f.neverRef === true) return false;
-  if (!rejudge && f.userId === d.userId && isManual(f.how)) {
+  // A6b: "oordeel volgt" (assignCluster) wordt altijd beoordeeld, nooit als R4.
+  if (!rejudge && f.refPending !== true && f.userId === d.userId && isManual(f.how)) {
     if (f.ref !== undefined) return f.ref;
     // Met de hand aangewezen vóór het oordeel bestond (R4): geen voorbeeld,
     // tot het lid of de oprichter het opnieuw aanwijst.
@@ -1518,12 +1520,19 @@ export const checkClusterSummaries = internalMutation({
 
     // De tweede vergelijking: wat dan nog afwijkt, telt.
     if (recheck) {
+      // Ook in stappen van hooguit CHECK_BATCH (fix-cyclus 3).
       const differing = new Set<string>(check.differing);
-      for (const s of suspects) {
-        const gid = ctx.db.normalizeId("groups", s.groupId);
-        if (gid && (await summaryDiffers(ctx, gid, s.cluster))) differing.add(s.groupId);
+      for (const sus of suspects.slice(0, CHECK_BATCH)) {
+        const gid = ctx.db.normalizeId("groups", sus.groupId);
+        if (gid && (await summaryDiffers(ctx, gid, sus.cluster))) differing.add(sus.groupId);
       }
-      await ctx.db.patch(id, { differing: [...differing], finishedAt: Date.now() });
+      const rest = suspects.slice(CHECK_BATCH);
+      if (rest.length > 0) {
+        await ctx.db.patch(id, { differing: [...differing], suspects: rest });
+        await ctx.scheduler.runAfter(0, internal.faces.checkClusterSummaries, { checkId: id, recheck: true });
+        return null;
+      }
+      await ctx.db.patch(id, { differing: [...differing], suspects: [], finishedAt: Date.now() });
       return null;
     }
 
@@ -1618,6 +1627,7 @@ export const assignCluster = mutation({
       await ctx.db.patch(face._id, {
         userId,
         how: "founder",
+        refPending: true,
         cluster: undefined,
         expiresAt: undefined,
         open: undefined,
@@ -1627,42 +1637,61 @@ export const assignCluster = mutation({
       done.push(photoId);
     }
     await touchClusters(ctx, [clusterId]);
-    for (let i = 0; i < done.length; i += ASSIGN_STEP) {
-      await ctx.scheduler.runAfter(0, internal.faces.classifyPhotos, { photoIds: done.slice(i, i + ASSIGN_STEP) });
-    }
+    // De keten (fix-cyclus 3): alleen de eerste stap; die plant de volgende.
+    if (done.length > 0) await ctx.scheduler.runAfter(0, internal.faces.classifyPhotos, {});
     return { assigned: done.length };
   },
 });
 
-/** A6b: zoveel foto's deelt een geplande stap na `assignCluster` opnieuw in. */
+/** A6b: zoveel foto's deelt een stap van de keten na `assignCluster` opnieuw in. */
 const ASSIGN_STEP = 10;
 
+const referenceChangeArg = v.object({
+  userId: v.id("users"),
+  kind: v.union(v.literal("added"), v.literal("lost")),
+});
+
 /**
- * A6b: deelt de foto's opnieuw in na `assignCluster` (de beslissingen staan
- * er al). De referenties van een lid één keer per aanroep (cache); de
- * nieuwe beoordelingen samen, per lid ontdubbeld.
+ * A6b (fix-cyclus 3): de keten na `assignCluster`. Elke stap deelt de foto's
+ * van hooguit ASSIGN_STEP gezichten met "oordeel volgt" (`refPending`, index)
+ * opnieuw in; de beoordeling haalt de markering weg. De referenties van een
+ * lid één keer per stap (cache). De wijzigingen in de referenties gaan mee
+ * naar de volgende stap; alleen de laatste plant `reassessUser` (besluit 15,
+ * ontdubbeld per lid). Een gezicht dat in het venster al beoordeeld werd, is
+ * geen werk meer.
  */
 export const classifyPhotos = internalMutation({
-  args: { photoIds: v.array(v.id("photos")) },
+  args: { changes: v.optional(v.array(referenceChangeArg)) },
   returns: v.null(),
-  handler: async (ctx, { photoIds }) => {
-    const cache: ReferenceCache = new Map();
+  handler: async (ctx, { changes: carried }) => {
     const changes: ReferenceChanges = new Map();
+    for (const c of carried ?? []) changes.set(c.userId, c.kind);
+    const pending = await ctx.db
+      .query("faces")
+      .withIndex("by_refPending", (q) => q.eq("refPending", true))
+      .take(ASSIGN_STEP * 5);
+    const photoIds = [...new Set(pending.map((f) => f.photoId))].slice(0, ASSIGN_STEP);
+    const cache: ReferenceCache = new Map();
     for (const photoId of photoIds) {
-      if (!(await ctx.db.get(photoId))) continue;
-      const faces = await facesOfPhoto(ctx, photoId);
-      const before = referencesOn(faces);
-      // Het gezicht dat assignCluster net gaf, heeft nog geen oordeel: nu beoordelen.
-      const fresh = faces.find(
-        (f) => f.userId !== undefined && isManual(f.how) && f.ref === undefined && f.hasEmbedding === true,
-      );
-      const after = await classify(ctx, photoId, "reassess", [], cache, fresh?._id);
+      const before = referencesOn(await facesOfPhoto(ctx, photoId));
+      const after = await classify(ctx, photoId, "reassess", [], cache);
       referenceChanges(before, after, changes);
+    }
+    const more = await ctx.db
+      .query("faces")
+      .withIndex("by_refPending", (q) => q.eq("refPending", true))
+      .first();
+    if (more && photoIds.length > 0) {
+      await ctx.scheduler.runAfter(0, internal.faces.classifyPhotos, {
+        changes: [...changes].map(([userId, kind]) => ({ userId, kind })),
+      });
+      return null;
     }
     await scheduleReferenceChanges(ctx, changes, undefined);
     return null;
   },
 });
+
 
 /** Zijn deel van een groepje als "geen lid" (besluit 10): kenmerken meteen weg, het kader blijft. */
 export const markNotMember = mutation({
