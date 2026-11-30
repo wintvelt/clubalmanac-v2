@@ -18,7 +18,6 @@ import { SegmentedTabs } from "../components/SegmentedTabs";
 import { useWideLayout } from "../components/wideLayout";
 import { useWideMain } from "../components/wideMain";
 import { InvitedSection } from "./InvitesScreens";
-import { SmallButton } from "../components/SmallButton";
 import { EmptyState, LoadingState } from "../components/States";
 import { Text } from "../components/Text";
 import { UnreadLabel } from "../components/UnreadLabel";
@@ -119,7 +118,8 @@ function GroupContent({ groupId }: { groupId: Id<"groups"> }) {
   const shownMoney = shownMoneyTab({ hasSettlements, hasClaims, selected: keptMoneyTab });
   // WP38c (38c-3): de oprichter ziet "Filmproject starten" (in de app, zonder
   // open project), elk lid de balk per project.
-  const isFounder = group !== undefined && group !== null && me !== undefined && me !== null && group.createdBy === me._id;
+  const isFounder =
+    group !== undefined && group !== null && me !== undefined && me !== null && group.createdBy === me._id;
 
   const wide = useWideLayout();
 
@@ -161,13 +161,13 @@ function GroupContent({ groupId }: { groupId: Id<"groups"> }) {
             cover={group?.cover}
             description={group?.description}
             meta={group ? `Opgericht ${displayYear(group)}` : undefined}
+            titleAction={rights?.editGroup ? <EditGroupIcon groupId={groupId} /> : undefined}
           >
-            <View style={styles.sideActions}>
-              {rights?.editGroup && (
-                <SmallButton title="Bewerk groep" icon="edit" onPress={() => router.push(editGroupPath(groupId))} />
-              )}
-              {group !== undefined && <StartFilmProjectButton groupId={groupId} isFounder={isFounder} />}
-            </View>
+            {group !== undefined && isFounder && (
+              <View style={styles.sideActions}>
+                <StartFilmProjectButton groupId={groupId} isFounder={isFounder} />
+              </View>
+            )}
             {group !== undefined && <FilmProjectBanners groupId={groupId} isFounder={isFounder} />}
             {group !== undefined && <SegmentedTabs tabs={tabs} selected={shownTab} onSelect={setTab} />}
           </WideSide>
@@ -198,18 +198,19 @@ function GroupContent({ groupId }: { groupId: Id<"groups"> }) {
       ) : (
         <>
           <View style={styles.intro}>
-            <Text variant="title" accessibilityRole="header">
-              {group.name}
-            </Text>
+            {/* WP50 fix-cyclus 8: Bewerk groep als klein potlood naast de titel. */}
+            <View style={styles.titleRow}>
+              <Text variant="title" accessibilityRole="header" style={styles.titleText}>
+                {group.name}
+              </Text>
+              {rights?.editGroup && <EditGroupIcon groupId={groupId} />}
+            </View>
             {group.description ? <Text>{group.description}</Text> : null}
             <Text variant="meta" color="muted">
               Opgericht {displayYear(group)}
             </Text>
-            {(rights?.editGroup || isFounder) && (
+            {isFounder && (
               <View style={styles.actions}>
-                {rights?.editGroup && (
-                  <SmallButton title="Bewerk groep" icon="edit" onPress={() => router.push(editGroupPath(groupId))} />
-                )}
                 <StartFilmProjectButton groupId={groupId} isFounder={isFounder} />
               </View>
             )}
@@ -221,6 +222,22 @@ function GroupContent({ groupId }: { groupId: Id<"groups"> }) {
         </>
       )}
     </Screen>
+  );
+}
+
+// WP50 fix-cyclus 8 (Wouter): "Bewerk groep" als klein potlood naast de
+// titel, met hetzelfde label voor VoiceOver en een tikvlak van 44 pt.
+function EditGroupIcon({ groupId }: { groupId: Id<"groups"> }) {
+  const { colors } = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Bewerk groep"
+      onPress={() => router.push(editGroupPath(groupId))}
+      style={({ pressed }) => [styles.editIcon, pressed && { opacity: 0.6 }]}
+    >
+      <Icon name="edit" size={24} color={colors.primary} />
+    </Pressable>
   );
 }
 
@@ -398,9 +415,7 @@ function MembersTab({
 
   return (
     <View style={styles.years}>
-      {faces.sortFaces && (
-        <SortFacesRow groupId={groupId} />
-      )}
+      {faces.sortFaces && <SortFacesRow groupId={groupId} />}
       <Text variant="meta" color="muted">
         {members.length === 1 ? "1 lid" : `${members.length} leden`}
       </Text>
@@ -418,11 +433,7 @@ function MembersTab({
           <ListSection>
             {section.members.map((m) => {
               const name = memberName(m);
-              const meta = [
-                m.isFounder && "Oprichter",
-                m.isMe && "Jij",
-                `Lid sinds ${yearOf(m.membership.joinedAt)}`,
-              ]
+              const meta = [m.isFounder && "Oprichter", m.isMe && "Jij", `Lid sinds ${yearOf(m.membership.joinedAt)}`]
                 .filter(Boolean)
                 .join(" · ");
               const actions = viewer
@@ -539,7 +550,10 @@ const styles = StyleSheet.create({
     paddingVertical: space.s,
   },
   text: { flex: 1, gap: space.xs },
-  // "Bewerk groep" en "Filmproject starten" naast elkaar; leeg neemt geen ruimte.
+  titleRow: { flexDirection: "row", alignItems: "flex-start", gap: space.xs },
+  titleText: { flex: 1 },
+  editIcon: { width: size.touchMin, height: size.touchMin, alignItems: "center", justifyContent: "center" },
+  // "Filmproject starten" (oprichter); leeg neemt geen ruimte.
   actions: { flexDirection: "row", flexWrap: "wrap", gap: space.s, paddingTop: space.s },
   sideActions: { flexDirection: "row", flexWrap: "wrap", gap: space.s, alignSelf: "flex-start" },
 });

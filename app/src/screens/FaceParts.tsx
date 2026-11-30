@@ -1420,7 +1420,14 @@ function FaceFrameLayer({
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
       {shown.map((c) => (
-        <Frame key={c.faceId} rect={c.rect} free={c.userId === null} dimmed={c.dimmed} primary={colors.primary} />
+        <Frame
+          key={c.faceId}
+          rect={c.rect}
+          free={c.userId === null}
+          dimmed={c.dimmed}
+          primary={colors.primary}
+          zoom={z}
+        />
       ))}
       {screenReader &&
         shown.map((c) => (
@@ -1448,16 +1455,24 @@ function FaceFrameLayer({
               accessible={false}
               disabled={c.tap === null || pick.busy}
               onPress={() => pick.tapFace(c)}
-              style={[styles.label, c.dimmed && styles.dim]}
+              // Het "?" als ronde badge van 28 pt; tikvlak 44 pt.
+              hitSlop={c.userId === null ? 8 : undefined}
+              style={[c.userId === null ? styles.badge : styles.label, c.dimmed && styles.dim]}
             >
               <View
                 pointerEvents="none"
                 accessibilityElementsHidden={screenReader}
                 importantForAccessibility="no-hide-descendants"
               >
-                <Text variant="badge" style={styles.onBar} maxFontSizeMultiplier={1.3}>
-                  {c.label}
-                </Text>
+                {c.userId === null ? (
+                  <Text style={[styles.onBar, styles.badgeText]} maxFontSizeMultiplier={1}>
+                    ?
+                  </Text>
+                ) : (
+                  <Text variant="badge" style={styles.onBar} maxFontSizeMultiplier={1.3}>
+                    {c.label}
+                  </Text>
+                )}
               </View>
               {c.remove && <RemoveButton label={c.label} onPress={() => pick.remove(c.userId!)} onPhoto />}
             </Pressable>
@@ -1482,7 +1497,7 @@ function labelPlace(
   z: number,
   frame: Size,
 ): { slot: { left: number; top: number; alignItems: "center" | "flex-start" | "flex-end" }; origin: string } {
-  const w = (c.label.length * 8 + 20 + (c.remove ? 30 : 0)) / z;
+  const w = (c.userId === null ? BADGE : c.label.length * 8 + 20 + (c.remove ? 30 : 0)) / z;
   const h = LABEL_HEIGHT / z;
   const gap = LABEL_GAP / z;
   const { left, top, width, height } = c.rect;
@@ -1534,27 +1549,51 @@ const LABEL_SLOT = 240;
 const LABEL_HEIGHT = 30;
 const LABEL_GAP = 4;
 
-function Frame({ rect, free, dimmed, primary }: { rect: Rect; free: boolean; dimmed: boolean; primary: string }) {
-  const style = dimmed
-    ? { borderWidth: 1.5, borderColor: "rgba(255,255,255,0.55)", borderStyle: "dashed" as const }
-    : free
-      ? { borderWidth: 2.5, borderColor: "#FFFFFF" }
-      : { borderWidth: 3, borderColor: primary };
+/**
+ * Een kader: volgt plek en maat van het gezicht (meezoomen), maar lijn en
+ * afronding blijven op schermmaat (gedeeld door de zoom), zoals de labels.
+ * Eén lijn van 2 pt, met een zachte schaduw voor contrast op een lichte foto.
+ */
+function Frame({
+  rect,
+  free,
+  dimmed,
+  primary,
+  zoom,
+}: {
+  rect: Rect;
+  free: boolean;
+  dimmed: boolean;
+  primary: string;
+  zoom: number;
+}) {
+  const line = (dimmed ? 1.5 : 2) / zoom;
+  const color = dimmed ? "rgba(255,255,255,0.6)" : free ? "#FFFFFF" : primary;
   return (
     <View
       pointerEvents="none"
       style={[
         styles.abs,
         styles.frame,
-        { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
-        style,
+        {
+          left: rect.left,
+          top: rect.top,
+          width: rect.width,
+          height: rect.height,
+          borderWidth: line,
+          borderColor: color,
+          borderRadius: FRAME_RADIUS / zoom,
+          shadowRadius: 2 / zoom,
+        },
+        dimmed && styles.dashed,
       ]}
-    >
-      {/* Een donkere rand eromheen, zodat het kader ook op een lichte foto te zien is. */}
-      <View style={[StyleSheet.absoluteFill, styles.frameShade]} />
-    </View>
+    />
   );
 }
+
+const FRAME_RADIUS = 6;
+/** Het "?"-label: een ronde badge. */
+const BADGE = 28;
 
 // --- Uitsneden (antwoord 3, A-invariant 12) ----------------------------------------------
 
@@ -1696,8 +1735,17 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(15, 23, 42, 0.82)",
   },
   dim: { opacity: 0.6 },
-  frame: { borderRadius: 8 },
-  frameShade: { borderRadius: 7, borderWidth: 1, borderColor: "rgba(0,0,0,0.45)", margin: -1 },
+  badgeText: { fontSize: 17, fontWeight: "700", lineHeight: 20, textAlign: "center", includeFontPadding: false },
+  badge: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(15, 23, 42, 0.82)",
+  },
+  frame: { shadowColor: "#000000", shadowOpacity: 0.5, shadowOffset: { width: 0, height: 0 } },
+  dashed: { borderStyle: "dashed" },
   column: {
     width: "100%",
     maxWidth: size.maxTextColumn,
