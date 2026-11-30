@@ -145,6 +145,8 @@ Besluit Wouter 2026-11-15: niemand gebruikt de oude webapp. Volgorde: eerst de o
 
 **App 2.0.2** (filmpjes, toevoegscherm, selectiebalk, Geld, filmproject) vrijgegeven in de App Store op 2026-11-27.
 
+**App 2.0.3** (foto-detail schermvullend, versielabel, teksten uit het Android-werk) vrijgegeven in de App Store op 2026-11-29. Main staat op 2.0.4.
+
 [WP37](./work-packages/WP37-filmpjes-in-albums.md) ✅ 2026-11-22: filmpjes in albums (hooguit 3 minuten), op de iPhone verkleind naar 1080p, opslag in Cloudflare R2, met poster, duur en plek op de kaart, ook in de webapp. Audit en red-team verwerkt. Gate op een iPhone 15 Pro tegen dev met echte R2: verkleinen, tonen, afspelen, geluid, kaart, doorgaan na een app-switch, eerste tik op Uploaden. Live met app 2.0.2. R2 op prod staat sinds 2026-11-25 (beide buckets, token `clubalmanac-prod`, env-vars, checks schoon), met backup van R2 (eerste run groen) en een budget alert van $10.
 
 [WP39](./work-packages/WP39-toevoegscherm.md) ✅ 2026-11-22: toevoegscherm voor foto's en filmpjes: raster met omslagen, keuze aanvullen en inkorten, albumkiezer met het laatst gekozen album, "Stoppen" met teller bij het ophalen uit iCloud, grijze uit-knoppen in de hele app. Drie gate-rondes op de iPhone. Live met app 2.0.2.
@@ -167,9 +169,9 @@ Besluit Wouter 2026-11-15: niemand gebruikt de oude webapp. Volgorde: eerst de o
 
 [WP42c](./work-packages/WP42-android.md) ✅ 2026-11-27: originelen insturen op Android. Een eigen uploader in Kotlin (WorkManager, zonder vaste melding) stuurt het origineel per deel op de achtergrond, ook na wegvegen, herstart en update; "Alleen via wifi" geldt. Trage verbinding wordt "Later opnieuw", openen zet een hangend deel meteen in gang. Buildnummer bij Info (ook iOS, volgende TestFlight). Build 7 (2.0.2) staat voor de testers; Samsung-batterijbeheer, traag netwerk en plaats op Android 11–14 melden zij. Android is daarmee gelijk met de iPhone-app.
 
-[WP46](./work-packages/WP46-foto-detail-schermvullend.md) ✅ 2026-11-27: foto-detail schermvullend op de telefoon: liggend meteen, rechtop na een tik, vegen blijft werken, Acties met één tik terug; filmpjes houden de gewone speler (besluit 7). iPad en webapp ongewijzigd. Gate op de iPhone (dev-build 98); in de iPhone-app met 2.0.3.
+[WP46](./work-packages/WP46-foto-detail-schermvullend.md) ✅ 2026-11-27: foto-detail schermvullend op de telefoon: liggend meteen, rechtop na een tik, vegen blijft werken, Acties met één tik terug; filmpjes houden de gewone speler (besluit 7). iPad en webapp ongewijzigd. Gate op de iPhone (dev-build 98); live met app 2.0.3.
 
-[WP47](./work-packages/WP47-versielabel.md) ✅ 2026-11-27: versielabel in Info: "Versie 2.0.3 (n)", met "dev" (tegen Convex dev) en "TestFlight" (StoreKit `AppTransaction`, alleen op een echt toestel zonder provisioning-bestand, geverifieerd en sandbox). Dev-builds tonen er een diagnose-regel onder. Gate op de iPhone (dev-build 100); in de iPhone-app met 2.0.3.
+[WP47](./work-packages/WP47-versielabel.md) ✅ 2026-11-27: versielabel in Info: "Versie 2.0.3 (n)", met "dev" (tegen Convex dev) en "TestFlight" (StoreKit `AppTransaction`, alleen op een echt toestel zonder provisioning-bestand, geverifieerd en sandbox). Dev-builds tonen er een diagnose-regel onder. Gate op de iPhone (dev-build 100); live met app 2.0.3.
 
 ## Fase 5: Lancering — hard cutover — open
 
