@@ -60,6 +60,7 @@ Op dev gaf `assignCluster` voor het grootste groepje van Blob bibliotheek `{ ass
 1. **`already` blijft één getal.**
    - De app heeft alleen het getal nodig, voor "al op x/y" en om het lid grijs te tonen.
    - Een splitsing zou de oprichter per lid laten zien op hoeveel foto's dat lid zelf "ik sta er niet op" zei. Die beslissing ziet hij nergens anders. Eén getal verraadt niets meer dan `assigned` van `assignCluster` nu al doet.
+   - Bewuste keuze (audit N5): bij een groepje van één foto kan de oprichter hiermee zonder bijwerking zien of een lid zelf over die foto besliste. Dat kon hij al via `assigned: 0` van `assignCluster`; WP54 lekt niets nieuws.
    - Het verschil, voor WP50: `already` telt twee soorten foto's. Op de ene staat het lid al op een ander gezicht. Op de andere besliste het lid zelf over de foto, "staat erop" of "staat er niet op". "Al op" klopt dus voor de eerste soort en is bij de tweede een benadering. Dat is bewust.
 2. **De gedeelde regel bestaat uit twee delen, en beide delen gebruiken de query en `assignCluster`.**
    - **De ronde:** welke foto's er meedoen, en per foto welk gezicht uit het groepje. Dat is het eerste open gezicht per foto uit `openFacesInCluster`, oudste eerst. `photoCount` is het aantal foto's in deze ronde.
