@@ -56,6 +56,30 @@ Alles als gebruiker `macserver`, in een terminal (SSH of Scherm delen). Eerst de
 
 **Lukt `container` niet** (gate-stap 2): Colima als terugval. `brew install colima docker`, `brew services start colima`, de image bouwen met `docker build`, en in de plist onder `EnvironmentVariables` `FACES_RUNTIME` = `docker` toevoegen.
 
+## Prod naast dev
+
+Dezelfde image en hetzelfde startscript, met een tweede instellingenbestand en een tweede LaunchAgent. De runs van dev en prod delen de lock van het startscript: loopt de ene, dan slaat de andere één keer over en probeert het 15 minuten later opnieuw. Voorwaarde: de backend van WP43, WP52, WP53 en WP54 staat op prod.
+
+1. Maak het geheim, zet het op prod en in het bestand op de host. Het geheim komt niet in beeld:
+   ```sh
+   cd ~/Code/clubalmanac-v2-release && S=$(openssl rand -hex 32) && (umask 077 && printf 'CONVEX_SITE_URL=https://deafening-shark-296.eu-west-1.convex.site\nFACES_SECRET=%s\n' "$S" > ~/.config/clubalmanac/faces-prod.env) && CONVEX_DEPLOYMENT=dev:glorious-pheasant-759 npx convex env set FACES_SECRET "$S" --prod; unset S
+   ```
+   Vanaf nu meldt MON1 op prod het als er 48 uur geen geslaagde run was.
+2. Eén run met de hand. Zolang de schakelaar overal uit staat, krijgt hij niets; hij toont alleen dat het geheim klopt:
+   ```sh
+   cd ~ && FACES_ENV_FILE=~/.config/clubalmanac/faces-prod.env ~/.local/bin/clubalmanac-faces.sh
+   ```
+   Verwacht: `run klaar (exitcode 0)`.
+3. De LaunchAgent voor prod:
+   ```sh
+   cd ~/Code/clubalmanac-v2-release && P=~/Library/LaunchAgents/com.clubalmanac.faces-prod.plist && sed -e 's/com\.clubalmanac\.faces</com.clubalmanac.faces-prod</' -e 's/clubalmanac-faces\.log/clubalmanac-faces-prod.log/g' services/faces/launchd/com.clubalmanac.faces.plist.example > $P && plutil -insert EnvironmentVariables.FACES_ENV_FILE -string $HOME/.config/clubalmanac/faces-prod.env $P && launchctl bootstrap gui/$(id -u) $P && launchctl print gui/$(id -u)/com.clubalmanac.faces-prod | grep -E 'state|last exit'
+   ```
+   De log staat in `~/Library/Logs/clubalmanac-faces-prod.log`.
+4. Toestemming voor de huidige leden van Blob bibliotheek (WP52, hierboven), met het id van de groep uit het dashboard van prod.
+5. De schakelaar aan in Blob bibliotheek: als oprichter in de app (2.0.4 of later) via het potlood naast de groepsnaam → Gezichtsherkenning. De volgende run doet een volledige ronde over de foto's van de groep (±1500 foto's, 15 tot 45 minuten, ±€0,20).
+
+**Stoppen op prod:** `launchctl bootout gui/$(id -u)/com.clubalmanac.faces-prod`, daarna `FACES_SECRET` van prod halen.
+
 ## Eerste deploy met de schakelaar per groep (besluit 20)
 
 Na die deploy staat gezichtsherkenning in elke groep uit. Op een deployment met bestaande gezichten (dev, en prod als daar al iets staat), direct na de deploy en vóór 04:15 UTC:
