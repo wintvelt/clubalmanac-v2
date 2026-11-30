@@ -849,11 +849,14 @@ export function MemberPicker({
   groupId,
   me,
   self,
+  clusterId,
   onChoose,
 }: {
   groupId: Id<"groups">;
   me: Id<"users">;
   self: boolean;
+  // Fix-cyclus 7: bij Gezichten indelen het groepje, voor "al op x/y".
+  clusterId?: string;
   onChoose: (target: Target) => void;
 }) {
   return (
@@ -864,26 +867,49 @@ export function MemberPicker({
         </View>
       )}
     >
-      <MemberPickerContent groupId={groupId} me={me} self={self} onChoose={onChoose} />
+      <MemberPickerContent groupId={groupId} me={me} self={self} clusterId={clusterId} onChoose={onChoose} />
     </QueryBoundary>
   );
 }
+
+type AlreadyInfo = { photoCount: number; already: Map<string, number> };
 
 function MemberPickerContent({
   groupId,
   me,
   self,
+  clusterId,
   onChoose,
 }: {
   groupId: Id<"groups">;
   me: Id<"users">;
   self: boolean;
+  clusterId?: string;
   onChoose: (target: Target) => void;
 }) {
   const members = useLiveQuery(api.groups.listMembers, { groupId });
   const consenting = useLiveQuery(api.faces.consentingMembers, { groupId });
-  if (members === undefined || consenting === undefined) return <LoadingState label="Leden laden…" />;
+  // Fix-cyclus 7 (WP54): op hoeveel foto's van het groepje elk lid al staat.
+  // Laadt dit nog (of lukt het niet), dan de lijst zonder de toevoeging.
+  const [info, setInfo] = useState<AlreadyInfo | null>(null);
+  const probe = clusterId ? (
+    <QueryBoundary fallback={() => null}>
+      <ClusterMembersProbe groupId={groupId} clusterId={clusterId} onReport={setInfo} />
+    </QueryBoundary>
+  ) : null;
+  if (members === undefined || consenting === undefined) {
+    return (
+      <>
+        {probe}
+        <LoadingState label="Leden laden…" />
+      </>
+    );
+  }
   const allowed = new Set(consenting.map((m) => m._id as string));
+  const alreadyOf = (userId: string) => {
+    const n = info?.already.get(userId) ?? 0;
+    return info && n > 0 ? { n, of: info.photoCount, all: n >= info.photoCount } : null;
+  };
   const rows = members
     .filter((m) => self || m.membership.userId !== me)
     .map((m) => {
@@ -894,9 +920,12 @@ function MemberPickerContent({
         name,
         label: isMe ? "Jij" : (name ?? "Naam onbekend"),
         isMe,
-        can: allowed.has(m.membership.userId),
+        consent: allowed.has(m.membership.userId),
+        already: allowed.has(m.membership.userId) ? alreadyOf(m.membership.userId) : null,
       };
     })
+    // Al op alle foto's van het groepje: niet te kiezen (er zou niets gebeuren).
+    .map((r) => ({ ...r, can: r.consent && !r.already?.all }))
     .sort(
       (a, b) =>
         Number(b.isMe) - Number(a.isMe) ||
@@ -906,6 +935,7 @@ function MemberPickerContent({
     );
   return (
     <ScrollView contentContainerStyle={[styles.column, styles.list]}>
+      {probe}
       {!rows.some((r) => r.can) && (
         <Text color="muted">{rows.length === 0 ? "Er is nog geen ander lid." : "Niemand te kiezen."}</Text>
       )}
@@ -915,6 +945,8 @@ function MemberPickerContent({
             key={r.userId}
             label={r.label}
             can={r.can}
+            consent={r.consent}
+            already={r.already}
             onPress={() => onChoose({ userId: r.userId, name: r.isMe ? null : r.name })}
           />
         ))}
@@ -923,12 +955,54 @@ function MemberPickerContent({
   );
 }
 
-function MemberPickRow({ label, can, onPress }: { label: string; can: boolean; onPress: () => void }) {
+/** Fix-cyclus 7 (WP54): de leden van het groepje met hoeveel foto's ze al hebben. */
+function ClusterMembersProbe({
+  groupId,
+  clusterId,
+  onReport,
+}: {
+  groupId: Id<"groups">;
+  clusterId: string;
+  onReport: (info: AlreadyInfo | null) => void;
+}) {
+  const data = useLiveQuery(api.faces.clusterMembers, { groupId, clusterId });
+  const info = useMemo<AlreadyInfo | null>(
+    () =>
+      data
+        ? { photoCount: data.photoCount, already: new Map(data.members.map((m) => [m.userId as string, m.already])) }
+        : null,
+    [data],
+  );
+  useEffect(() => onReport(info), [info, onReport]);
+  return null;
+}
+
+function MemberPickRow({
+  label,
+  can,
+  consent = can,
+  already = null,
+  onPress,
+}: {
+  label: string;
+  can: boolean;
+  consent?: boolean;
+  already?: { n: number; of: number; all: boolean } | null;
+  onPress: () => void;
+}) {
   const { colors } = useTheme();
+  const extra = already ? ` · al op ${already.n}/${already.of}` : "";
+  const a11y = !consent
+    ? `${label}, geen toestemming`
+    : already?.all
+      ? `${label}, al op alle foto's, niet te kiezen`
+      : already
+        ? `${label}, al op ${already.n} van ${already.of} foto's`
+        : label;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={can ? label : `${label}, geen toestemming`}
+      accessibilityLabel={a11y}
       accessibilityState={{ disabled: !can }}
       disabled={!can}
       onPress={onPress}
@@ -938,8 +1012,13 @@ function MemberPickRow({ label, can, onPress }: { label: string; can: boolean; o
       <View style={styles.pickText}>
         <Text variant="listRow" color={can ? "text" : "muted"}>
           {label}
+          {extra ? (
+            <Text variant="listRow" color="muted">
+              {extra}
+            </Text>
+          ) : null}
         </Text>
-        {!can && (
+        {!consent && (
           <Text variant="albumMeta" color="muted">
             geen toestemming
           </Text>
@@ -960,10 +1039,13 @@ export function MemberPickerSheet({
   self = true,
   title = "Wie is dit?",
   founderKey = false,
+  clusterId,
 }: {
   groupId: Id<"groups">;
   me: Id<"users">;
   visible: boolean;
+  // Fix-cyclus 7: bij Gezichten indelen het groepje ("al op x/y").
+  clusterId?: string;
   onChoose: (target: Target) => void;
   onClose: () => void;
   self?: boolean;
@@ -994,7 +1076,7 @@ export function MemberPickerSheet({
           </View>
           <View style={styles.headerButton} />
         </View>
-        {visible && <MemberPicker groupId={groupId} me={me} self={self} onChoose={onChoose} />}
+        {visible && <MemberPicker groupId={groupId} me={me} self={self} clusterId={clusterId} onChoose={onChoose} />}
       </SafeAreaView>
     </Modal>
   );

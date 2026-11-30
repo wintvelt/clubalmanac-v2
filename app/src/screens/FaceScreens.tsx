@@ -851,6 +851,7 @@ function Clusters({ groupId, me }: { groupId: Id<"groups">; me: Id<"users"> }) {
       <MemberPickerSheet
         groupId={groupId}
         me={me}
+        clusterId={choosing?.cluster.clusterId}
         visible={choosing !== null}
         onClose={() => setChoosing(null)}
         onChoose={(target) => {
