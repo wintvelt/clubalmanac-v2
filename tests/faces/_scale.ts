@@ -541,3 +541,52 @@ export async function afterBlobRound(t: T, world: ScaleWorld): Promise<SeededFac
   }
   return await seedFaces(t, world, { every: 1, only: (p) => p.groups.includes("A") });
 }
+
+/**
+ * Grote groepjes, zoals na een eerste ronde over Blob bibliotheek: op elke
+ * foto twee open gezichten met kenmerken, in groepjes van `size` foto's. Het
+ * ene groepje loopt in volgorde van de foto's, het andere springt (elke
+ * `n / size`-de foto), zodat de foto's van een groepje verspreid liggen.
+ * Geeft de sleutels met het aantal foto's per groepje.
+ */
+export async function seedBigClusters(t: T, world: ScaleWorld, size: number): Promise<Map<string, number>> {
+  const photos = world.photos.filter((p) => p.kind === "photo");
+  const groups = Math.ceil(photos.length / size);
+  const counts = new Map<string, number>();
+  const CHUNK = 250;
+  for (let start = 0; start < photos.length; start += CHUNK) {
+    const chunk = photos.slice(start, start + CHUNK).map((p, k) => ({ p, idx: start + k }));
+    const keys = await t.run(async (ctx) => {
+      const used: string[] = [];
+      for (const { p, idx } of chunk) {
+        const clusterKeys = [`groot-${Math.floor(idx / size)}`, `verspreid-${idx % groups}`];
+        for (const [j, cluster] of clusterKeys.entries()) {
+          const faceId = await ctx.db.insert("faces", {
+            photoId: p.photoId,
+            box: { x: 0.1 + 0.4 * j, y: 0.2, w: 0.2, h: 0.25 },
+            score: 0.9,
+            hasEmbedding: true,
+            cluster,
+            expiresAt: FIXED_NOW + 20 * DAY,
+            open: true,
+          });
+          await ctx.db.insert("faceEmbeddings", { faceId, embedding: vec(idx + j), open: true });
+          used.push(cluster);
+        }
+      }
+      return used;
+    });
+    for (const k of keys) counts.set(k, (counts.get(k) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/** De samenvattingen van een groep: per groepje het aantal foto's. */
+export async function summaryCounts(t: T, groupId: Id<"groups">): Promise<Map<string, number>> {
+  const rows = await t.run(async (ctx) =>
+    (await ctx.db.query("clusterSummaries").collect())
+      .filter((r) => r.groupId === groupId)
+      .map((r) => [r.cluster, r.photoCount] as [string, number]),
+  );
+  return new Map(rows);
+}
