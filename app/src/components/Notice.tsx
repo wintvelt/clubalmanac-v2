@@ -6,7 +6,8 @@ import { FadeIn } from "./Motion";
 import { Text } from "./Text";
 
 type Props = {
-  kind: "error" | "success";
+  // WP50: "info" voor een neutrale melding (geen fout, geen bevestiging).
+  kind: "error" | "success" | "info";
   // Vette kop: wat er gebeurde. Mag ontbreken als de melding één zin is.
   title?: string;
   // Wat je nu kunt doen.
@@ -22,7 +23,7 @@ type Props = {
 // niet midden in een woord breekt (design.md §10, bevinding 14).
 export function Notice({ kind, title, message, children }: Props) {
   const { colors } = useTheme();
-  const tint = kind === "error" ? colors.danger : colors.success;
+  const tint = kind === "error" ? colors.danger : kind === "info" ? colors.primary : colors.success;
   const stacked = useWindowDimensions().fontScale >= LARGE_TEXT_SCALE;
 
   useEffect(() => {
@@ -44,7 +45,7 @@ export function Notice({ kind, title, message, children }: Props) {
         { backgroundColor: colors.surface, borderColor: tint },
       ]}
     >
-      <Icon name={kind === "error" ? "alert" : "check"} size={size.noticeIcon} color={tint} />
+      <Icon name={kind === "error" ? "alert" : kind === "info" ? "info" : "check"} size={size.noticeIcon} color={tint} />
       <View style={stacked ? styles.bodyStacked : styles.body}>
         {title && <Text variant="bodyStrong">{title}</Text>}
         {message && <Text variant={title ? "meta" : "body"}>{message}</Text>}

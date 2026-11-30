@@ -45,6 +45,7 @@ import { WebPager } from "../components/WebPager";
 import { personPath } from "../lib/groupRoutes";
 import {
   FacePickOverlay,
+  PickInfo,
   facePickLayer,
   PeopleLine,
   PhotoFacesProbe,
@@ -52,7 +53,6 @@ import {
   useFacesFor,
   useImageSizes,
   usePickChrome,
-  type PickInsets,
 } from "./FaceParts";
 
 // WP17c kernvondst 5: het detail vanuit Mijn foto's. Swipen door je eigen
@@ -138,20 +138,19 @@ function DetailContent({
   const pick = faceActions.pick;
   const picking = pick !== null;
   const imageSizes = useImageSizes();
-  const [pickInsets, setPickInsets] = useState<PickInsets>({ top: 0, bottom: 0 });
   const pickOptions = usePickChrome(pick, {
     standHidesTabBar: stand.allowed && !stand.view.tabBar,
     black: stand.allowed && stand.view.black,
   });
-  // De kaders staan in de foto zelf (tussen de kiesbalken), zodat ze meezoomen.
+  // De kaders staan in de foto zelf, zodat ze meezoomen; het fotovak is dat van de stand.
   const pickPhotoLayer =
-    pick && menuPhoto && faces && me && page && pickInsets.top > 0
+    pick && menuPhoto && faces && me && page
       ? facePickLayer({
           pick,
           photo: menuPhoto,
           faces,
           me: me._id,
-          frame: { width: page.width, height: Math.max(0, page.height - pickInsets.top - pickInsets.bottom) },
+          frame: page,
           image: imageSizes.of(current),
         })
       : null;
@@ -202,7 +201,12 @@ function DetailContent({
   ) : (
     feedback && <ActionFeedback feedback={feedback} onClose={() => setFeedback(null)} />
   );
-  const infoNode = infoPhoto && (
+  // WP50 fix-cyclus 6: tijdens de bewerkstand staat Zonder smoeltje in het
+  // infoblok (zelfde plek, dus de foto verschuift niet).
+  const infoNode = pick && !(stand.allowed && stand.view.black) ? (
+    <PickInfo pick={pick} />
+  ) : (
+    infoPhoto && (
     <Animated.View
       style={swipe.infoStyle}
       pointerEvents={picking ? "none" : "auto"}
@@ -224,6 +228,7 @@ function DetailContent({
         }
       />
     </Animated.View>
+    )
   );
   const photos =
     page &&
@@ -280,7 +285,7 @@ function DetailContent({
             onTap={picking ? undefined : stand.onTap}
             onImageSize={imageSizes.report(item._id)}
             picking={picking}
-            inset={picking && item._id === current ? pickInsets : undefined}
+            pickTarget={picking && item._id === current}
             pickLayer={picking && item._id === current ? (pickPhotoLayer ?? undefined) : undefined}
             onFullscreenExit={stand.restoreStatusBar}
           />
@@ -288,7 +293,7 @@ function DetailContent({
       />
     ));
 
-  const pickLayer = pick ? <FacePickOverlay pick={pick} onInsets={setPickInsets} /> : null;
+  const pickLayer = pick ? <FacePickOverlay pick={pick} black={stand.allowed && stand.view.black} /> : null;
   const photoArea = photos && (
     <View style={styles.fill}>
       {photos}

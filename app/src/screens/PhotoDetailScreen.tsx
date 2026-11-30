@@ -60,6 +60,7 @@ import { useFaceBase } from "./FaceScreens";
 import { LoadError } from "./GroupParts";
 import {
   FacePickOverlay,
+  PickInfo,
   facePickLayer,
   PeopleLine,
   PhotoFacesProbe,
@@ -67,7 +68,6 @@ import {
   useFacesFor,
   useImageSizes,
   usePickChrome,
-  type PickInsets,
   type PickLayer,
 } from "./FaceParts";
 
@@ -186,20 +186,19 @@ function DetailContent({
   const pick = faceActions.pick;
   const picking = pick !== null;
   const imageSizes = useImageSizes();
-  const [pickInsets, setPickInsets] = useState<PickInsets>({ top: 0, bottom: 0 });
   const pickOptions = usePickChrome(pick, {
     standHidesTabBar: stand.allowed && !stand.view.tabBar,
     black: stand.allowed && stand.view.black,
   });
-  // De kaders staan in de foto zelf (tussen de kiesbalken), zodat ze meezoomen.
+  // De kaders staan in de foto zelf, zodat ze meezoomen; het fotovak is dat van de stand.
   const pickPhotoLayer =
-    pick && menuPhoto && faces && me && page && pickInsets.top > 0
+    pick && menuPhoto && faces && me && page
       ? facePickLayer({
           pick,
           photo: menuPhoto,
           faces,
           me: me._id,
-          frame: { width: page.width, height: Math.max(0, page.height - pickInsets.top - pickInsets.bottom) },
+          frame: page,
           image: imageSizes.of(current),
         })
       : null;
@@ -252,7 +251,12 @@ function DetailContent({
   ) : (
     feedback && <ActionFeedback feedback={feedback} onClose={() => setFeedback(null)} />
   );
-  const infoNode = infoEntry && (
+  // WP50 fix-cyclus 6: tijdens de bewerkstand staat Zonder smoeltje in het
+  // infoblok (zelfde plek, dus de foto verschuift niet).
+  const infoNode = pick && !(stand.allowed && stand.view.black) ? (
+    <PickInfo pick={pick} />
+  ) : (
+    infoEntry && (
     <Animated.View
       style={swipe.infoStyle}
       pointerEvents={picking ? "none" : "auto"}
@@ -275,6 +279,7 @@ function DetailContent({
         }
       />
     </Animated.View>
+    )
   );
   const photos =
     page &&
@@ -330,7 +335,7 @@ function DetailContent({
             onTap={picking ? undefined : stand.onTap}
             onImageSize={imageSizes.report(item.albumPhoto.photoId)}
             picking={picking}
-            inset={picking && item.albumPhoto.photoId === current ? pickInsets : undefined}
+            pickTarget={picking && item.albumPhoto.photoId === current}
             pickLayer={picking && item.albumPhoto.photoId === current ? (pickPhotoLayer ?? undefined) : undefined}
             onFullscreenExit={stand.restoreStatusBar}
           />
@@ -338,7 +343,7 @@ function DetailContent({
       />
     ));
 
-  const pickLayer = pick ? <FacePickOverlay pick={pick} onInsets={setPickInsets} /> : null;
+  const pickLayer = pick ? <FacePickOverlay pick={pick} black={stand.allowed && stand.view.black} /> : null;
   const photoArea = photos && (
     <View style={styles.fill}>
       {photos}
@@ -499,20 +504,19 @@ function PersonDetailContent({
   const pick = faceActions.pick;
   const picking = pick !== null;
   const imageSizes = useImageSizes();
-  const [pickInsets, setPickInsets] = useState<PickInsets>({ top: 0, bottom: 0 });
   const pickOptions = usePickChrome(pick, {
     standHidesTabBar: stand.allowed && !stand.view.tabBar,
     black: stand.allowed && stand.view.black,
   });
-  // De kaders staan in de foto zelf (tussen de kiesbalken), zodat ze meezoomen.
+  // De kaders staan in de foto zelf, zodat ze meezoomen; het fotovak is dat van de stand.
   const pickPhotoLayer =
-    pick && menuPhoto && faces && me && page && pickInsets.top > 0
+    pick && menuPhoto && faces && me && page
       ? facePickLayer({
           pick,
           photo: menuPhoto,
           faces,
           me: me._id,
-          frame: { width: page.width, height: Math.max(0, page.height - pickInsets.top - pickInsets.bottom) },
+          frame: page,
           image: imageSizes.of(current),
         })
       : null;
@@ -554,7 +558,12 @@ function PersonDetailContent({
   ) : (
     feedback && <ActionFeedback feedback={feedback} onClose={() => setFeedback(null)} />
   );
-  const infoNode = infoEntry && (
+  // WP50 fix-cyclus 6: tijdens de bewerkstand staat Zonder smoeltje in het
+  // infoblok (zelfde plek, dus de foto verschuift niet).
+  const infoNode = pick && !(stand.allowed && stand.view.black) ? (
+    <PickInfo pick={pick} />
+  ) : (
+    infoEntry && (
     <Animated.View
       style={swipe.infoStyle}
       pointerEvents={picking ? "none" : "auto"}
@@ -577,6 +586,7 @@ function PersonDetailContent({
         }
       />
     </Animated.View>
+    )
   );
   const photos =
     page &&
@@ -611,7 +621,7 @@ function PersonDetailContent({
             onTap={picking ? undefined : stand.onTap}
             onImageSize={imageSizes.report(item.photo._id)}
             picking={picking}
-            inset={picking && item.photo._id === current ? pickInsets : undefined}
+            pickTarget={picking && item.photo._id === current}
             pickLayer={picking && item.photo._id === current ? (pickPhotoLayer ?? undefined) : undefined}
             onFullscreenExit={stand.restoreStatusBar}
           />
@@ -619,7 +629,7 @@ function PersonDetailContent({
       />
     ));
 
-  const pickLayer = pick ? <FacePickOverlay pick={pick} onInsets={setPickInsets} /> : null;
+  const pickLayer = pick ? <FacePickOverlay pick={pick} black={stand.allowed && stand.view.black} /> : null;
   const photoArea = photos && (
     <View style={styles.fill}>
       {photos}
@@ -843,16 +853,16 @@ export function ZoomablePhoto(props: {
   onFullscreenExit?: () => void;
   // WP50: de maat van het geladen beeld (de kaders van de kiesstand).
   onImageSize?: (image: { width: number; height: number }) => void;
-  // WP50 fix-cyclus 3: de kiesstand. Geen zoom; met `inset` staat de foto
-  // tussen de kiesbalken, zodat geen kader onder een balk valt.
+  // WP50: de bewerkstand. De foto houdt maat en plaats van de normale stand
+  // (fix-cyclus 6); `pickTarget` is de foto in beeld, de rest is de buren.
   picking?: boolean;
-  inset?: { top: number; bottom: number };
+  pickTarget?: boolean;
   // WP50: de kaders in de foto (ze zoomen mee) en wat een enkele tik doet.
   pickLayer?: PickLayer;
 }) {
-  // WP50: tijdens de kiesstand vindt VoiceOver alleen de foto in beeld (die
-  // heeft `inset`); de buren in de lijst niet.
-  if (props.picking && !props.inset) {
+  // WP50: tijdens de bewerkstand vindt VoiceOver alleen de foto in beeld; de
+  // buren in de lijst niet.
+  if (props.picking && !props.pickTarget) {
     return (
       <View style={props.box} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
         <ZoomablePhoto {...props} picking={false} />
@@ -872,24 +882,17 @@ export function ZoomablePhoto(props: {
       />
     );
   }
-  const { inset } = props;
-  const image = (
+  return (
     <ZoomableImage
       photoId={props.photoId}
       photo={props.photo}
-      box={
-        inset
-          ? { width: props.box.width, height: Math.max(0, props.box.height - inset.top - inset.bottom) }
-          : props.box
-      }
+      box={props.box}
       onTap={props.onTap}
       onImageSize={props.onImageSize}
       picking={props.picking === true}
       pickLayer={props.pickLayer}
     />
   );
-  if (!inset) return image;
-  return <View style={[props.box, { paddingTop: inset.top }]}>{image}</View>;
 }
 
 // Knijpen en de zoom van een dubbeltik bestaan alleen op iOS (WP17a).

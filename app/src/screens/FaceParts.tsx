@@ -13,9 +13,6 @@ import {
   ScrollView,
   StyleSheet,
   View,
-  useWindowDimensions,
-  type GestureResponderEvent,
-  type LayoutChangeEvent,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import type { Id } from "../../../convex/_generated/dataModel";
@@ -595,7 +592,17 @@ const EDGES =
   Platform.OS === "android" ? (["top", "left", "right", "bottom"] as const) : (["left", "right", "bottom"] as const);
 
 /** De kop van een blad: Annuleren links, de titel in het midden, eventueel Opslaan rechts. */
-function SheetHeader({ title, onClose, right }: { title: string; onClose: () => void; right?: ReactNode }) {
+function SheetHeader({
+  title,
+  onClose,
+  right,
+  cancelTitle = "Annuleren",
+}: {
+  title: string;
+  onClose: () => void;
+  right?: ReactNode;
+  cancelTitle?: string;
+}) {
   const { colors } = useTheme();
   return (
     <View style={[styles.header, { borderBottomColor: colors.line }]}>
@@ -606,7 +613,7 @@ function SheetHeader({ title, onClose, right }: { title: string; onClose: () => 
         style={({ pressed }) => [styles.headerButton, pressed && styles.pressed]}
       >
         <Text variant="button" color="primary">
-          Annuleren
+          {cancelTitle}
         </Text>
       </Pressable>
       <View style={styles.headerTitle}>
@@ -1014,18 +1021,24 @@ export function usePickChrome(
   { standHidesTabBar, black }: { standHidesTabBar: boolean; black: boolean },
 ): NativeStackNavigationOptions {
   const picking = pick !== null;
-  const cancel = useRef(pick?.close);
-  cancel.current = pick?.close;
+  const close = useRef(pick?.close);
+  close.current = pick?.close;
   // Haalt de stand de tabbalk al weg, dan niet nog eens (één eigenaar per wissel).
+  // Het fotovak verandert er niet door: de normale stand rekent met de hoogte
+  // met de tabbalk op zijn plek (WP46).
   useHideTabBar(picking && !standHidesTabBar);
-  usePreventRemove(picking, () => cancel.current?.());
-  if (!picking) return {};
+  usePreventRemove(picking, () => close.current?.());
+  if (!pick) return {};
+  const mode = editMode(pick.role);
+  // Fix-cyclus 6: de bestaande kop, op de plek van de titel en Acties; in de
+  // schermvullende en liggende stand de kop over de foto (FacePickOverlay).
+  if (black) return { headerShown: false, gestureEnabled: false };
   return {
     headerBackVisible: false,
-    headerLeft: () => null,
-    headerRight: undefined,
     gestureEnabled: false,
-    ...(black ? { headerShown: false } : {}),
+    headerTitle: () => <PickTitle founder={mode.key} />,
+    headerLeft: mode.done ? () => null : () => <HeaderText title="Annuleren" onPress={() => close.current?.()} />,
+    headerRight: mode.done ? () => <HeaderText title="Klaar" onPress={() => close.current?.()} /> : () => null,
   };
 }
 
@@ -1044,39 +1057,45 @@ export function useImageSizes() {
   return { of: (photoId: string | undefined) => (photoId ? sizes[photoId] : undefined), report };
 }
 
-/** Hoeveel ruimte de balken boven en onder de foto innemen. */
-export type PickInsets = { top: number; bottom: number };
+/** Kopje in de kop: "Wie staat erop?" met de sleutel bij de oprichter. */
+function PickTitle({ founder, color, fill = false }: { founder: boolean; color?: string; fill?: boolean }) {
+  return (
+    <View
+      style={fill ? styles.pickTitle : styles.navTitleRow}
+      accessible
+      accessibilityRole="header"
+      accessibilityLabel="Wie staat erop?"
+    >
+      <Text variant="navTitle" numberOfLines={1} allowFontScaling={false} style={color ? { color } : undefined}>
+        Wie staat erop?
+      </Text>
+      {founder && <FounderKey />}
+    </View>
+  );
+}
+
+function HeaderText({ title, onPress, color }: { title: string; onPress: () => void; color?: string }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      hitSlop={space.s}
+      style={({ pressed }) => [styles.headerTextButton, pressed && styles.pressed]}
+    >
+      <Text variant="button" color="primary" style={color ? { color } : undefined} maxFontSizeMultiplier={1.3}>
+        {title}
+      </Text>
+    </Pressable>
+  );
+}
 
 /**
- * De balken van de bewerkstand (G2) op de foto in het detail. Bovenaan
- * "Wie staat erop?" met Klaar (oprichter, met de sleutel) of Annuleren (lid).
- * Onderaan Zonder smoeltje: chips met ✕ waar dat mag, en "+ Lid" of "+ Ik",
- * en de melding. De foto staat ertussen; de kaders staan in de foto zelf
- * (`facePickLayer`), zodat ze meezoomen.
+ * Zonder smoeltje (G3): de chips met ✕ waar dat mag, "+ Lid" of "+ Ik", en
+ * de melding van de bewerkstand. In de normale stand in het infoblok (zelfde
+ * plek en maat, dus de foto verschuift niet); schermvullend en liggend in een
+ * klein blad achter een zwevende knop.
  */
-export function FacePickOverlay({ pick, onInsets }: { pick: FacePick; onInsets: (insets: PickInsets) => void }) {
-  const [bars, setBars] = useState<PickInsets>({ top: 0, bottom: 0 });
-  const measure = (key: "top" | "bottom") => (e: LayoutChangeEvent) => {
-    const h = Math.ceil(e.nativeEvent.layout.height);
-    setBars((before) => (before[key] === h ? before : { ...before, [key]: h }));
-  };
-  // Fix-cyclus 5: de ruimte voor de foto staat vast zolang de stand open is
-  // (alleen na draaien opnieuw). Wisselt de onderste balk van hoogte (een
-  // melding, bezig, een chip erbij), dan verandert de maat van de foto niet,
-  // en blijft de zoom heel: een andere maat tijdens het zoomen brak de
-  // weergave (verschoven, niet meer te pannen).
-  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
-  const fixed = useRef<{ key: string; insets: PickInsets } | null>(null);
-  useEffect(() => {
-    const key = `${windowWidth}x${windowHeight}`;
-    if (bars.top === 0 || bars.bottom === 0 || fixed.current?.key === key) return;
-    fixed.current = { key, insets: bars };
-    onInsets(bars);
-  }, [bars, onInsets, windowWidth, windowHeight]);
-  // Bij het sluiten weer de hele pagina voor de foto.
-  useEffect(() => () => onInsets({ top: 0, bottom: 0 }), [onInsets]);
-
-  const mode = editMode(pick.role);
+export function PickInfo({ pick, onDark = false }: { pick: FacePick; onDark?: boolean }) {
   const row =
     pick.role === "founder" && !pick.group
       ? null
@@ -1087,89 +1106,139 @@ export function FacePickOverlay({ pick, onInsets }: { pick: FacePick; onInsets: 
           faces: pick.faces.faces,
           members: pick.group?.members.map((m) => m._id) ?? [],
         });
-
-  const textButton = (title: string, onPress: () => void) => (
-    <Pressable
-      accessibilityRole="button"
-      onPress={onPress}
-      hitSlop={space.s}
-      style={({ pressed }) => [styles.pickCancel, pressed && styles.pressed]}
-    >
-      <Text variant="button" style={styles.onBar}>
-        {title}
-      </Text>
-    </Pressable>
-  );
-
+  const text = onDark ? styles.onBar : undefined;
   return (
-    <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-      <View onLayout={measure("top")} style={[styles.pickBar, styles.pickTop]}>
-        {mode.done ? <View style={styles.pickCancel} /> : textButton("Annuleren", pick.close)}
-        <View style={styles.pickTitle}>
-          <Text variant="bodyStrong" accessibilityRole="header" style={[styles.onBar, styles.centerText]}>
-            Wie staat erop?
-          </Text>
-          {mode.key && <FounderKey />}
-        </View>
-        {mode.done ? textButton("Klaar", pick.close) : <View style={styles.pickCancel} />}
-      </View>
-      {/* De melding boven de onderste balk, over de foto: de balk verandert er niet door. */}
+    <View style={styles.pickInfo}>
       {pick.notice && (
-        <View
-          pointerEvents="box-none"
-          style={[styles.pickNotice, { bottom: (fixed.current?.insets.bottom ?? bars.bottom) + space.s }]}
-        >
-          <Notice kind={pick.notice.kind} title={pick.notice.title} message={pick.notice.message}>
-            {pick.notice.link && <SmallButton title={pick.notice.link.title} onPress={pick.notice.link.onPress} />}
-          </Notice>
-        </View>
+        <Notice kind={pick.notice.kind} title={pick.notice.title} message={pick.notice.message}>
+          {pick.notice.link && <SmallButton title={pick.notice.link.title} onPress={pick.notice.link.onPress} />}
+        </Notice>
       )}
-      <View onLayout={measure("bottom")} style={[styles.pickBar, styles.pickBottom]}>
-        <View style={styles.noFaceHead}>
-          <Text variant="fieldLabel" style={styles.onBar} accessibilityRole="header">
-            Zonder smoeltje
-          </Text>
-          {pick.busy && (
-            <View style={styles.noFaceHead} accessibilityLiveRegion="polite" accessibilityLabel="Bezig">
-              <ActivityIndicator color="#FFFFFF" size="small" />
-              <Text variant="albumMeta" style={styles.onBar}>
-                Bezig…
-              </Text>
-            </View>
-          )}
-        </View>
-        {row ? (
-          <View style={styles.chips}>
-            {row.chips.map((c) => (
-              <View key={c.userId} style={styles.chip}>
-                <Text
-                  variant="albumMeta"
-                  style={styles.onBar}
-                  accessibilityLabel={noFaceText(c.userId === pick.me ? null : c.label)}
-                >
-                  {c.label}
-                </Text>
-                {c.remove && <RemoveButton label={c.label} onPress={() => pick.remove(c.userId)} onPhoto />}
-              </View>
-            ))}
-            {row.add && (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={row.add === "+ Ik" ? noFaceText(null) : "Lid toevoegen zonder smoeltje"}
-                onPress={pick.add}
-                style={({ pressed }) => [styles.chip, styles.addChip, pressed && styles.pressed]}
-              >
-                <Text variant="albumMeta" style={[styles.onBar, styles.bold]}>
-                  {row.add}
-                </Text>
-              </Pressable>
-            )}
+      <View style={styles.noFaceHead}>
+        <Text variant="fieldLabel" style={text} accessibilityRole="header">
+          Zonder smoeltje
+        </Text>
+        {pick.busy && (
+          <View style={styles.noFaceHead} accessibilityLiveRegion="polite" accessibilityLabel="Bezig">
+            <ActivityIndicator size="small" />
+            <Text variant="albumMeta" color="muted" style={text}>
+              Bezig…
+            </Text>
           </View>
-        ) : (
-          <ActivityIndicator color="#FFFFFF" />
         )}
       </View>
+      {row ? (
+        <View style={styles.chips}>
+          {row.chips.map((c) => (
+            <View key={c.userId} style={[styles.chip, onDark ? styles.chipDark : styles.chipLight]}>
+              <Text
+                variant="albumMeta"
+                style={text}
+                accessibilityLabel={noFaceText(c.userId === pick.me ? null : c.label)}
+              >
+                {c.label}
+              </Text>
+              {c.remove && <RemoveButton label={c.label} onPress={() => pick.remove(c.userId)} onPhoto={onDark} />}
+            </View>
+          ))}
+          {row.add && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={row.add === "+ Ik" ? noFaceText(null) : "Lid toevoegen zonder smoeltje"}
+              onPress={pick.add}
+              style={({ pressed }) => [
+                styles.chip,
+                styles.addChip,
+                onDark ? styles.addChipDark : styles.addChipLight,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text variant="albumMeta" color="primary" style={[styles.bold, text]}>
+                {row.add}
+              </Text>
+            </Pressable>
+          )}
+          {row.chips.length === 0 && !row.add && (
+            <Text variant="albumMeta" color="muted" style={text}>
+              Niemand
+            </Text>
+          )}
+        </View>
+      ) : (
+        <ActivityIndicator />
+      )}
     </View>
+  );
+}
+
+/**
+ * Wat de bewerkstand op de foto legt in de schermvullende en liggende stand
+ * (WP46), waar geen gewone kop of infoblok is: bovenaan de kop over de foto
+ * (zoals de kop van die stand), onderaan een kleine knop "Zonder smoeltje"
+ * die een blad opent. Het fotovak blijft dat van de stand. In de normale
+ * stand niets: daar staan kop en Zonder smoeltje in de kop en het infoblok.
+ */
+export function FacePickOverlay({ pick, black }: { pick: FacePick; black: boolean }) {
+  const [open, setOpen] = useState(false);
+  if (!black) return null;
+  const mode = editMode(pick.role);
+  return (
+    <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+      <View style={styles.overlayHead}>
+        <View style={styles.overlaySide}>
+          {!mode.done && <HeaderText title="Annuleren" onPress={pick.close} color="#FFFFFF" />}
+        </View>
+        <PickTitle founder={mode.key} color="#FFFFFF" fill />
+        <View style={[styles.overlaySide, styles.overlaySideRight]}>
+          {mode.done && <HeaderText title="Klaar" onPress={pick.close} color="#FFFFFF" />}
+        </View>
+      </View>
+      <View pointerEvents="box-none" style={styles.overlayFoot}>
+        {pick.notice && !open && (
+          <View style={styles.overlayNotice}>
+            <Notice kind={pick.notice.kind} title={pick.notice.title} message={pick.notice.message} />
+          </View>
+        )}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Zonder smoeltje"
+          onPress={() => setOpen(true)}
+          style={({ pressed }) => [
+            styles.chip,
+            styles.addChip,
+            styles.addChipDark,
+            styles.overlayChip,
+            pressed && styles.pressed,
+          ]}
+        >
+          <Text variant="albumMeta" style={[styles.onBar, styles.bold]}>
+            Zonder smoeltje
+          </Text>
+        </Pressable>
+      </View>
+      <NoFaceRowSheet pick={pick} visible={open} onClose={() => setOpen(false)} />
+    </View>
+  );
+}
+
+/** Schermvullend en liggend: Zonder smoeltje in een klein blad. */
+function NoFaceRowSheet({ pick, visible, onClose }: { pick: FacePick; visible: boolean; onClose: () => void }) {
+  const { colors } = useTheme();
+  return (
+    <Modal
+      visible={visible}
+      animationType="slide"
+      presentationStyle="pageSheet"
+      onRequestClose={onClose}
+      supportedOrientations={["portrait", "landscape"]}
+    >
+      <SafeAreaView edges={EDGES} style={[styles.fill, { backgroundColor: colors.bg }]}>
+        <SheetHeader title="Zonder smoeltje" onClose={onClose} cancelTitle="Sluiten" />
+        <ScrollView contentContainerStyle={[styles.column, styles.list]}>
+          <PickInfo pick={pick} />
+        </ScrollView>
+      </SafeAreaView>
+    </Modal>
   );
 }
 
@@ -1418,21 +1487,31 @@ const styles = StyleSheet.create({
   },
   headerButton: { minWidth: 96, minHeight: size.touchMin, justifyContent: "center" },
   headerTitle: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.xs },
-  pickBar: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    gap: space.s,
-    paddingHorizontal: size.screenMargin,
-    paddingVertical: space.s,
-    backgroundColor: "rgba(15, 23, 42, 0.86)",
-  },
-  pickTop: { top: 0, flexDirection: "row", alignItems: "center", minHeight: size.touchMin + space.s * 2 },
-  pickBottom: { bottom: 0, paddingBottom: space.m },
-  pickCancel: { minHeight: size.touchMin, justifyContent: "center" },
   pickTitle: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.xs },
   onBar: { color: "#FFFFFF" },
-  pickNotice: { position: "absolute", left: size.screenMargin, right: size.screenMargin },
+  navTitleRow: { flexDirection: "row", alignItems: "center", gap: space.xs },
+  pickInfo: { gap: space.s, paddingHorizontal: size.screenMargin, paddingVertical: space.m },
+  chipLight: { backgroundColor: "rgba(127,127,127,0.16)" },
+  chipDark: { backgroundColor: "rgba(255,255,255,0.14)" },
+  addChipLight: { borderColor: "rgba(3,105,161,0.6)" },
+  addChipDark: { borderColor: "rgba(255,255,255,0.6)" },
+  headerTextButton: { minHeight: size.touchMin, justifyContent: "center", paddingHorizontal: space.xs },
+  overlayHead: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    minHeight: size.touchMin + space.s * 2,
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: space.s,
+    backgroundColor: "rgba(15, 23, 42, 0.62)",
+  },
+  overlaySide: { minWidth: 96 },
+  overlaySideRight: { alignItems: "flex-end" },
+  overlayFoot: { position: "absolute", left: 0, right: 0, bottom: space.m, alignItems: "center", gap: space.s },
+  overlayNotice: { alignSelf: "stretch", paddingHorizontal: size.screenMargin },
+  overlayChip: { backgroundColor: "rgba(15, 23, 42, 0.72)" },
   noFaceHead: { flexDirection: "row", alignItems: "center", gap: space.s },
   bold: { fontWeight: "700" },
   headerRight: { alignItems: "flex-end" },
@@ -1471,8 +1550,6 @@ const styles = StyleSheet.create({
   dim: { opacity: 0.6 },
   frame: { borderRadius: 8 },
   frameShade: { borderRadius: 7, borderWidth: 1, borderColor: "rgba(0,0,0,0.45)", margin: -1 },
-  bottom: { flexGrow: 0, flexShrink: 0, maxHeight: "40%" },
-  bottomContent: { gap: space.m, paddingVertical: space.l },
   column: {
     width: "100%",
     maxWidth: size.maxTextColumn,

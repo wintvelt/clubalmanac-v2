@@ -1,4 +1,5 @@
 import { useMutation } from "convex/react";
+import { ConvexError } from "convex/values";
 import type { FunctionReturnType } from "convex/server";
 import { router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
 import { memo, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react";
@@ -40,7 +41,7 @@ import { ActionsButton } from "./PhotoMenu";
 // met NotOnWebScreen, en Profiel en Bewerk groep tonen de rij en de schakelaar
 // daar niet.
 
-type Status = { kind: "error" | "success"; title: string; message?: string } | null;
+type Status = { kind: "error" | "success" | "info"; title: string; message?: string } | null;
 
 function confirm(title: string, message: string, verb: string): Promise<boolean> {
   return new Promise((resolve) => {
@@ -759,6 +760,8 @@ function Clusters({ groupId, me }: { groupId: Id<"groups">; me: Id<"users"> }) {
     try {
       out = await work();
     } catch (error) {
+      if (__DEV__)
+        console.log("[WP50] " + action + " geweigerd", error instanceof ConvexError ? error.data : "geen code");
       const r = faceRefusal(error, { action, by: "founder", withFace: false, name });
       out = { status: { kind: "error", title: r.title, message: r.message }, outcome: null };
     }
@@ -786,9 +789,20 @@ function Clusters({ groupId, me }: { groupId: Id<"groups">; me: Id<"users"> }) {
           clusterId: entry.cluster.clusterId,
           userId: target.userId,
         });
-        // 0 kan veel betekenen (de schakelaar ging net uit, het groepje is weg, het
-        // lid besliste al): geen reden noemen die misschien niet klopt.
-        if (assigned === 0) return { status: { kind: "error", title: "Er is niets veranderd" }, outcome: null };
+        if (__DEV__) console.log("[WP50] assignCluster", { photos, assigned });
+        // 0 is geen fout (fix-cyclus 6): de backend sloeg elke foto over, omdat
+        // het lid er zelf al over besliste of al op een ander gezicht staat (of
+        // het groepje net weg is). Een neutrale melding; de kaart blijft bruikbaar.
+        if (assigned === 0) {
+          return {
+            status: {
+              kind: "info",
+              title: `Niets toegewezen aan ${to}`,
+              message: `Bij deze foto's besliste ${isMe ? "je" : "het lid"} zelf al, of ${isMe ? "sta je" : "staat het lid"} er al op.`,
+            },
+            outcome: null,
+          };
+        }
         return {
           status: {
             kind: "success",
@@ -820,7 +834,7 @@ function Clusters({ groupId, me }: { groupId: Id<"groups">; me: Id<"users"> }) {
       async () => {
         const { marked } = await markNotMember({ groupId, clusterId: entry.cluster.clusterId });
         return marked === 0
-          ? { status: { kind: "error", title: "Er is niets veranderd" }, outcome: null }
+          ? { status: { kind: "info", title: "Er is niets veranderd" }, outcome: null }
           : { status: { kind: "success", title: "Gemarkeerd als geen lid" }, outcome: "Geen lid" };
       },
       null,
