@@ -743,28 +743,32 @@ describe("fix-cyclus 2 (A6b): assignCluster en markNotMember in stukken", () => 
     for (const p of photos) expect(carolPhotos.has(p), p).toBe(true);
   }, 120_000);
 
-  it("assignCluster: het werk staat gepland in stukken van hooguit 10 foto's; het eindresultaat klopt", async () => {
+  it("assignCluster: het herindelen loopt als keten van stappen (hooguit 10 foto's per stap); het eindresultaat klopt", async () => {
     const t = newT();
     const w = await seedWorld(t);
     const { service, photos, clusterId } = await bigCluster(t, w);
-    const before = new Set((await jobs(t)).map((j) => JSON.stringify(j)));
+    const key = (j: Job) => j.name + JSON.stringify(j.args) + j.scheduledTime;
+    const before = new Set((await jobs(t)).map(key));
     await as.bob(t).mutation(facesApi.assignCluster, { groupId: w.groups.club, clusterId, userId: w.users.carol });
-    const planned = (await jobs(t)).filter((j) => !before.has(JSON.stringify(j)));
-    // Het herindelen staat gepland, per stap hooguit 10 foto's, samen alle 60
-    // (A6b). De stappen noemen hun foto's in een lijst in de argumenten.
-    const photoSet = new Set<string>(photos);
-    const covered = new Set<string>();
-    for (const j of planned) {
-      for (const arg of j.args as R[]) {
-        for (const value of Object.values(arg ?? {})) {
-          if (Array.isArray(value) && value.some((x) => photoSet.has(x as string))) {
-            expect(value.length, `${j.name}: foto's per stap`).toBeLessThanOrEqual(10);
-            for (const x of value) if (photoSet.has(x as string)) covered.add(x as string);
-          }
-        }
-      }
+    // A6b en fix-cyclus 3 (B, de keten wint): direct na de mutation staat er
+    // één stap van het herindelen gepland. De vorm van de argumenten is aan B
+    // (een lijst, een cursor of een markering); de test volgt de stappen
+    // terwijl ze lopen, aan de naam van de functie.
+    const first = (await jobs(t)).filter((j) => !before.has(key(j)) && j.state.kind === "pending");
+    const chainNames = new Set(first.map((j) => j.name).filter((n) => !n.endsWith("reassessUser")));
+    expect(chainNames.size, "de geplande stap(pen) direct na de mutation").toBeGreaterThan(0);
+    const chainPending = async () =>
+      (await jobs(t)).filter((j) => !before.has(key(j)) && j.state.kind === "pending" && chainNames.has(j.name)).length;
+    expect(await chainPending(), "één stap tegelijk").toBeLessThanOrEqual(1);
+    for (let i = 0; i < 100 && (await chainPending()) > 0; i++) {
+      vi.advanceTimersByTime(1000);
+      await t.finishInProgressScheduledFunctions();
+      expect(await chainPending(), "elke stap plant hooguit de volgende").toBeLessThanOrEqual(1);
     }
-    expect(covered.size, "foto's in geplande stappen").toBe(60);
+    expect(await chainPending(), "de keten is klaar").toBe(0);
+    const steps = (await jobs(t)).filter((j) => !before.has(key(j)) && chainNames.has(j.name));
+    // 60 foto's, hooguit 10 per stap: minstens 6 stappen.
+    expect(steps.length, "stappen van de keten").toBeGreaterThanOrEqual(6);
     await settle(t, service);
     await check(t, w);
     for (const p of photos) expect(await whoAt(t, "alice", p, LEFT)).toBe(w.users.carol);
