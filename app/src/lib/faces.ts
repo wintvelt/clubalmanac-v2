@@ -360,7 +360,7 @@ export function faceRefusal(
       }
       return out(
         "Dit gezicht hoort al bij iemand anders",
-        "Kies een ander gezicht, of tik op “Ik sta erop, maar niet in beeld”.",
+        "Kies een ander gezicht, of tik op “Ik sta erop, maar zonder smoeltje”.",
       );
     case "CONSENT_WIPING":
       return out("Je gegevens worden nog gewist", "Probeer het over een paar minuten opnieuw.");

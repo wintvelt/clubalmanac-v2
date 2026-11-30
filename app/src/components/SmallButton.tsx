@@ -1,5 +1,5 @@
 import type { Ref } from "react";
-import { StyleSheet, type HostInstance } from "react-native";
+import { ActivityIndicator, StyleSheet, type HostInstance } from "react-native";
 import { border, radius, size, space, useTheme } from "../theme";
 import { Icon, type IconName } from "./Icon";
 import { AnimatedPressable, usePressMotion } from "./Motion";
@@ -15,11 +15,23 @@ type Props = {
   accessibilityLabel?: string;
   // WP40: voor de focus van VoiceOver (terug op "Selecteer" na Annuleren).
   ref?: Ref<HostInstance>;
+  // WP50 (design.md §6 "Bezig na een tik"): een spinner met deze tekst, en niet te tikken.
+  busyTitle?: string;
 };
 
 // Kleine knop, bv. "Bewerk album". Staat op een eigen regel, nooit naast
 // lange tekst (design.md §3).
-export function SmallButton({ title, onPress, icon, disabled = false, tone = "primary", accessibilityLabel, ref }: Props) {
+export function SmallButton({
+  title,
+  onPress,
+  icon,
+  disabled = false,
+  tone = "primary",
+  accessibilityLabel,
+  ref,
+  busyTitle,
+}: Props) {
+  const busy = busyTitle !== undefined;
   const { colors } = useTheme();
   const tint = tone === "danger" ? colors.danger : colors.primary;
   // WP33 invariant 6: krimpt bij indrukken; uit krimpt hij niet (B4).
@@ -28,17 +40,17 @@ export function SmallButton({ title, onPress, icon, disabled = false, tone = "pr
     <AnimatedPressable
       ref={ref}
       accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
-      accessibilityState={{ disabled }}
-      disabled={disabled}
+      accessibilityLabel={busy ? busyTitle : accessibilityLabel}
+      accessibilityState={{ disabled: disabled || busy, busy }}
+      disabled={disabled || busy}
       onPress={press.withRelease(onPress)}
       onPressIn={press.onPressIn}
       onPressOut={press.onPressOut}
       style={[styles.button, { borderColor: tint }, press.dim && styles.pressed, disabled && styles.disabled, press.style]}
     >
-      {icon && <Icon name={icon} size={18} color={tint} />}
+      {busy ? <ActivityIndicator size="small" color={tint} /> : icon && <Icon name={icon} size={18} color={tint} />}
       <Text variant="smallButton" color={tone === "danger" ? "danger" : "primary"}>
-        {title}
+        {busy ? busyTitle : title}
       </Text>
     </AnimatedPressable>
   );
