@@ -292,3 +292,19 @@ De oude app had geen gezichtsherkenning, geen personen en geen tags (gezocht in 
 - Aanzetten zonder voorbeelden: wat ziet het lid, en is dat duidelijk?
 - Toestemming uit en meteen weer aan: de melding, en daarna lukt het.
 - Uitzetten van de schakelaar in de groep terwijl een ander lid de stap "Dit ben ik…" open heeft.
+
+## Besluiten na de gate (Wouter, 2026-11-30)
+
+Uit de gate met dev-builds 104–106. Mockup: [`WP50-mockup-koppelen.html`](./WP50-mockup-koppelen.html) (namen verzonnen).
+
+- **G1. Groepjes snel laden (WP53).** Gezichten indelen gebruikt `faces.clusterSummaries({ groupId, paginationOpts })` (gepagineerd, grootste eerst, per groepje `photoCount` en hooguit 3 `samples`) en de rij in Leden `faces.clusterCount({ groupId })` (`{ count, more }`, toon "99+"). `assignCluster`/`markNotMember` laten de kaart meteen verdwijnen; het herindelen loopt op de achtergrond. De oude `faces.clusters` gebruikt de app niet meer.
+- **G2. Eén bewerkstand "Wie staat erop?" in plaats van losse menu-items.**
+  - Op de foto zelf (geen blad met een kopie), kaders met labels: een naam met ✕ bij een gezicht met een lid, "?" bij een vrij gezicht. Zoomen kan (iOS), de kaders zoomen mee. Andere bediening op de pagina is weg zolang de stand open is.
+  - Onder de foto de rij **Zonder smoeltje**: leden die erop staan zonder kader, als chips met ✕, en een knop om toe te voegen.
+  - **Oprichter** (Acties → "Wie staat erop… 🔑"): tik op een kader (vrij of met naam) → de lijst **Wie is dit?** met de uitsnede erboven; bovenaan, als er al iemand op dat gezicht staat, die persoon met ✕ (weghalen), daaronder de rest (kiezen = vervangen/toewijzen). Leden die al op de foto staan "al op deze foto", zonder toestemming grijs. **+ Lid** bij Zonder smoeltje: meerkeuze met vinkjes en **Opslaan**. Na elke keuze terug naar de foto met kaders; **Klaar** rechtsboven sluit.
+  - **Gewoon lid** (Acties → "Dit ben ik…"): dezelfde stand, labels van anderen zichtbaar maar alleen te wijzigen volgens de backendregels; een tik op een vrij kader maakt het "Jij", ✕ bij "Jij" haalt het weg, **+ Ik** bij Zonder smoeltje. **Geen Klaar**: één handeling voert uit en sluit de stand. "Ik sta hier niet op" als los menu-item vervalt (✕ in de stand).
+  - Labels alleen in de bewerkstand; onder een gewone foto blijft "Op deze foto".
+- **G3. Tekst:** "Ik sta erop, maar zonder smoeltje" / "<naam> staat erop, maar zonder smoeltje" (zonder-smoeltje = op de foto, maar zonder kader, bv. van achteren).
+- **G4. Bezig-toestand** per kaart bij toewijzen en "Geen lid" (design §6), andere kaarten bruikbaar.
+- **G5. Zoomen op Android** komt later, in een aparte Android-ronde.
+- **Open:** of een gewoon lid een automatisch toegewezen gezicht van een ander mag overnemen (wijzigt WP43 besluit 18; dan een eigen backend-WP). Tot dat besluit volgt de app de huidige backend: zo'n gezicht is voor een lid niet te kiezen.

@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WP50 koppelen</title>
+<style>
+  :root{--bg:#020617;--surface:#0F172A;--text:#E2E8F0;--muted:#94A3B8;--line:#1E293B;--primary:#7DD3FC;--cta:#FB923C;--onCta:#1C0A02;--key:#FACC15;--danger:#F87171}
+  *{box-sizing:border-box}
+  body{margin:0;background:#000;color:var(--text);font:16px -apple-system,"SF Pro Text",system-ui,sans-serif;padding:16px}
+  .row{display:flex;flex-wrap:wrap;gap:22px;justify-content:center}
+  .cap{font-weight:700;color:var(--muted);font-size:14px;margin:0 0 6px 4px}
+  .phone{width:290px;height:600px;border-radius:38px;background:#000;border:6px solid #1f2937;overflow:hidden;position:relative;display:flex;flex-direction:column}
+  .status{height:34px;display:flex;justify-content:space-between;padding:10px 22px 0;font-size:12px;font-weight:600}
+  .top{display:flex;justify-content:space-between;align-items:center;padding:6px 12px;min-height:44px}
+  .top .t{font-weight:600;font-size:15px}
+  .lnk{color:var(--primary);font-size:15px}
+  .done{background:var(--cta);color:var(--onCta);font-weight:700;border-radius:16px;padding:6px 14px;font-size:15px}
+  .photo{position:relative;height:250px;background:linear-gradient(160deg,#5b7fa6 0%,#9fb7c9 45%,#7a6a52 46%,#4e4434 100%)}
+  .face{position:absolute;width:30px;height:38px;border-radius:50% 50% 46% 46%;background:radial-gradient(circle at 50% 40%,#e3b896,#a8754f)}
+  .back{position:absolute;width:30px;height:38px;border-radius:50% 50% 46% 46%;background:radial-gradient(circle at 50% 40%,#5a4636,#3b2e24)}
+  .box{position:absolute;border:2px solid #fff;border-radius:8px}
+  .box.free{border:2px dashed #fff}
+  .box.sel{border:3px solid var(--primary)}
+  .lab{position:absolute;transform:translate(-50%,0);background:#0F172Aee;color:#fff;font-size:12px;font-weight:600;border-radius:12px;padding:3px 4px 3px 9px;white-space:nowrap;display:flex;align-items:center;gap:4px}
+  .lab .x{width:18px;height:18px;border-radius:50%;background:#334155;display:grid;place-items:center;font-size:11px}
+  .lab.q{padding:3px 9px;background:#0F172Aaa}
+  .lab.me{background:#0369A1ee}
+  .chips{padding:12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .chips .h{width:100%;color:var(--muted);font-size:13px}
+  .chip{background:var(--surface);border:1px solid #334155;border-radius:16px;padding:6px 6px 6px 12px;font-size:14px;display:flex;align-items:center;gap:6px}
+  .chip .x{width:20px;height:20px;border-radius:50%;background:#334155;display:grid;place-items:center;font-size:11px}
+  .chip.add{border:2px dashed var(--primary);color:var(--primary);padding:6px 12px}
+  .dim{position:absolute;inset:0;background:#0009}
+  .sheet{position:absolute;left:0;right:0;bottom:0;background:var(--surface);border-radius:18px 18px 0 0;padding:10px 12px 18px}
+  .grab{width:36px;height:5px;border-radius:3px;background:#475569;margin:0 auto 10px}
+  .sh{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+  .sh .t{font-weight:700}
+  .crop{width:44px;height:44px;border-radius:50%;background:radial-gradient(circle at 50% 42%,#e0b593 0 34%,#3b4a5c 36%);margin:0 auto 10px;border:2px solid var(--primary)}
+  .li{display:flex;align-items:center;gap:10px;padding:10px 4px;border-bottom:1px solid var(--line);font-size:15px}
+  .li:last-child{border-bottom:0}
+  .av{width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#A3E635,#0EA5E9 76%);color:#0F172A;font-size:11px;font-weight:700;display:grid;place-items:center;flex:none}
+  .li .r{margin-left:auto;color:var(--muted);font-size:13px}
+  .li.off{opacity:.45}
+  .chk{margin-left:auto;width:22px;height:22px;border-radius:50%;border:2px solid #475569}
+  .chk.on{background:var(--primary);border-color:var(--primary);color:#0F172A;display:grid;place-items:center;font-size:13px;font-weight:700}
+  .cta{background:var(--cta);color:var(--onCta);font-weight:700;border-radius:14px;text-align:center;padding:12px;margin-top:10px}
+  .key{display:inline-block;width:16px;height:16px;vertical-align:-3px}
+  .menu{position:absolute;background:#1e293bf2;border-radius:12px;overflow:hidden;width:170px;font-size:14px}
+  .menu div{padding:10px 12px;border-bottom:1px solid #334155}
+  .menu div:last-child{border-bottom:0}
+  .red{color:var(--danger)}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute"><defs><symbol id="k" viewBox="0 0 24 24"><circle cx="8" cy="12" r="4.5" fill="none" stroke="#FACC15" stroke-width="2"/><path d="M12.5 12H21M18 12v3M21 12v2.5" stroke="#FACC15" stroke-width="2" fill="none" stroke-linecap="round"/></symbol></defs></svg>
+
+<div class="row">
+
+<div>
+<p class="cap">1 · Wie staat erop</p>
+<div class="phone">
+  <div class="status"><span>9:41</span><span>●●●</span></div>
+  <div class="top"><span class="lnk"></span><span class="t">Wie staat erop? <svg class="key"><use href="#k"/></svg></span><span class="done">Klaar</span></div>
+  <div style="flex:1;display:flex;flex-direction:column;justify-content:center">
+  <div class="photo">
+    <span class="face" style="left:40px;top:96px"></span><span class="box" style="left:33px;top:89px;width:44px;height:52px"></span>
+    <span class="lab" style="left:55px;top:146px">Anna <span class="x">✕</span></span>
+    <span class="face" style="left:112px;top:88px"></span><span class="box" style="left:105px;top:81px;width:44px;height:52px"></span>
+    <span class="lab" style="left:127px;top:138px">Bas <span class="x">✕</span></span>
+    <span class="face" style="left:184px;top:100px"></span><span class="box free" style="left:177px;top:93px;width:44px;height:52px"></span>
+    <span class="lab q" style="left:199px;top:150px">?</span>
+    <span class="back" style="left:240px;top:104px"></span>
+  </div>
+  <div class="chips">
+    <div class="h">Zonder smoeltje</div>
+    <span class="chip">Daan <span class="x">✕</span></span>
+    <span class="chip add">+ Lid</span>
+  </div>
+  </div>
+</div>
+</div>
+
+<div>
+<p class="cap">2 · Tik op ?</p>
+<div class="phone">
+  <div class="status"><span>9:41</span><span>●●●</span></div>
+  <div class="top"><span></span><span class="t">Wie staat erop? <svg class="key"><use href="#k"/></svg></span><span class="done">Klaar</span></div>
+  <div class="photo" style="margin-top:40px">
+    <span class="face" style="left:40px;top:96px"></span><span class="box" style="left:33px;top:89px;width:44px;height:52px"></span>
+    <span class="face" style="left:112px;top:88px"></span><span class="box" style="left:105px;top:81px;width:44px;height:52px"></span>
+    <span class="face" style="left:184px;top:100px"></span><span class="box sel" style="left:177px;top:93px;width:44px;height:52px"></span>
+  </div>
+  <div class="dim"></div>
+  <div class="sheet">
+    <div class="grab"></div>
+    <div class="crop"></div>
+    <div class="sh"><span class="lnk">Annuleren</span><span class="t">Wie is dit?</span><span style="width:70px"></span></div>
+    <div class="li"><span class="av">JIJ</span>Jij</div>
+    <div class="li"><span class="av">EV</span>Eva</div>
+    <div class="li"><span class="av">AN</span>Anna<span class="r">al op deze foto</span></div>
+    <div class="li off"><span class="av">KO</span>Koen<span class="r">geen toestemming</span></div>
+  </div>
+</div>
+</div>
+
+<div>
+<p class="cap">3 · Tik op een naam</p>
+<div class="phone">
+  <div class="status"><span>9:41</span><span>●●●</span></div>
+  <div class="top"><span></span><span class="t">Wie staat erop? <svg class="key"><use href="#k"/></svg></span><span class="done">Klaar</span></div>
+  <div style="flex:1;display:flex;flex-direction:column;justify-content:center">
+  <div class="photo">
+    <span class="face" style="left:40px;top:96px"></span><span class="box" style="left:33px;top:89px;width:44px;height:52px"></span>
+    <span class="lab" style="left:55px;top:146px">Anna <span class="x">✕</span></span>
+    <span class="face" style="left:112px;top:88px"></span><span class="box sel" style="left:105px;top:81px;width:44px;height:52px"></span>
+    <span class="lab" style="left:127px;top:138px">Bas <span class="x">✕</span></span>
+    <span class="menu" style="left:70px;top:168px"><div>Iemand anders</div><div class="red">Bas staat er niet op</div></span>
+    <span class="face" style="left:184px;top:100px"></span><span class="box" style="left:177px;top:93px;width:44px;height:52px"></span>
+    <span class="lab" style="left:199px;top:150px">Eva <span class="x">✕</span></span>
+  </div>
+  <div class="chips">
+    <div class="h">Zonder smoeltje</div>
+    <span class="chip">Daan <span class="x">✕</span></span>
+    <span class="chip add">+ Lid</span>
+  </div>
+  </div>
+</div>
+</div>
+
+<div>
+<p class="cap">4 · + Lid zonder smoeltje</p>
+<div class="phone">
+  <div class="status"><span>9:41</span><span>●●●</span></div>
+  <div class="top"><span></span><span class="t">Wie staat erop? <svg class="key"><use href="#k"/></svg></span><span class="done">Klaar</span></div>
+  <div class="photo" style="margin-top:40px"></div>
+  <div class="dim"></div>
+  <div class="sheet">
+    <div class="grab"></div>
+    <div class="sh"><span class="lnk">Annuleren</span><span class="t">Zonder smoeltje</span><span style="width:70px"></span></div>
+    <div class="li"><span class="av">JIJ</span>Jij<span class="chk on">✓</span></div>
+    <div class="li"><span class="av">DA</span>Daan<span class="chk on">✓</span></div>
+    <div class="li"><span class="av">GI</span>Gijs<span class="chk"></span></div>
+    <div class="li"><span class="av">HE</span>Hester<span class="chk on">✓</span></div>
+    <div class="li off"><span class="av">KO</span>Koen<span class="r">geen toestemming</span></div>
+    <div class="cta">Opslaan</div>
+  </div>
+</div>
+</div>
+
+<div>
+<p class="cap">5 · Lid (geen oprichter)</p>
+<div class="phone">
+  <div class="status"><span>9:41</span><span>●●●</span></div>
+  <div class="top"><span></span><span class="t">Wie staat erop?</span><span class="done">Klaar</span></div>
+  <div style="flex:1;display:flex;flex-direction:column;justify-content:center">
+  <div class="photo">
+    <span class="face" style="left:40px;top:96px"></span><span class="box" style="left:33px;top:89px;width:44px;height:52px;border-color:#94A3B8"></span>
+    <span class="lab" style="left:55px;top:146px;padding:3px 9px">Anna</span>
+    <span class="face" style="left:112px;top:88px"></span><span class="box" style="left:105px;top:81px;width:44px;height:52px;border-color:#94A3B8"></span>
+    <span class="lab" style="left:127px;top:138px;padding:3px 9px">Bas</span>
+    <span class="face" style="left:184px;top:100px"></span><span class="box sel" style="left:177px;top:93px;width:44px;height:52px"></span>
+    <span class="lab me" style="left:199px;top:150px">Jij <span class="x">✕</span></span>
+  </div>
+  <div class="chips">
+    <div class="h">Zonder smoeltje</div>
+    <span class="chip add">+ Ik</span>
+  </div>
+  </div>
+</div>
+</div>
+
+</div>
+</body>
+</html>
