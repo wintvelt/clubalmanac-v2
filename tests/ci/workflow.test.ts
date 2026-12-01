@@ -158,12 +158,35 @@ describe("A4: niets dat tests draait, wordt stil overgeslagen (invariant 2)", ()
     // overgeslagen check telt als geslaagd. Ook `!cancelled()` is niet genoeg:
     // na een handmatige stop slaat `test` over en is de PR te mergen.
     expect(String(gate.if ?? ""), "`test` met needs zonder `if: always()`").toMatch(/\balways\(\)/);
-    const text = [String(gate.if ?? ""), ...(gate.steps ?? []).map((s) => `${String(s.if ?? "")}\n${String(s.run ?? "")}`)].join("\n");
+    // Per stap (en de `if` van de job) één stuk tekst: de `if` en het script samen.
+    const chunks = [String(gate.if ?? ""), ...(gate.steps ?? []).map((s) => `${String(s.if ?? "")}\n${String(s.run ?? "")}`)];
     for (const n of needs) {
-      const named = text.includes(`needs.${n}.result`) || /needs\.\*\.result/.test(text) || /toJSON\(needs\)/.test(text);
-      expect(named, `\`test\` kijkt niet naar de uitkomst van ${n}`).toBe(true);
+      const ref = (t: string) => t.includes(`needs.${n}.result`) || /needs\.\*\.result/.test(t);
+      expect(chunks.some(ref), `\`test\` kijkt niet naar de uitkomst van ${n}`).toBe(true);
+      // Fix-cyclus 1 (S1): falen bij alles behalve success. Een vergelijking op
+      // `== "failure"` laat cancelled en skipped door, en die tellen als geslaagd.
+      const failsUnlessSuccess = chunks.some((chunk) => {
+        if (!ref(chunk) || !/\bexit 1\b/.test(chunk)) return false;
+        const lines = chunk.split("\n");
+        // `needs.<job>.result != success` (of `-ne`) op één regel, met exit 1 op die
+        // regel of de twee regels erna; of als `if` van de stap, met exit 1 in het script.
+        const ne = lines.some(
+          (l, i) =>
+            ref(l) &&
+            /(!=|-ne)\s*\\?["']?success\b/.test(l) &&
+            (i === 0 || lines.slice(i, i + 3).some((x) => /\bexit 1\b/.test(x))),
+        );
+        if (ne) return true;
+        // `= success … || exit 1` op één regel.
+        if (lines.some((l) => ref(l) && /[^!=<>]==?\s*\\?["']?success\b/.test(l) && /\|\|\s*exit 1\b/.test(l))) return true;
+        // contains(needs.*.result, …) op alle drie de andere uitkomsten.
+        return /contains\(\s*needs\.\*\.result/.test(chunk) && ["failure", "cancelled", "skipped"].every((r) => chunk.includes(r));
+      });
+      expect(
+        failsUnlessSuccess,
+        `\`test\` faalt niet bij elke andere uitkomst dan success van ${n} (ook cancelled en skipped; \`== "failure"\` is niet genoeg)`,
+      ).toBe(true);
     }
-    expect(text, "`test` moet falen bij een andere uitkomst dan success (ook cancelled en skipped)").toMatch(/exit 1/);
   });
 });
 
