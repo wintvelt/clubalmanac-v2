@@ -86,17 +86,20 @@ describe("photosOfPages: de keten van pagina's (A1)", () => {
     expect(out.list?.isDone).toBe(true);
   });
 
-  it("een cursor die al in de keten staat, geeft geen nieuwe pagina", () => {
+  it("een cursor die al in de keten staat, geeft geen nieuwe pagina, en de lijst is klaar", () => {
     const out = need("photosOfPages")({
       pages: [answer(null, [item("a")], false, "c0"), answer("c0", [item("b")], false, "c0")],
       limit: 100,
     });
     expect(out.cursors).toEqual([null, "c0"]);
+    // De keten kan niet verder: de lijst telt als klaar.
+    expect(out.list).toEqual({ items: [item("a"), item("b")], isDone: true });
   });
 
-  it("een lege cursor na de eerste pagina geeft geen nieuwe pagina", () => {
+  it("een lege cursor na de eerste pagina geeft geen nieuwe pagina, en de lijst is klaar", () => {
     const out = need("photosOfPages")({ pages: [answer(null, [item("a")], false, "")], limit: 100 });
     expect(out.cursors).toEqual([null]);
+    expect(out.list).toEqual({ items: [item("a")], isDone: true });
   });
 });
 

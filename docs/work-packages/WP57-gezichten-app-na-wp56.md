@@ -94,7 +94,7 @@ Bij "Foto's van …" ziet een lid alle foto's van dat lid, niet alleen de nieuws
 
 ### A-invarianten
 
-- **A1 De keten.** De eerste pagina begint bij het begin. Elke volgende begint bij de huidige `continueCursor` van de pagina ervoor. Na een pagina die klaar is (`isDone`), komt geen pagina meer, ook niet een die al geladen was. Een lege cursor, of een cursor die al eerder in de keten staat, geeft geen nieuwe pagina.
+- **A1 De keten.** De eerste pagina begint bij het begin. Elke volgende begint bij de huidige `continueCursor` van de pagina ervoor. Na een pagina die klaar is (`isDone`), komt geen pagina meer, ook niet een die al geladen was. Een lege cursor, of een cursor die al eerder in de keten staat, geeft geen nieuwe pagina. De keten kan dan niet verder, en de lijst telt als klaar (anders vraagt het raster eindeloos om meer).
 - **A2 De lijst.** Elke foto staat één keer in de lijst (op foto-id, de eerste plek telt), in de volgorde van de backend. De app sorteert niet zelf. Een nieuwe lijst komt er pas als elke pagina in de keten een antwoord heeft op zijn huidige cursor. Tot dan blijft de vorige lijst staan, of "laden" als er nog geen lijst is.
 - **A3 Verder laden.** Er komt een pagina bij zolang de lijst korter is dan het doel en niet klaar is. Dat gebeurt dus ook vanzelf na een korte pagina die niet klaar is. Een pagina die al geladen is, blijft in de keten, ook als de pagina's ervoor samen het doel al halen. Zo krimpt de lijst niet onder je vinger. Het raster verhoogt het doel aan het eind van de lijst. Het detail doet dat voordat de laatste geladen foto in beeld komt. Een volgende stap komt pas als de huidige binnen is.
 - **A4 De foto in het detail.**
