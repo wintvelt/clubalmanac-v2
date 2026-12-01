@@ -54,6 +54,7 @@ Een PR is binnen een paar minuten groen, zoals tot en met 30 november. Wouter ho
 ## Besluiten na A (regie)
 
 - **Besluit 1 (regie, 2026-12-02):** A's keuze. convex-test blijft 0.0.52 met de lijst per tabel in de testopzet (A2), luid falend bij andere code. De upgrade naar 0.0.66+ (34 tests met exacte tijd) wordt een eigen backlog-WP; daarna gaat de aanpassing weg. Geen splitsing op paden (A1).
+- **Besluit 2 (regie, 2026-12-02, na de audit):** fix-cyclus 1 neemt S1 (de poorttest eist `!= "success"` per job, `== "failure"` volstaat niet), N2 (unit-test op het luid falen van de plugin), N3 (commentaar over `main` in `ci.yml` en `ci.md` precies) en N4 (`.ts` in het import-pad). N5 meet de gate; N6 blijft.
 
 ---
 
