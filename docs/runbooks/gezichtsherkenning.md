@@ -113,6 +113,21 @@ Het scherm "Gezichten indelen" leest een samenvatting per groepje (`clusterSumma
 - Na een groepje toewijzen in de app staat het lid meteen op de foto's; het herindelen loopt daarna als keten van stappen (`faces:classifyPhotos`, in het dashboard onder Scheduled functions). Een groot groepje is na een paar seconden klaar. Bij "groepjes: samenvatting wijkt af in groep …" herstelt hetzelfde commando het, voor één groep met `'{"groupId":"<id>"}'`.
 - Meldt MON1 "groepjes: controle van de samenvatting liep niet in 48 uur", kijk dan in het dashboard (Scheduled functions, Logs) of `faces:checkClusterSummaries` faalt. Met de hand draaien: `npx convex run faces:checkClusterSummaries '{}'`.
 
+## Toewijzen: het werk op de achtergrond (WP56)
+
+Na een toewijzing in de app (een gezicht, "staat erop", "staat er niet op", een groepje) ziet de app het meteen. Daarna loopt in het dashboard (Scheduled functions en Logs):
+1. `faces:classifyPhotos`: deelt de foto van de toewijzing opnieuw in; bij een groepje een keten van stappen van hooguit 10 foto's.
+2. `faces:reassessUser`: kijkt welke referenties van het lid in of uit zijn nieuwste 50 gingen. Niets veranderd: klaar.
+3. Een referentie erbij: `faces:lookalikes` zoekt de gezichten die erop lijken en deelt alleen die foto's opnieuw in (`faces:reassessSome`, in stappen). Daarbij roept hij in de logs `faces:referenceVectors`, `faces:lookalikePhotos` en, als een zoekvraag vol zit, `faces:scanLookalikes` aan. Een referentie weg: alleen de foto's waar het lid automatisch op staat.
+4. Een nieuwe referentie geeft ook `faces:markRound`: foto's met een vergeten gezicht gaan opnieuw door de service, hooguit één ronde per 24 uur.
+
+- **Klaar:** onder Scheduled functions staat niets meer met deze namen, en ze staan groen in de logs.
+- **Normaal**, bij twee keer prod: per toewijzing hooguit 10 aanroepen, binnen een minuut klaar. Een lid met honderden foto's: hooguit 20. Tien groepjes kort na elkaar: hooguit 40 aan één lid, hooguit 100 aan tien leden.
+- **Eerste keer na de deploy:** `faceJobs` kent de vorige referenties van een lid nog niet. De eerste beoordeling per lid zoekt dan bij al zijn referenties; daarna alleen bij wat verandert.
+- **Foto's van …:** `faces:photosOfPage` geeft pagina's van hooguit 100; `faces:photosOf` (app 2.0.4) geeft alleen de nieuwste 100.
+- **Faalt `faces:reassessSome` of `faces:lookalikes`** (rood in de logs): de beoordeling van dat lid gaat niet verloren, de volgende ziet het hele verschil nog. Start hem zelf met `npx convex run faces:reassessUser '{"userId":"<id>","rescan":false}'` (met `--prod` voor prod).
+- **Faalt `faces:classifyPhotos`:** een gezicht dat zijn lid verloor, houdt dan zijn kenmerken. De cron "faces forget" (elk uur) start het indelen opnieuw. Meldt MON1 "opnieuw indelen: N gezicht(en) wachten er al langer dan 2 uur op (faces:classifyPhotos)", dan faalde ook dat herstel: kijk in de logs naar `faces:classifyPhotos` en draai daarna `npx convex run faces:classifyPhotos '{}'` (met `--prod` voor prod).
+
 ## Kenmerken buiten de schakelaar: de controle (WP55)
 
 Elke dag om 04:20 UTC, na het vangnet (04:15), telt `faces:checkSwitchedOff` in stappen de gezichten met kenmerken op foto's in geen groep met de schakelaar aan. MON1 (04:30) leest alleen de uitkomst.

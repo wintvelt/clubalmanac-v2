@@ -81,11 +81,12 @@ describe("A16: de publieke paden", () => {
       // WP54: per lid hoeveel foto's van een groepje hij al heeft.
       "faces:clusterMembers",
       "faces:clusterSummaries",
-      "faces:clusters",
       "faces:consentingMembers",
       "faces:myConsent",
       "faces:onPhoto",
       "faces:photosOf",
+      // WP56 invariant 5: "Foto's van …" gepagineerd; faces:clusters is weg.
+      "faces:photosOfPage",
     ]);
     expect(mutations).toEqual([
       "faces:assign",
@@ -113,8 +114,9 @@ describe("A16: de publieke paden", () => {
   });
 
   it("de functies voor groepjes nemen een groupId (id), een clusterId (tekst) en bij toewijzen een userId", () => {
-    const c = argsOf("faces:clusters");
-    expect(Object.keys(c.value ?? {})).toEqual(["groupId"]);
+    // WP56: faces:clusters is weg; clusterSummaries is de read van de groepjes.
+    const c = argsOf("faces:clusterSummaries");
+    expect(Object.keys(c.value ?? {}).sort()).toEqual(["groupId", "paginationOpts"]);
     expect(c.value!.groupId!.fieldType).toEqual({ type: "id", tableName: "groups" });
     const a = argsOf("faces:assignCluster");
     expect(Object.keys(a.value ?? {}).sort()).toEqual(["clusterId", "groupId", "userId"]);

@@ -9,10 +9,11 @@ import { hasCompleteFormats } from "./formatSet";
 // open gezicht in dat groepje, en hooguit 3 voorbeeldgezichten. Herberekend,
 // niet opgeteld (A1.2): `touchCluster` rekent een groepje opnieuw uit uit zijn
 // gezichten (`faces.by_cluster`), met per gezicht de groepscheck, precies de
-// regel van `faces.clusters`. Idempotent; een gemiste aanroep herstelt de
-// volgende. Een groepje is klein, dus dit kan in de transactie van de
-// wijziging. Aangeroepen op de plekken van A4; publicaties, de schakelaar en
-// een groep weg lopen via `reassessPhotos` (`touchPhoto`) en
+// regel van het vroegere `faces.clusters` (weg sinds WP56). Idempotent; een
+// gemiste aanroep herstelt de volgende. Een groepje is klein, dus dit kan in
+// de transactie van de wijziging. Aangeroepen op de plekken van A4;
+// publicaties, de schakelaar en een groep weg lopen via `reassessPhotos` (de
+// groepjes van de gezichten van elke foto, één keer per aanroep) en
 // `removeSummariesOfGroup`.
 
 export const SAMPLES = 3;
@@ -29,7 +30,7 @@ export type Summary = { photoCount: number; samples: SummarySample[] };
 
 type Db = QueryCtx["db"];
 
-/** De stand zoals in `faces.clusters` (leeg of ongeldig wordt 1). */
+/** De stand van de foto (leeg of ongeldig wordt 1). */
 function orientation(o: number | undefined): number {
   return o !== undefined && Number.isInteger(o) && o >= 1 && o <= 8 ? o : 1;
 }
@@ -60,7 +61,7 @@ async function publishedIn(db: Db, photoId: Id<"photos">, groupId: Id<"groups">)
 }
 
 /**
- * De samenvatting zoals `faces.clusters` hem nu voor deze groep zou geven, of
+ * De samenvatting zoals hij nu uit de gezichten volgt voor deze groep, of
  * `null` als het groepje daar geen open gezicht heeft (of de groep uit staat).
  */
 export async function computeSummary(

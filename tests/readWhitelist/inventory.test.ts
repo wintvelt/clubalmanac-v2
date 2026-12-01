@@ -59,11 +59,13 @@ const EXPECTED_PUBLIC_QUERIES = [
   // alleen de oprichter, zoals clusterSummaries (tests/faces/wp54.test.ts).
   "faces:clusterMembers",
   "faces:clusterSummaries",
-  "faces:clusters",
   "faces:consentingMembers",
   "faces:myConsent",
   "faces:onPhoto",
   "faces:photosOf",
+  // WP56 invariant 5: "Foto's van …" gepagineerd; `faces:clusters` is weg
+  // (tests/faces/wp56.test.ts). `photosOf` blijft voor app 2.0.4 (de nieuwste 100).
+  "faces:photosOfPage",
   "features:getById",
   "features:hasUpvoted",
   "features:list",

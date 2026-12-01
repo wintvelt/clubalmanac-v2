@@ -555,11 +555,21 @@ export default defineSchema({
   // geven) en de uitgestelde ronde (`roundJob`). A4.4 ontdubbelen: hooguit één
   // van elk. Apart van `faceConsents`, zodat een planning geen live query laat
   // herdraaien. Toestemming uit en account weg ruimen de rij op.
+  // WP56 §A2.1, §A2.3: `refs` zijn de nieuwste 50 referenties van het lid
+  // (face-id's als tekst, geen verwijzing) zoals de laatste beoordeling ze
+  // verwerkte, `refsSeq` het volgnummer van die beoordeling en `seq` het
+  // laatst uitgegeven nummer. Een nieuwe beoordeling kijkt alleen naar het
+  // verschil. `chainJob`: de stap van het indelen na een toewijzing
+  // (`classifyPhotos`) die voor dit lid klaarstaat.
   faceJobs: defineTable({
     userId: v.id("users"),
     reassessJob: v.optional(v.id("_scheduled_functions")),
     reassessRescan: v.optional(v.boolean()),
     roundJob: v.optional(v.id("_scheduled_functions")),
+    refs: v.optional(v.array(v.string())),
+    refsSeq: v.optional(v.number()),
+    seq: v.optional(v.number()),
+    chainJob: v.optional(v.id("_scheduled_functions")),
   }).index("by_user", ["userId"]),
 
   // Eén rij per foto die de service (nog) moet zien of al zag. `photoCreatedAt`
@@ -628,6 +638,11 @@ export default defineSchema({
     // beoordeling van de foto beoordeelt dit gezicht volgens besluit 16 (nooit
     // als oude aanwijzing, R4) en haalt de markering weg.
     refPending: v.optional(v.boolean()),
+    // WP56 §A3: de foto van dit gezicht moet opnieuw ingedeeld worden (na
+    // `assign` of `unassign`, die alleen het directe gevolg schrijven), sinds
+    // dit tijdstip. De eerste beoordeling van de foto haalt de markering weg;
+    // het uurlijkse vangnet en MON1 kijken naar het tijdstip (§A10 N3).
+    recheck: v.optional(v.number()),
   })
     .index("by_photo", ["photoId"])
     .index("by_user", ["userId"])
@@ -635,7 +650,11 @@ export default defineSchema({
     .index("by_expires", ["expiresAt"])
     .index("by_cluster", ["cluster"])
     .index("by_how", ["how"])
-    .index("by_refPending", ["refPending"]),
+    .index("by_refPending", ["refPending"])
+    .index("by_recheck", ["recheck"])
+    // WP56 §A2.5: de ronde van besluit 15 zoekt gezichten zonder kenmerken,
+    // zonder lid en zonder "geen lid" (alle drie leeg), zonder elke foto te lezen.
+    .index("by_service", ["hasEmbedding", "userId", "notMember"]),
 
   // De kenmerken (128 getallen) van één gezicht. Verlaten de backend nooit
   // (invariant 12). `open` volgt `faces.open`: de vector-index zoekt alleen in
