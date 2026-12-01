@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { convexTest } from "convex-test";
 import type { FunctionReference, GenericDatabaseReader } from "convex/server";
 import schema from "../../convex/schema";
-import { api } from "../../convex/_generated/api";
+import { api, internal } from "../../convex/_generated/api";
 import type { DataModel, Id } from "../../convex/_generated/dataModel";
 import * as facesModule from "../../convex/faces";
 import { modules } from "../_helpers/modules";
@@ -42,10 +42,11 @@ import {
   type T,
   type Who,
 } from "./_faces";
-import { newLimitedT } from "./_scale";
+import { faceMonitor, newLimitedT, scaleWorld } from "./_scale";
 import {
   diffRows,
   drainMetered,
+  look,
   faceRows,
   fullReassessment,
   jobIds,
@@ -851,3 +852,277 @@ describe("invariant 6: onPhoto, clusterMembers en clusterSummaries bij twee keer
   }, 600_000);
 });
 
+
+// =====================================================================================
+// Fix-cyclus 1 (audit WP56): S1, N1 en N3. Spec §A10.
+// =====================================================================================
+
+/** Een wereld waarvan de grens van één transactie per transactie kan veranderen (zoals invariant 4). */
+function adjustableT(): { t: T; limits: { documentsRead: number } } {
+  const limits = { documentsRead: 32_000 };
+  return { t: convexTest({ schema, modules, transactionLimits: limits }), limits };
+}
+
+type SysJob = { name: string; state: string };
+async function sysJobs(t: T): Promise<SysJob[]> {
+  return await t.run(async (ctx) =>
+    (await ctx.db.system.query("_scheduled_functions").collect()).map((j) => ({ name: j.name, state: j.state.kind as string })),
+  );
+}
+const pendingNamed = (jobs: SysJob[], name: string) =>
+  jobs.filter((j) => j.name.endsWith(name) && (j.state === "pending" || j.state === "inProgress")).length;
+
+/** Eén golf geplande functies: wat nu aan de beurt is (niet wat zij weer plannen). */
+async function wave(t: T): Promise<void> {
+  vi.advanceTimersByTime(1000);
+  await t.finishInProgressScheduledFunctions();
+}
+
+/** Golven tot `until` waar is (vóór de golf gekeken); faalt als dat niet gebeurt. */
+async function wavesUntil(t: T, until: () => Promise<boolean>, what: string): Promise<void> {
+  for (let i = 0; i < 300; i++) {
+    if (await until()) return;
+    await wave(t);
+  }
+  throw new Error(`na 300 golven nog niet: ${what}`);
+}
+
+/**
+ * De volgende aanroep van `faces.<name>` faalt (zoals een transactie die op
+ * een grens loopt). convex-test roept de handler van de geregistreerde
+ * functie aan (`_handler`), op dezelfde module als hier geïmporteerd. Geeft
+ * een functie die het herstelt.
+ */
+function failOnce(name: string): () => void {
+  type Registered = { _handler: (...a: unknown[]) => unknown };
+  const fn = (facesModule as unknown as Record<string, Registered | undefined>)[name];
+  expect(fn?._handler, `faces.${name} bestaat`).toBeTypeOf("function");
+  const orig = fn!._handler;
+  let done = false;
+  fn!._handler = function (this: unknown, ...args: unknown[]) {
+    if (!done) {
+      done = true;
+      throw new Error(`WP56-test: faces.${name} faalt`);
+    }
+    return orig.apply(this, args);
+  };
+  return () => {
+    fn!._handler = orig;
+  };
+}
+
+/** Eén golf waarin de volgende aanroep van `faces.<name>` faalt. */
+async function waveFailing(t: T, name: string): Promise<void> {
+  const restore = failOnce(name);
+  try {
+    await wave(t);
+  } finally {
+    restore();
+  }
+}
+
+describe("S1: meer dan 256 treffers per zoekvraag", () => {
+  /**
+   * carol heeft drie referenties (persoon 50) en staat automatisch op 300
+   * foto's met een gezicht dat 0,8 op persoon 50 en 0,6 op persoon 51 lijkt.
+   * Ze claimt één daarvan: een nieuwe referentie R. Elke zoekvraag met R zit
+   * vol met haar eigen gezichten (cosinus 1). Daarbuiten, lager in de lijst:
+   * - 270 open gezichten van persoon 51 (cosinus 0,6): ook de zoekvraag naar
+   *   open gezichten zit vol;
+   * - f1, open, 0,42 op R: valt buiten de top 256 van beide zoekvragen;
+   * - f2, automatisch van alice (0,44 op haar referenties), 0,54 op R.
+   * Alleen het doorzoeken buiten de vector-index vindt f1 en f2. Daarna zijn
+   * ze van carol, net als na de volledige herbeoordeling.
+   */
+  it("een open gezicht en een automatisch gezicht van een ander lid, allebei buiten de top 256, worden gevonden", async () => {
+    const t = newT();
+    const OWN = 300;
+    const OPEN = 270;
+    const n = 10 + OWN + OPEN;
+    const world = await scaleWorld(t, { n, groups: () => ["A"], on: ["A"] });
+    const { w } = world;
+    const P = (i: number) => world.photos[i]!.photoId;
+    const ids = await t.run(async (ctx) => {
+      for (const userId of [w.users.carol, w.users.alice]) {
+        await ctx.db.insert("faceConsents", { userId, since: FIXED_NOW - 5 * DAY });
+      }
+      for (let i = 0; i < n; i++) {
+        await ctx.db.insert("faceScans", {
+          photoId: P(i),
+          photoCreatedAt: FIXED_NOW,
+          todo: false,
+          failures: 0,
+          orientation: 1,
+          model: "yunet-2023mar+sface-2021dec",
+          firstResultAt: FIXED_NOW - DAY,
+        });
+      }
+      const add = async (i: number, data: Record<string, unknown>, embedding: number[], open = false) => {
+        const faceId = await ctx.db.insert("faces", {
+          photoId: P(i),
+          box: LEFT,
+          score: 0.95,
+          hasEmbedding: true,
+          ...data,
+        } as never);
+        await ctx.db.insert("faceEmbeddings", { faceId, embedding, ...(open ? { open: true } : {}) });
+        return faceId;
+      };
+      for (const [userId, look, from] of [
+        [w.users.carol, person(50), 0],
+        [w.users.alice, person(70), 3],
+      ] as const) {
+        for (let i = from; i < from + 3; i++) {
+          await add(i, { userId, how: "member", ref: true }, look);
+          await ctx.db.insert("photoPeople", { photoId: P(i), userId, on: true, by: "member", at: FIXED_NOW - DAY, box: LEFT });
+        }
+      }
+      const f1 = await add(6, { cluster: "c1", expiresAt: FIXED_NOW + 20 * DAY, open: true }, mix([[51, 0.7], [90, Math.sqrt(0.51)]]), true);
+      const f2 = await add(7, { userId: w.users.alice, how: "auto" }, mix([[51, 0.9], [70, Math.sqrt(0.19)]]));
+      let mine: Id<"faces"> | null = null;
+      for (let i = 10; i < 10 + OWN; i++) {
+        const id = await add(i, { userId: w.users.carol, how: "auto" }, mix([[50, 0.8], [51, 0.6]]));
+        if (i === 10) mine = id;
+      }
+      for (let i = 10 + OWN; i < n; i++) {
+        await add(i, { cluster: "c51", expiresAt: FIXED_NOW + 20 * DAY, open: true }, look(51, i), true);
+      }
+      return { f1, f2, mine: mine! };
+    });
+    await t.mutation(internal.faces.rebuildClusterSummaries, { groupId: world.groups.A });
+    await drain(t);
+    // De opzet is zelf een vast punt.
+    await expectSameAsFull(t);
+    await as.carol(t).mutation(facesApi.assign, { photoId: P(10), userId: w.users.carol, faceId: ids.mine });
+    await drain(t);
+    const owners = await t.run(async (ctx) => [
+      (await ctx.db.get(ids.f1))?.userId ?? null,
+      (await ctx.db.get(ids.f2))?.userId ?? null,
+    ]);
+    expect(owners, "f1 (open) en f2 (van alice) zijn van carol").toEqual([w.users.carol, w.users.carol]);
+    await expectSameAsFull(t);
+  }, 300_000);
+});
+
+describe("N1: een beoordeling die halverwege faalt, gaat niet verloren", () => {
+  /**
+   * carol heeft één referentie en staat automatisch op 40 foto's. Ze haalt
+   * zich van haar referentie af: daarna hoort ze op geen van de 40 te staan.
+   * Met een lage grens per transactie loopt de beoordeling in meer stappen
+   * (het budget kijkt naar de grens van de deployment). Een latere stap faalt.
+   */
+  it("een latere stap faalt: bij de volgende beoordeling van dat lid komen de foto's van dat verschil alsnog aan de beurt", async () => {
+    const { t, limits } = adjustableT();
+    const w = await seedWorld(t);
+    const service = new FakeService();
+    const ref = await withReference(t, w, service, "carol", 7);
+    const photos: Id<"photos">[] = [];
+    for (let i = 0; i < 40; i++) {
+      const p = await seedPhoto(t, w.users.bob, { albums: inClub(w) });
+      service.set(p.photoId, [face(LEFT, sameAs(7))]);
+      photos.push(p.photoId);
+    }
+    await settle(t, service);
+    for (const p of photos) expect(await whoAt(t, "bob", p, LEFT)).toBe(w.users.carol);
+    limits.documentsRead = 400;
+    await as.carol(t).mutation(facesApi.unassign, { photoId: ref, userId: w.users.carol });
+    await wavesUntil(
+      t,
+      async () => pendingNamed(await sysJobs(t), "reassessSome") > 0,
+      "een volgende stap van de beoordeling na carols vervallen referentie",
+    );
+    await waveFailing(t, "reassessSome");
+    limits.documentsRead = 32_000;
+    await drain(t);
+    // Het falen liet werk liggen (anders toetst deze test niets).
+    let left = 0;
+    for (const p of photos) if ((await whoAt(t, "bob", p, LEFT)) === w.users.carol) left++;
+    expect(left, "foto's waar carol na het falen nog op staat").toBeGreaterThan(0);
+    // De volgende beoordeling van carol (de ingang van §A2.6).
+    await t.mutation(internal.faces.reassessUser, { userId: w.users.carol, rescan: false });
+    await drain(t);
+    for (const p of photos) expect(await whoAt(t, "bob", p, LEFT), p).toBeNull();
+    await expectSameAsFull(t);
+  }, 300_000);
+
+  it("de zoekactie faalt: bij de volgende beoordeling van dat lid komen de foto's alsnog aan de beurt", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    const service = new FakeService();
+    await consent(t, "alice");
+    const photos: Id<"photos">[] = [];
+    for (let i = 0; i < 5; i++) {
+      const p = await seedPhoto(t, w.users.bob, { albums: inClub(w) });
+      service.set(p.photoId, [face(LEFT, sameAs(81))]);
+      photos.push(p.photoId);
+    }
+    const own = await seedPhoto(t, w.users.alice, { albums: inClub(w) });
+    service.set(own.photoId, [face(LEFT, person(81))]);
+    await settle(t, service);
+    const faceId = await faceAt(t, "alice", own.photoId, LEFT);
+    await as.alice(t).mutation(facesApi.assign, { photoId: own.photoId, userId: w.users.alice, faceId });
+    await wavesUntil(t, async () => pendingNamed(await sysJobs(t), "lookalikes") > 0, "de zoekactie na alice' referentie");
+    await waveFailing(t, "lookalikes");
+    await drain(t);
+    for (const p of photos) expect(await whoAt(t, "bob", p, LEFT), "nog niet van alice na het falen").toBeNull();
+    await t.mutation(internal.faces.reassessUser, { userId: w.users.alice, rescan: false });
+    await drain(t);
+    for (const p of photos) expect(await whoAt(t, "bob", p, LEFT)).toBe(w.users.alice);
+    await expectSameAsFull(t);
+  });
+});
+
+describe("N3: het vangnet voor gezichten die op opnieuw indelen wachten", () => {
+  const HOUR_MS = 60 * 60 * 1000;
+
+  /**
+   * carol staat automatisch op foto P en zegt "dit ben ik niet". Het gezicht
+   * houdt zijn kenmerken zonder lid tot het indelen loopt (§A3). Dat indelen
+   * faalt hier.
+   */
+  async function stuck() {
+    const t = newT();
+    const w = await seedWorld(t);
+    const service = new FakeService();
+    await withReference(t, w, service, "carol", 7);
+    const p = await seedPhoto(t, w.users.bob, { albums: inClub(w) });
+    service.set(p.photoId, [face(LEFT, sameAs(7))]);
+    await settle(t, service);
+    expect(await whoAt(t, "bob", p.photoId, LEFT)).toBe(w.users.carol);
+    await as.carol(t).mutation(facesApi.unassign, { photoId: p.photoId, userId: w.users.carol });
+    await wavesUntil(t, async () => pendingNamed(await sysJobs(t), "classifyPhotos") > 0, "het indelen na unassign");
+    await waveFailing(t, "classifyPhotos");
+    await drain(t);
+    const row = await rowAt(t, p.photoId, LEFT);
+    expect(row.userId, "geen lid meer").toBeUndefined();
+    expect(row.embedding, "de kenmerken zijn er nog (het indelen faalde)").toBe(true);
+    return { t, w, photoId: p.photoId };
+  }
+
+  it("het uurlijkse vangnet (cron 'faces forget', faces:forgetExpired) deelt zo'n gezicht alsnog in: de kenmerken gaan weg", async () => {
+    const { t, photoId } = await stuck();
+    vi.advanceTimersByTime(HOUR_MS + 60_000);
+    await t.mutation(internal.faces.forgetExpired, {});
+    await drain(t);
+    const row = await rowAt(t, photoId, LEFT);
+    expect(row.recheck, "niet meer gemarkeerd").toBeUndefined();
+    expect(row.embedding, "kenmerken weg: geen lid, geen groepje").toBe(false);
+    await expectSameAsFull(t);
+  });
+
+  it("MON1 meldt het als zo'n gezicht er na twee uur nog is; daarvoor niet", async () => {
+    const { t } = await stuck();
+    const waiting = (lines: string[]) => lines.filter((l) => /opnieuw indelen/i.test(l));
+    vi.advanceTimersByTime(HOUR_MS);
+    expect(waiting((await faceMonitor(t)).lines), "na een uur nog geen regel").toEqual([]);
+    vi.advanceTimersByTime(HOUR_MS + 60_000);
+    const lines = waiting((await faceMonitor(t)).lines);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/\b1\b/);
+    expect(lines[0]).toContain("faces:classifyPhotos");
+    expect(lines[0]).not.toMatch(/groepjes|schakelaar/i);
+    // Ook zonder FACES_SECRET, zoals de regel over wissen.
+    delete process.env.FACES_SECRET;
+    expect(waiting((await faceMonitor(t)).lines)).toHaveLength(1);
+  });
+});

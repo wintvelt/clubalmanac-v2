@@ -351,3 +351,44 @@ Ze lezen nu al weinig. Het getal is ruimte voor B en een bewaking dat het zo bli
 Geen die B tegenhouden. Ter kennis voor regie en Wouter:
 1. `photosOfPage` is een nieuwe naam naast `photosOf` (§A2.4, reden §A1.5). Liever één naam, dan moet de app in hetzelfde WP mee. Dat kan niet, want backend en app staan in aparte WP's.
 2. Tot WP57 toont 2.0.4 hooguit 100 foto's bij "Foto's van …" (§A7). De draft stond dat toe.
+
+### A10. Fix-cyclus 1 (besluit 2: S1, N1, N3)
+
+> A, 2026-12-01. De tests staan in `tests/faces/wp56.test.ts`, onder "S1", "N1" en "N3". Een stap laten falen gaat met een hulp in die test, die de handler van één functie één keer laat falen. De namen (`reassessSome`, `lookalikes`, `classifyPhotos`) zijn die van de huidige code van B.
+
+**S1. Meer dan 256 treffers per zoekvraag (§A2.1).**
+- Een wereld van 580 foto's:
+  - carol staat automatisch op 300 foto's die precies op haar nieuwe referentie lijken. Elke zoekvraag zit daardoor vol;
+  - 270 open gezichten lijken minder op die referentie. Ook de zoekvraag naar open gezichten zit vol;
+  - daaronder: een open gezicht (f1) en een gezicht dat automatisch van alice is (f2). Beide liggen buiten de top 256 van elke zoekvraag.
+- Na de referentie zijn f1 en f2 van carol, net als na de volledige herbeoordeling.
+- Nagegaan in een kopie van de code. De test faalt als:
+  - het doorzoeken buiten de index helemaal uit staat;
+  - het doorzoeken van de automatische gezichten ontbreekt;
+  - het doorzoeken van de open gezichten ontbreekt.
+
+  Met de code van B is hij groen.
+
+**N1. De momentopname van de referenties pas na het laatste werk.**
+- **Eis.** De beoordeling van een lid legt de referenties waarvan hij uitging (`faceJobs.refs`, met zijn volgnummer) pas vast als het laatste stuk werk van die beoordeling geslaagd is. Dat stuk is de laatste stap, en de zoekactie als die er is. Het volgnummer blijft dat van de beoordeling zelf: een latere beoordeling die al klaar is, wint nog steeds.
+- **Gevolg.** Faalt een stap halverwege, of faalt de zoekactie, dan blijft de vorige momentopname staan. De volgende beoordeling van dat lid (een nieuwe toewijzing, of `reassessUser` met de hand) ziet het hele verschil dus nog, en beoordeelt die foto's alsnog. Er gaat geen verschil verloren.
+- **Herstel na een gefaalde stap** is een volgende beoordeling van dat lid. In het runbook komt: bij een gefaalde `faces:reassessSome` of `faces:lookalikes` in de logs `npx convex run faces:reassessUser '{"userId":"<id>","rescan":false}'` (met `--prod` voor prod).
+- **Tests:**
+  - "een latere stap faalt". carol verliest haar enige referentie terwijl ze op 40 foto's automatisch staat. Met een lage grens per transactie loopt de beoordeling in stappen, en de tweede stap faalt. Daarna `reassessUser` voor carol: ze staat op geen van de 40 meer. **Rood**: de eerste stap legde de momentopname al vast, dus de volgende beoordeling ziet geen verschil;
+  - "de zoekactie faalt": de foto's komen bij de volgende beoordeling alsnog aan de beurt. **Groen**: de momentopname komt nu pas in de eerste stap na de zoekactie. Dit blijft zo als bewaking.
+
+**N3. Het vangnet voor gezichten die op opnieuw indelen wachten.**
+- **Het risico.** Na `unassign` houdt een gezicht zijn kenmerken zonder lid, met de markering "opnieuw indelen" (`recheck`), tot de keten `classifyPhotos` loopt (§A3). Faalt de keten en gebeurt er daarna niets meer, dan blijven die kenmerken staan. Dat breekt besluit 11: verliest een gezicht zijn lid, dan gaan zijn kenmerken weg.
+- **Keuze: herstellen elk uur, en melden als ook dat niet lukt.** Alleen melden wacht op Wouter, en MON1 loopt één keer per dag. Herstellen houdt de belofte van besluit 11 binnen een uur.
+  1. **Herstellen.** De cron "faces forget" (elk uur, `faces:forgetExpired`) bewaakt al hoe lang kenmerken mogen blijven (FC2). Hij start ook het indelen voor gemarkeerde gezichten, als er voor hen geen stap van de keten klaarstaat. Dat geldt voor `recheck`, en ook voor "oordeel volgt" (`refPending`). Na zijn aanroep en het geplande werk is zo'n gezicht ingedeeld, gelijk aan de volledige herbeoordeling.
+  2. **Melden.** MON1 (`faceDriftLines`) meldt gezichten die al langer dan twee uur gemarkeerd zijn voor opnieuw indelen (`recheck`). Twee uur, niet één: binnen het eerste uur kan het herstel nog komen, en een regel is dan nog geen fout. De regel:
+     - bevat het aantal, de woorden "opnieuw indelen" en `faces:classifyPhotos`;
+     - bevat geen "groepjes" of "schakelaar", want daarop filteren andere controles;
+     - komt ook zonder `FACES_SECRET`, zoals de regel over wissen.
+  - Om te weten hoe lang een gezicht gemarkeerd is, is een tijdstip nodig (bijvoorbeeld bij de markering). Hoe, is aan B. MON1 leest alleen de gemarkeerde gezichten via een index, niet de hele tabel (WP55 invariant 4).
+- **Tests:**
+  - "het uurlijkse vangnet": `unassign`, de keten faalt, een uur later `forgetExpired`. Daarna zijn de markering en de kenmerken weg, en is alles gelijk aan de volledige herbeoordeling. **Rood**;
+  - "MON1 meldt het": na een uur geen regel, na ruim twee uur precies één. **Rood**.
+- **Docs, door B:**
+  - `docs/cascade-matrix.md`: in FC2 het herstel van gemarkeerde gezichten, en de nieuwe regel van MON1;
+  - `docs/runbooks/gezichtsherkenning.md` en de sectie gezichtsherkenning in `docs/conventions/external-services.md`: de regel, wat hij betekent (de keten faalde, ook het herstel van elk uur), en wat te doen. Kijk in de logs naar `faces:classifyPhotos`, en draai daarna `npx convex run faces:classifyPhotos '{}'`.
