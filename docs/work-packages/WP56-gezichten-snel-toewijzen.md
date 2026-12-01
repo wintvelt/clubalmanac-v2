@@ -89,6 +89,11 @@ Op prod liep de eerste ronde over Blob bibliotheek: 1753 foto's, 2590 gezichten 
 
 ---
 
+## Besluiten na A (regie, Wouter)
+
+- **Besluit 1 (Wouter, 2026-12-01):** app 2.0.4 toont bij "Foto's van …" tot WP57 hooguit de nieuwste 100 foto's (§A2.4). Akkoord.
+- **Besluit 2 (regie, 2026-12-01, na de audit):** fix-cyclus 1 neemt S1 (test boven 256 treffers), N1 (momentopname van de referenties pas na het werk), N3 (vangnet voor gezichten met `recheck`) en N5 (docs). N2, N4 en N6 blijven buiten WP56; N2 alleen als het in de gate opvalt.
+
 ## Spec-criticus aanvullingen (A vult in)
 
 > A, 2026-12-01. Bronnen: `convex/faces.ts` (`decide`, `classify`, `referencesOf`, `scheduleReferenceChanges`, `reassessUser`, `reassessPhotos`, `classifyPhotos`, `assignCluster`, `photosOf`, `clusters`), `convex/lib/faceCascade.ts`, `convex/lib/clusterSummaries.ts`, de app (`FaceScreens.tsx`, `PhotoDetailScreen.tsx`, `app/tests/facesWiring.test.ts`), `.github/workflows/ci.yml`, en metingen in convex-test. Geen oude AWS-code: v1 had geen gezichtsherkenning.
