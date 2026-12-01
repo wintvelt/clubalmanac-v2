@@ -50,6 +50,11 @@ Een PR is binnen een paar minuten groen, zoals tot en met 30 november. Wouter ho
 - WP55, WP56: de schaaltests (`transactionLimits`, de wereld van 2× prod).
 - `docs/conventions/integration-tests.md`, `commit-discipline.md`.
 
+
+## Besluiten na A (regie)
+
+- **Besluit 1 (regie, 2026-12-02):** A's keuze. convex-test blijft 0.0.52 met de lijst per tabel in de testopzet (A2), luid falend bij andere code. De upgrade naar 0.0.66+ (34 tests met exacte tijd) wordt een eigen backlog-WP; daarna gaat de aanpassing weg. Geen splitsing op paden (A1).
+
 ---
 
 ## Spec-criticus aanvullingen (A vult in)
