@@ -2,7 +2,17 @@ import { useMutation } from "convex/react";
 import { ConvexError } from "convex/values";
 import type { FunctionReturnType } from "convex/server";
 import { router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
-import { memo, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { Alert, FlatList, StyleSheet, Switch, useWindowDimensions, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Id } from "../../../convex/_generated/dataModel";
@@ -23,7 +33,17 @@ import { VideoBadge } from "../components/VideoPlayer";
 import { api } from "../convexApi";
 import { useMyGroups } from "../data/homeGroupState";
 import { useLiveQuery } from "../data/useLiveQuery";
-import { clusterCountText, consentRow, faceRefusal, groupFaceView, photoCount } from "../lib/faces";
+import {
+  clusterCountText,
+  consentRow,
+  faceRefusal,
+  groupFaceView,
+  photoCount,
+  photosOfCountText,
+  photosOfPages,
+  type PhotosOfAnswer,
+  type PhotosOfList,
+} from "../lib/faces";
 import { memberActions, type Role } from "../lib/groupAdmin";
 import { consentPath, personPath, personPhotoPath, sortFacesPath, type FaceBase } from "../lib/groupRoutes";
 import { formatPhotoDate } from "../lib/photos";
@@ -196,17 +216,22 @@ function ConsentContent() {
   );
 }
 
+// WP57 A5: het aantal uit dezelfde keten, met een doel van één pagina:
+// exact als alles er is, anders met een plus (nooit te laag).
 function MyPhotosRow({ userId }: { userId: Id<"users"> }) {
-  const photos = useLiveQuery(api.faces.photosOf, { userId });
+  const photos = usePhotosOf(userId, undefined);
   return (
-    <ListSection>
-      <ListRow
-        title="Foto's waarop ik sta"
-        icon="photos"
-        value={photos === undefined ? null : String(photos.length)}
-        onPress={() => router.push(personPath({ kind: "profile" }, userId))}
-      />
-    </ListSection>
+    <>
+      {photos.probes}
+      <ListSection>
+        <ListRow
+          title="Foto's waarop ik sta"
+          icon="photos"
+          value={photosOfCountText(photos.list)}
+          onPress={() => router.push(personPath({ kind: "profile" }, userId))}
+        />
+      </ListSection>
+    </>
   );
 }
 
@@ -290,9 +315,116 @@ export function FaceSwitchBlock({
 
 // --- "Foto's met …" (besluit 3, A-invariant 13, C1) -----------------------------------------
 
-type PersonPhoto = FunctionReturnType<typeof api.faces.photosOf>[number];
+type PhotosOfPage = FunctionReturnType<typeof api.faces.photosOfPage>;
+export type PersonPhoto = PhotosOfPage["page"][number];
 
 const GAP = 2;
+
+// WP57: zoveel foto's per pagina van `photosOfPage` (het maximum van de backend).
+export const PHOTOS_OF_STEP = 100;
+
+type PhotosOfChain = { key: string; limit: number; pages: (PhotosOfAnswer<PersonPhoto> | undefined)[] };
+
+/**
+ * WP57 (invarianten 1-3, A1-A3): de foto's van een lid via `photosOfPage`,
+ * stap voor stap. Elke pagina is een eigen live query (een probe, die
+ * `probes` moet tekenen); pagina k+1 begint waar pagina k nu eindigt
+ * (`photosOfPages`). Een nieuwe lijst pas als elke pagina een antwoord heeft
+ * op zijn huidige cursor; tot dan blijft de vorige staan. `loadMore` verhoogt
+ * het doel met een stap, pas als de huidige stap binnen is.
+ */
+export function usePhotosOf(userId: Id<"users">, groupId: Id<"groups"> | undefined) {
+  const key = `${userId}/${groupId ?? ""}`;
+  const [chain, setChain] = useState<PhotosOfChain>({ key, limit: PHOTOS_OF_STEP, pages: [] });
+  // Een ander lid of een andere groep: een nieuwe keten, nooit pagina's van de vorige.
+  const own = chain.key === key ? chain : { key, limit: PHOTOS_OF_STEP, pages: [] };
+  if (chain.key !== key) setChain(own);
+  const { cursors, list: fresh } = useMemo(
+    () => photosOfPages({ pages: own.pages, limit: own.limit }),
+    [own.pages, own.limit],
+  );
+  const last = useRef<{ key: string; list: PhotosOfList<PersonPhoto> } | null>(null);
+  if (fresh) last.current = { key, list: fresh };
+  const list = last.current?.key === key ? last.current.list : null;
+
+  const onAnswer = useCallback((chainKey: string, index: number, answer: PhotosOfAnswer<PersonPhoto>) => {
+    setChain((c) => {
+      if (c.key !== chainKey) return c;
+      const before = c.pages[index];
+      if (before && before.cursor === answer.cursor && before.value === answer.value) return c;
+      const pages = c.pages.slice();
+      pages[index] = answer;
+      return { ...c, pages };
+    });
+  }, []);
+
+  const ready = fresh !== null;
+  // De stand van nu, voor `loadMore`: die blijft dezelfde functie, zodat een
+  // effect dat hem aanroept niet opnieuw draait omdat er geladen wordt (S1).
+  const now = useRef({ key, ready, list, limit: own.limit });
+  now.current = { key, ready, list, limit: own.limit };
+  // Een vraag om meer tijdens een live verversing komt daarna (anders blijft
+  // het eind van het raster staan tot je opnieuw scrolt).
+  const wanted = useRef(false);
+  const loadMore = useCallback(() => {
+    const { key: k, ready: r, list: l, limit } = now.current;
+    // Nog geen lijst: de eerste stap komt vanzelf. Klaar: er is niets meer.
+    if (l === null || l.isDone) return;
+    const loaded = l.items.length;
+    if (!r) {
+      // Laadt de gevraagde stap nog, dan is deze vraag al onderweg: per vraag één stap.
+      if (limit <= loaded) wanted.current = true;
+      return;
+    }
+    wanted.current = false;
+    setChain((c) =>
+      c.key !== k || c.limit !== limit ? c : { ...c, limit: Math.max(c.limit, loaded) + PHOTOS_OF_STEP },
+    );
+  }, []);
+  useEffect(() => {
+    if (ready && wanted.current) loadMore();
+  }, [ready, loadMore]);
+
+  const probes = cursors.map((cursor, index) => (
+    <PhotosOfPageProbe
+      key={index}
+      chainKey={key}
+      index={index}
+      cursor={cursor}
+      userId={userId}
+      groupId={groupId}
+      onAnswer={onAnswer}
+    />
+  ));
+  return { list, loadingMore: list !== null && !list.isDone && !ready, loadMore, probes };
+}
+
+/** Eén pagina van de keten; tekent niets en meldt zijn antwoord met de cursor erbij. */
+function PhotosOfPageProbe({
+  chainKey,
+  index,
+  cursor,
+  userId,
+  groupId,
+  onAnswer,
+}: {
+  chainKey: string;
+  index: number;
+  cursor: string | null;
+  userId: Id<"users">;
+  groupId: Id<"groups"> | undefined;
+  onAnswer: (chainKey: string, index: number, answer: PhotosOfAnswer<PersonPhoto>) => void;
+}) {
+  const value = useLiveQuery(api.faces.photosOfPage, {
+    userId,
+    ...(groupId ? { groupId } : {}),
+    paginationOpts: { numItems: PHOTOS_OF_STEP, cursor },
+  });
+  useEffect(() => {
+    if (value !== undefined) onAnswer(chainKey, index, { cursor, value });
+  }, [chainKey, index, cursor, value, onAnswer]);
+  return null;
+}
 
 /** De plek van "Foto's met …" uit de route: de groep, Mijn foto's of Profiel. */
 export function useFaceBase(kind: "group" | "mine" | "profile"): FaceBase {
@@ -413,42 +545,50 @@ function PersonGrid({
   tile: number;
   header: ReactElement;
 }) {
-  const photos = useLiveQuery(api.faces.photosOf, groupId ? { userId, groupId } : { userId });
+  const chain = usePhotosOf(userId, groupId);
+  const photos = chain.list?.items;
   return (
-    <FlatList
-      key={columns}
-      data={photos ?? []}
-      numColumns={columns}
-      keyExtractor={(p) => p.photo._id}
-      columnWrapperStyle={columns > 1 ? { gap: GAP } : undefined}
-      contentContainerStyle={styles.list}
-      ItemSeparatorComponent={Separator}
-      ListHeaderComponent={header}
-      ListEmptyComponent={
-        <View style={styles.column}>
-          {photos === undefined ? (
-            <LoadingState label="Foto's laden…" />
-          ) : (
-            <EmptyState
-              icon="photos"
-              title={isMe ? "Nog geen foto's met jou" : name ? `Nog geen foto's met ${name}` : "Nog geen foto's"}
-            />
-          )}
-        </View>
-      }
-      renderItem={({ item }) => (
-        <PersonTile
-          item={item}
-          size={tile}
-          onPress={() =>
-            router.push(personPhotoPath(base, userId, item.photo._id, { inGroup: groupId !== undefined, name }))
-          }
-        />
-      )}
-      initialNumToRender={columns * 6}
-      windowSize={5}
-      removeClippedSubviews
-    />
+    <>
+      {chain.probes}
+      <FlatList
+        key={columns}
+        data={photos ?? []}
+        numColumns={columns}
+        keyExtractor={(p) => p.photo._id}
+        columnWrapperStyle={columns > 1 ? { gap: GAP } : undefined}
+        contentContainerStyle={styles.list}
+        ItemSeparatorComponent={Separator}
+        ListHeaderComponent={header}
+        ListEmptyComponent={
+          <View style={styles.column}>
+            {photos === undefined ? (
+              <LoadingState label="Foto's laden…" />
+            ) : (
+              <EmptyState
+                icon="photos"
+                title={isMe ? "Nog geen foto's met jou" : name ? `Nog geen foto's met ${name}` : "Nog geen foto's"}
+              />
+            )}
+          </View>
+        }
+        renderItem={({ item }) => (
+          <PersonTile
+            item={item}
+            size={tile}
+            onPress={() =>
+              router.push(personPhotoPath(base, userId, item.photo._id, { inGroup: groupId !== undefined, name }))
+            }
+          />
+        )}
+        // WP57 A3: aan het eind het doel hoger.
+        onEndReached={chain.loadMore}
+        onEndReachedThreshold={1.5}
+        ListFooterComponent={photos && photos.length > 0 && chain.loadingMore ? <LoadingState /> : undefined}
+        initialNumToRender={columns * 6}
+        windowSize={5}
+        removeClippedSubviews
+      />
+    </>
   );
 }
 

@@ -131,8 +131,18 @@ function DetailContent({
   const menu = usePhotoMenu({ place: null, ctx, photoIds: ids, onFeedback: setFeedback , sharePhoto: useSharePhoto() });
   const menuPhoto = photo ? menuPhotoOf(photo) : undefined;
   // WP50: de gezichten van de foto in beeld, en de gezichtsacties boven de rest.
-  const { faces, onReport } = useFacesFor(photo?._id);
-  const faceActions = useFaceActions({ me: me?._id, photo: menuPhoto, faces, onFeedback: setFeedback });
+  const { faces, menu: faceMenu, onReport } = useFacesFor(photo?._id);
+  // WP57: Acties wacht tot de gezichtsactie vaststaat (invariant 4, besluit 1).
+  const faceActions = useFaceActions({
+    me: me?._id,
+    photo: menuPhoto,
+    faces,
+    menu: faceMenu,
+    onFeedback: setFeedback,
+    openMenu: (extra) => {
+      if (menuPhoto) menu.open(menuPhoto, extra);
+    },
+  });
   const hasActions = menu.hasActions(menuPhoto, faceActions.extra.length);
   // WP50 fix-cyclus 3: de kiesstand op de foto ("Dit ben ik…", "Wie staat erop…").
   const pick = faceActions.pick;
@@ -184,7 +194,7 @@ function DetailContent({
   const title = photo ? formatPhotoDate(photo) : "Foto";
   const actions =
     hasActions && menuPhoto && !picking ? (
-      <ActionsButton onPress={() => menu.open(menuPhoto, faceActions.extra)} onDark={stand.view.black} />
+      <ActionsButton onPress={faceActions.onActions} busy={faceActions.waiting} onDark={stand.view.black} />
     ) : undefined;
   const header = (
     <Stack.Screen

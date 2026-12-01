@@ -1,6 +1,6 @@
 import { useMutation } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { router, usePreventRemove, type NativeStackNavigationOptions } from "expo-router";
+import { router, useIsFocused, usePreventRemove, type NativeStackNavigationOptions } from "expo-router";
 import { ConvexError } from "convex/values";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
@@ -29,6 +29,7 @@ import { Text } from "../components/Text";
 import { api } from "../convexApi";
 import { useScreenReader } from "../data/accessibility";
 import { READ_ONLY } from "../data/readOnly";
+import { useAppState } from "../data/useAppState";
 import { useLiveQuery } from "../data/useLiveQuery";
 import {
   chooseWho,
@@ -37,8 +38,9 @@ import {
   editMode,
   faceCrop,
   faceFrame,
-  faceMenuItems,
+  actionsMenu,
   faceMenuLabel,
+  faceMenuNow,
   faceRefusal,
   facesOn,
   founderFaceGroup,
@@ -78,8 +80,12 @@ export type PhotoFaces = {
   founderGroupId: Id<"groups"> | null;
 };
 
-/** Wat de probe meldt: de gezichten van één foto, of null (doet niet mee, of laadt nog). */
-export type FacesReport = { photoId: string; faces: PhotoFaces | null };
+/**
+ * Wat de probe meldt: de gezichten van één foto (null: doet niet mee, of
+ * laadt nog), en de gezichtsacties onder Acties (WP57 A6): `null` zolang die
+ * niet vaststaan, `[]` als er geen is.
+ */
+export type FacesReport = { photoId: string; faces: PhotoFaces | null; menu: FaceMenuItem[] | null };
 
 type FacePhoto = {
   photoId: Id<"photos">;
@@ -88,12 +94,16 @@ type FacePhoto = {
   isVideo?: boolean;
 };
 
+type MyGroups = FunctionReturnType<typeof api.groups.listMine>;
+
 // --- De reads (A-invarianten 1, 14) --------------------------------------------------
 
 /**
  * Laadt de gezichten van de foto in beeld en meldt ze aan het detail. Tekent
- * zelf niets. Een eigen grens: verdwijnt de foto of de toegang, dan meldt hij
- * "doet niet mee" en blijft het detail staan.
+ * zelf niets. WP57: de eigen groepen en `myConsent` hangen niet van de foto
+ * af en starten niet per foto opnieuw; de reads van de foto hebben een eigen
+ * grens. Lukt het laden niet, dan meldt hij "geen gezichtsactie" (A6), en
+ * blijft het detail staan.
  */
 export function PhotoFacesProbe({
   photoId,
@@ -108,71 +118,160 @@ export function PhotoFacesProbe({
   isVideo: boolean;
   onReport: (report: FacesReport) => void;
 }) {
-  if (READ_ONLY || isVideo) return <Report photoId={photoId} faces={null} onReport={onReport} />;
+  const now = faceMenuNow({
+    isVideo,
+    readOnly: READ_ONLY,
+    me,
+    routeGroupId,
+    photoGroups: undefined,
+    myGroups: undefined,
+    people: undefined,
+    consent: undefined,
+  });
+  if (now !== null) return <Report photoId={photoId} faces={null} menu={now} onReport={onReport} />;
   return (
-    <QueryBoundary key={photoId} fallback={() => <Report photoId={photoId} faces={null} onReport={onReport} />}>
-      <Probe photoId={photoId} routeGroupId={routeGroupId} me={me} onReport={onReport} />
+    <QueryBoundary
+      fallback={(_error, reset) => <FailedProbe photoId={photoId} reset={reset} onReport={onReport} />}
+    >
+      <GroupsProbe photoId={photoId} routeGroupId={routeGroupId} me={me} onReport={onReport} />
     </QueryBoundary>
   );
+}
+
+/**
+ * Na een fout in de eigen groepen of `myConsent`: geen gezichtsactie (A6). Bij
+ * een andere foto probeert de probe het opnieuw; zonder fout starten die twee
+ * reads niet per foto opnieuw.
+ */
+function FailedProbe({
+  photoId,
+  reset,
+  onReport,
+}: {
+  photoId: string;
+  reset: () => void;
+  onReport: (report: FacesReport) => void;
+}) {
+  const failedOn = useRef(photoId);
+  useEffect(() => {
+    if (photoId !== failedOn.current) reset();
+  }, [photoId, reset]);
+  return <Report photoId={photoId} faces={null} menu={[]} onReport={onReport} />;
 }
 
 function Report({
   photoId,
   faces,
+  menu,
   onReport,
 }: {
   photoId: string;
   faces: PhotoFaces | null;
+  menu: FaceMenuItem[] | null;
   onReport: (report: FacesReport) => void;
 }) {
+  // Een nieuwe lijst met dezelfde inhoud is geen nieuwe melding.
+  const menuKey = menu === null ? null : menu.join(",");
   useEffect(() => {
-    onReport({ photoId, faces });
-  }, [photoId, faces, onReport]);
+    const items = menuKey === null ? null : menuKey === "" ? [] : (menuKey.split(",") as FaceMenuItem[]);
+    onReport({ photoId, faces, menu: items });
+  }, [photoId, faces, menuKey, onReport]);
   return null;
 }
 
-function Probe({
-  photoId,
-  routeGroupId,
-  me,
-  onReport,
-}: {
+type ProbeProps = {
   photoId: Id<"photos">;
   routeGroupId: Id<"groups"> | null;
   me: Id<"users">;
   onReport: (report: FacesReport) => void;
-}) {
-  const photoGroups = useLiveQuery(api.albums.listForPhoto, { photoId });
+};
+
+/** De eigen groepen: heeft geen ervan de schakelaar aan, dan staat het meteen vast (A6). */
+function GroupsProbe(props: ProbeProps) {
   const myGroups = useLiveQuery(api.groups.listMine, {});
+  const { photoId, me, routeGroupId, onReport } = props;
+  const now = faceMenuNow({
+    isVideo: false,
+    readOnly: false,
+    me,
+    routeGroupId,
+    photoGroups: undefined,
+    myGroups,
+    people: undefined,
+    consent: undefined,
+  });
+  if (myGroups === undefined || now !== null) {
+    return <Report photoId={photoId} faces={null} menu={now} onReport={onReport} />;
+  }
+  return <ConsentProbe {...props} myGroups={myGroups} />;
+}
+
+function ConsentProbe(props: ProbeProps & { myGroups: MyGroups }) {
+  const consent = useLiveQuery(api.faces.myConsent, {});
+  const { photoId, onReport } = props;
+  return (
+    <QueryBoundary key={photoId} fallback={() => <Report photoId={photoId} faces={null} menu={[]} onReport={onReport} />}>
+      <Probe {...props} consent={consent} />
+    </QueryBoundary>
+  );
+}
+
+type PhotoProbeProps = ProbeProps & { myGroups: MyGroups; consent: boolean | undefined };
+
+function Probe(props: PhotoProbeProps) {
+  const { photoId, routeGroupId, me, myGroups, consent, onReport } = props;
+  const photoGroups = useLiveQuery(api.albums.listForPhoto, { photoId });
   const on = facesOn({ photoGroups, myGroups });
-  const founderGroupId = founderFaceGroup({ me, routeGroupId, photoGroups, myGroups }) as Id<"groups"> | null;
-  if (!on) return <Report photoId={photoId} faces={null} onReport={onReport} />;
-  return <OnPhotoProbe photoId={photoId} founderGroupId={founderGroupId} onReport={onReport} />;
+  const menu = faceMenuNow({
+    isVideo: false,
+    readOnly: false,
+    me,
+    routeGroupId,
+    photoGroups,
+    myGroups,
+    people: undefined,
+    consent,
+  });
+  if (!on || photoGroups === undefined) return <Report photoId={photoId} faces={null} menu={menu} onReport={onReport} />;
+  return <OnPhotoProbe {...props} photoGroups={photoGroups} />;
 }
 
 function OnPhotoProbe({
   photoId,
-  founderGroupId,
+  routeGroupId,
+  me,
+  myGroups,
+  consent,
+  photoGroups,
   onReport,
-}: {
-  photoId: Id<"photos">;
-  founderGroupId: Id<"groups"> | null;
-  onReport: (report: FacesReport) => void;
-}) {
+}: PhotoProbeProps & { photoGroups: FunctionReturnType<typeof api.albums.listForPhoto> }) {
   const data = useLiveQuery(api.faces.onPhoto, { photoId });
-  const consent = useLiveQuery(api.faces.myConsent, {});
+  const founderGroupId = founderFaceGroup({ me, routeGroupId, photoGroups, myGroups }) as Id<"groups"> | null;
   const faces = useMemo<PhotoFaces | null>(
     () => (data ? { people: data.people, faces: data.faces, consent, founderGroupId } : null),
     [data, consent, founderGroupId],
   );
-  return <Report photoId={photoId} faces={faces} onReport={onReport} />;
+  const menu = faceMenuNow({
+    isVideo: false,
+    readOnly: false,
+    me,
+    routeGroupId,
+    photoGroups,
+    myGroups,
+    people: data?.people,
+    consent,
+  });
+  return <Report photoId={photoId} faces={faces} menu={menu} onReport={onReport} />;
 }
 
-/** De gezichten van de foto in beeld uit de laatste melding, of null. */
+/**
+ * De gezichten van de foto in beeld uit de laatste melding, of null; en de
+ * gezichtsacties onder Acties, of null zolang die voor deze foto niet vaststaan.
+ */
 export function useFacesFor(photoId: string | undefined) {
   const [report, setReport] = useState<FacesReport | null>(null);
-  const faces = report !== null && report.photoId === photoId ? report.faces : null;
-  return { faces, onReport: setReport };
+  const mine = report !== null && report.photoId === photoId ? report : null;
+  return { faces: mine?.faces ?? null, menu: mine?.menu ?? null, onReport: setReport };
 }
 
 // --- "Op deze foto" (A-invariant 3) --------------------------------------------------------
@@ -283,18 +382,33 @@ type EditState = { photoId: string; role: EditRole; groupId: Id<"groups"> | null
  * De gezichtsactie onder Acties (`extra`, boven de bestaande), de bewerkstand
  * op de foto (`pick`), en wat daarbij in een blad staat: Wie is dit? en de
  * keuze achter "+ Lid" (`sheet`).
+ *
+ * WP57 (invariant 4, A7, besluit 1): Acties wacht tot de gezichtsactie
+ * vaststaat (`menu` van de probe). `onActions` is de tik op Acties: staat ze
+ * vast, dan opent `openMenu` meteen; anders één keer zodra ze vaststaat.
+ * `waiting` is true als dat merkbaar duurt ("bezig" in de knop).
  */
 export function useFaceActions({
   me,
   photo,
   faces,
+  menu,
   onFeedback,
+  openMenu,
 }: {
   me: Id<"users"> | undefined;
   photo: FacePhoto | undefined;
   faces: PhotoFaces | null;
+  menu: FaceMenuItem[] | null;
   onFeedback: (feedback: Feedback | null) => void;
-}): { extra: ExtraMenuItem[]; pick: FacePick | null; sheet: ReactNode } {
+  openMenu: (extra: ExtraMenuItem[]) => void;
+}): {
+  extra: ExtraMenuItem[];
+  pick: FacePick | null;
+  sheet: ReactNode;
+  onActions: () => void;
+  waiting: boolean;
+} {
   const assign = useMutation(api.faces.assign);
   const unassign = useMutation(api.faces.unassign);
   const setConsent = useMutation(api.faces.setConsent);
@@ -332,18 +446,8 @@ export function useFaceActions({
     }
   }, [open, state]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Zolang `myConsent` laadt, staat "Dit ben ik…" er niet: anders vraagt de app
-  // om toestemming die er misschien al is.
-  const items: FaceMenuItem[] =
-    me && photo
-      ? faceMenuItems({
-          on: faces !== null,
-          me,
-          people: faces?.people,
-          founderGroupId: faces?.founderGroupId ?? null,
-          isVideo: photo.isVideo === true,
-        }).filter((item) => item !== "thisIsMe" || faces?.consent !== undefined)
-      : [];
+  // A6: de gezichtsacties zodra ze vaststaan (het filter op `myConsent` zit in `faceMenuNow`).
+  const items: FaceMenuItem[] = (me && photo ? menu : null) ?? [];
 
   const perform = useCallback(
     (item: FaceMenuItem) => {
@@ -389,7 +493,14 @@ export function useFaceActions({
     [me, photoId, faces, onFeedback, setConsent, start],
   );
 
-  const extra = items.map((item) => ({ label: faceMenuLabel(item), onSelect: () => perform(item) }));
+  const extraFor = (list: readonly FaceMenuItem[]): ExtraMenuItem[] =>
+    list.map((item) => ({ label: faceMenuLabel(item), onSelect: () => perform(item) }));
+  const extra = extraFor(items);
+  const actions = useWaitingActions({
+    photoId,
+    items: me && photo ? menu : null,
+    open: (list) => openMenu(extraFor(list)),
+  });
 
   const role = state?.role ?? "member";
   const mode = editMode(role);
@@ -557,7 +668,58 @@ export function useFaceActions({
       </>
     ) : null;
 
-  return { extra, pick, sheet };
+  return { extra, pick, sheet, onActions: actions.tap, waiting: actions.busy };
+}
+
+/** Zo lang wachten is merkbaar: dan "bezig" in de knop (design.md §6). */
+const WAIT_NOTICE_MS = 500;
+
+/**
+ * WP57 A7: de tik op Acties, met `actionsMenu`. Het wachten vervalt bij een
+ * andere foto, een ander scherm in beeld of de app op de achtergrond.
+ */
+function useWaitingActions({
+  photoId,
+  items,
+  open,
+}: {
+  photoId: string | undefined;
+  items: FaceMenuItem[] | null;
+  open: (items: FaceMenuItem[]) => void;
+}): { tap: () => void; busy: boolean } {
+  const focused = useIsFocused();
+  const appState = useAppState();
+  const inView = focused && appState === "active";
+  const [waiting, setWaiting] = useState<string | null>(null);
+  // De ref houdt een tweede menu tegen, ook binnen één render.
+  const waitingRef = useRef<string | null>(null);
+  const openRef = useRef(open);
+  openRef.current = open;
+  const [slow, setSlow] = useState(false);
+
+  const apply = useCallback((next: { waiting: string | null; open: FaceMenuItem[] | null }) => {
+    waitingRef.current = next.waiting;
+    setWaiting(next.waiting);
+    if (next.open !== null) openRef.current(next.open);
+  }, []);
+
+  const tap = useCallback(() => {
+    apply(actionsMenu({ waiting: waitingRef.current, tap: true, photoId, items, inView }));
+  }, [apply, photoId, items, inView]);
+
+  useEffect(() => {
+    if (waitingRef.current === null) return;
+    apply(actionsMenu({ waiting: waitingRef.current, tap: false, photoId, items, inView }));
+  }, [apply, photoId, items, inView, waiting]);
+
+  useEffect(() => {
+    setSlow(false);
+    if (waiting === null) return;
+    const timer = setTimeout(() => setSlow(true), WAIT_NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [waiting]);
+
+  return { tap, busy: waiting !== null && slow };
 }
 
 /** De leden van de groep van de oprichter en wie toestemming gaf (alleen zolang de stand open is). */

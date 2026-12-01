@@ -508,13 +508,17 @@ export function useSelectionActions({
 // Rechtsboven in het detail: "Acties", met icoon en label (design.md §9).
 // WP46: `onDark` voor de kop over een foto op zwart (liggend schermvullend).
 // WP50 C1: ook in de kop van "Foto's met …", met een eigen label.
+// WP57 A7: `busy` als het menu merkbaar wacht op de gezichtsactie: een
+// spinner in de knop (design.md §6). De knop blijft even breed en reageert.
 export function ActionsButton({
   onPress,
   onDark = false,
+  busy = false,
   accessibilityLabel = "Acties voor deze foto",
 }: {
   onPress: () => void;
   onDark?: boolean;
+  busy?: boolean;
   accessibilityLabel?: string;
 }) {
   const { colors } = useTheme();
@@ -523,11 +527,18 @@ export function ActionsButton({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ busy }}
       onPress={onPress}
       hitSlop={space.s}
       style={({ pressed }) => [styles.actions, pressed && styles.pressed]}
     >
-      <Icon name="more" size={22} color={tint} />
+      {busy ? (
+        <View style={styles.actionsIcon}>
+          <ActivityIndicator size="small" color={tint} />
+        </View>
+      ) : (
+        <Icon name="more" size={22} color={tint} />
+      )}
       <Text variant="button" color="primary" style={onDark ? { color: tint } : undefined} maxFontSizeMultiplier={1.3}>
         Acties
       </Text>
@@ -593,6 +604,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.xs,
   },
   pressed: { opacity: 0.6 },
+  actionsIcon: { width: 22, height: 22, alignItems: "center", justifyContent: "center" },
 });
 
 // Voor de selectiebalk en de melding onderaan het raster.
