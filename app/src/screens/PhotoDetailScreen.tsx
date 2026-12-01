@@ -517,11 +517,18 @@ function PersonDetailContent({
   const at = ids.indexOf(current);
   const index = Math.max(0, at);
   const showing = shown !== undefined && at >= 0;
-  // A3, A4.3: doorladen tot de foto er is, en voordat de laatste geladen foto in beeld komt.
+  // A3, A4.3: doorladen tot de foto er is (één stap per nieuwe lijst), en
+  // voordat de laatste geladen foto in beeld komt (één stap per plek in de
+  // lijst). `loadMore` blijft dezelfde functie, dus laden alleen laat deze
+  // effecten niet opnieuw vragen (S1).
   const { loadMore } = chain;
   useEffect(() => {
-    if (view.step === "more" || (showing && at >= ids.length - PERSON_DETAIL_AHEAD)) loadMore();
-  }, [view.step, showing, at, ids.length, loadMore]);
+    if (view.step === "more") loadMore();
+  }, [view.list, view.step, loadMore]);
+  const nearEnd = showing && at >= ids.length - PERSON_DETAIL_AHEAD;
+  useEffect(() => {
+    if (nearEnd) loadMore();
+  }, [nearEnd, at, ids.length, loadMore]);
 
   const entry = showing ? shown[at] : undefined;
   const menu = usePhotoMenu({

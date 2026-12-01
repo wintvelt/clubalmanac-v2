@@ -130,10 +130,33 @@ export function PhotoFacesProbe({
   });
   if (now !== null) return <Report photoId={photoId} faces={null} menu={now} onReport={onReport} />;
   return (
-    <QueryBoundary fallback={() => <Report photoId={photoId} faces={null} menu={[]} onReport={onReport} />}>
+    <QueryBoundary
+      fallback={(_error, reset) => <FailedProbe photoId={photoId} reset={reset} onReport={onReport} />}
+    >
       <GroupsProbe photoId={photoId} routeGroupId={routeGroupId} me={me} onReport={onReport} />
     </QueryBoundary>
   );
+}
+
+/**
+ * Na een fout in de eigen groepen of `myConsent`: geen gezichtsactie (A6). Bij
+ * een andere foto probeert de probe het opnieuw; zonder fout starten die twee
+ * reads niet per foto opnieuw.
+ */
+function FailedProbe({
+  photoId,
+  reset,
+  onReport,
+}: {
+  photoId: string;
+  reset: () => void;
+  onReport: (report: FacesReport) => void;
+}) {
+  const failedOn = useRef(photoId);
+  useEffect(() => {
+    if (photoId !== failedOn.current) reset();
+  }, [photoId, reset]);
+  return <Report photoId={photoId} faces={null} menu={[]} onReport={onReport} />;
 }
 
 function Report({

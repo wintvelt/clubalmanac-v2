@@ -62,10 +62,13 @@ export function founderFaceGroup({
 export type FaceMenuItem = "thisIsMe" | "whoIsOn";
 
 /**
- * G2: één gezichtsactie onder Acties, boven de bestaande: "Wie staat erop…"
- * voor de oprichter, anders "Dit ben ik…" (ook als de caller er al op staat:
- * weghalen is de ✕ in de bewerkstand). Niet bij een foto die niet meedoet,
- * niet bij een filmpje (C8), en niet zolang `onPhoto` laadt.
+ * G2: welke gezichtsactie onder Acties staat, boven de bestaande: "Wie staat
+ * erop…" voor de oprichter, anders "Dit ben ik…" (ook als de caller er al op
+ * staat: weghalen is de ✕ in de bewerkstand). Geen bij een foto die niet
+ * meedoet of een filmpje (C8). Alleen de keuze zelf: of de actie al vaststaat
+ * (de reads geladen, ook `myConsent`), beslist `faceMenuNow` (WP57 A6), die
+ * deze functie pas aanroept als alles er is. Hier geeft `people` undefined
+ * dus geen actie, niet "wachten".
  */
 export function faceMenuItems({
   on,

@@ -359,25 +359,28 @@ export function usePhotosOf(userId: Id<"users">, groupId: Id<"groups"> | undefin
   }, []);
 
   const ready = fresh !== null;
-  const done = list?.isDone ?? false;
-  const shownBefore = list !== null;
-  const loaded = list?.items.length ?? 0;
-  const limit = own.limit;
-  // Een vraag om meer terwijl de huidige stap nog laadt, komt daarna (anders
-  // blijft het eind van het raster staan tot je opnieuw scrolt).
+  // De stand van nu, voor `loadMore`: die blijft dezelfde functie, zodat een
+  // effect dat hem aanroept niet opnieuw draait omdat er geladen wordt (S1).
+  const now = useRef({ key, ready, list, limit: own.limit });
+  now.current = { key, ready, list, limit: own.limit };
+  // Een vraag om meer tijdens een live verversing komt daarna (anders blijft
+  // het eind van het raster staan tot je opnieuw scrolt).
   const wanted = useRef(false);
   const loadMore = useCallback(() => {
-    // Nog geen lijst: de eerste stap komt vanzelf.
-    if (done || !shownBefore) return;
-    if (!ready) {
-      wanted.current = true;
+    const { key: k, ready: r, list: l, limit } = now.current;
+    // Nog geen lijst: de eerste stap komt vanzelf. Klaar: er is niets meer.
+    if (l === null || l.isDone) return;
+    const loaded = l.items.length;
+    if (!r) {
+      // Laadt de gevraagde stap nog, dan is deze vraag al onderweg: per vraag één stap.
+      if (limit <= loaded) wanted.current = true;
       return;
     }
     wanted.current = false;
     setChain((c) =>
-      c.key !== key || c.limit !== limit ? c : { ...c, limit: Math.max(c.limit, loaded) + PHOTOS_OF_STEP },
+      c.key !== k || c.limit !== limit ? c : { ...c, limit: Math.max(c.limit, loaded) + PHOTOS_OF_STEP },
     );
-  }, [ready, done, shownBefore, key, limit, loaded]);
+  }, []);
   useEffect(() => {
     if (ready && wanted.current) loadMore();
   }, [ready, loadMore]);
