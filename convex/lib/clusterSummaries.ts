@@ -10,9 +10,10 @@ import { hasCompleteFormats } from "./formatSet";
 // niet opgeteld (A1.2): `touchCluster` rekent een groepje opnieuw uit uit zijn
 // gezichten (`faces.by_cluster`), met per gezicht de groepscheck, precies de
 // regel van het vroegere `faces.clusters` (weg sinds WP56). Idempotent; een
-// gemiste aanroep herstelt de volgende. Een groepje is klein, dus dit kan in de transactie van de
-// wijziging. Aangeroepen op de plekken van A4; publicaties, de schakelaar en
-// een groep weg lopen via `reassessPhotos` (`touchPhoto`) en
+// gemiste aanroep herstelt de volgende. Een groepje is klein, dus dit kan in
+// de transactie van de wijziging. Aangeroepen op de plekken van A4;
+// publicaties, de schakelaar en een groep weg lopen via `reassessPhotos` (de
+// groepjes van de gezichten van elke foto, één keer per aanroep) en
 // `removeSummariesOfGroup`.
 
 export const SAMPLES = 3;

@@ -94,6 +94,9 @@ export const SWEEP_BATCH = 2000;
 const SWITCH_STUCK_MS = 2 * 60 * 60 * 1000;
 /** Besluit 15: hooguit één ronde over oude foto's per 24 uur, voor alle leden samen. */
 const ROUND_GAP_MS = 24 * 60 * 60 * 1000;
+/** WP56 §A10 N3: zo lang mag een gezicht op opnieuw indelen wachten voor MON1 het meldt; tot zoveel telt hij. */
+const RECHECK_STUCK_MS = 2 * 60 * 60 * 1000;
+const RECHECK_COUNT = 999;
 /** A11 (heraudit N3): zo lang mag het wissen van FC1 duren voor MON1 het meldt. */
 const WIPE_STUCK_MS = 60 * 60 * 1000;
 
@@ -633,9 +636,9 @@ async function writeState(ctx: MutationCtx, f: Doc<"faces">, next: FaceState): P
     }
   }
   // WP56: de markering van `assign`/`unassign` is na deze beoordeling klaar.
-  if (f.recheck === true) patch.recheck = undefined;
+  if (f.recheck !== undefined) patch.recheck = undefined;
   if (!changed) {
-    if (f.recheck === true) await ctx.db.patch(f._id, patch as Partial<Doc<"faces">>);
+    if (f.recheck !== undefined) await ctx.db.patch(f._id, patch as Partial<Doc<"faces">>);
     return false;
   }
   await ctx.db.patch(f._id, patch as Partial<Doc<"faces">>);
@@ -1006,7 +1009,10 @@ const reassessArgs = {
   changes: v.optional(v.array(referenceChangeArg)),
   /** De groepjes die de vorige stap niet meer herberekende. */
   touch: v.optional(v.array(v.string())),
-  /** De referenties waar deze beoordeling van uitgaat; de eerste stap legt ze vast. */
+  /**
+   * De referenties waar deze beoordeling van uitgaat, met zijn volgnummer. Gaat
+   * mee naar elke stap; pas de laatste legt ze vast (§A10 N1).
+   */
   snapshot: v.optional(snapshotArg),
 };
 const reassessArgsValidator = v.object(reassessArgs);
@@ -1015,17 +1021,12 @@ const reassessArgsValidator = v.object(reassessArgs);
  * WP56 §A2.1–A2.3: één stap van de beoordeling na een andere referentie. Elke
  * foto helemaal opnieuw (`classify`), maar zonder `touchPhoto`: alleen de
  * gezichten veranderen, en de groepjes van die gezichten één keer per stap.
- * Stopt op zijn budget en gaat verder in een volgende stap; de laatste plant
- * de beoordeling voor de referenties die daarbij veranderden.
+ * Stopt op zijn budget en gaat verder in een volgende stap; de laatste legt
+ * de referenties vast waar de beoordeling van uitging (§A10 N1: faalt een
+ * stap, dan ziet de volgende beoordeling van het lid het hele verschil nog) en
+ * plant de beoordeling voor de referenties die daarbij veranderden.
  */
 async function reassessStep(ctx: MutationCtx, a: Infer<typeof reassessArgsValidator>): Promise<void> {
-  if (a.snapshot) {
-    // Een latere beoordeling die al klaar is, wint (het volgnummer).
-    const row = await jobsOf(ctx, a.userId);
-    if (row && (row.refsSeq ?? 0) < a.snapshot.seq) {
-      await ctx.db.patch(row._id, { refs: a.snapshot.refs, refsSeq: a.snapshot.seq });
-    }
-  }
   const budget = new Budget(ctx, WORK);
   const cache = newCache();
   const touched = new Set<string>(a.touch ?? []);
@@ -1084,8 +1085,16 @@ async function reassessStep(ctx: MutationCtx, a: Infer<typeof reassessArgsValida
       ...(a.except ? { except: a.except } : {}),
       ...(changes.size > 0 ? { changes: [...changes].map(([userId, kind]) => ({ userId, kind })) } : {}),
       ...(rest.length > 0 ? { touch: rest } : {}),
+      ...(a.snapshot ? { snapshot: a.snapshot } : {}),
     });
     return;
+  }
+  if (a.snapshot) {
+    // Een latere beoordeling die al klaar is, wint (het volgnummer).
+    const row = await jobsOf(ctx, a.userId);
+    if (row && (row.refsSeq ?? 0) < a.snapshot.seq) {
+      await ctx.db.patch(row._id, { refs: a.snapshot.refs, refsSeq: a.snapshot.seq });
+    }
   }
   await scheduleReferenceChanges(ctx, changes, undefined);
 }
@@ -1549,7 +1558,7 @@ async function decide(
       ref: undefined,
       refScope: undefined,
       refPending: undefined,
-      recheck: true,
+      recheck: Date.now(),
     });
     marked = true;
   }
@@ -1576,7 +1585,7 @@ async function decide(
   } else if (on && !marked && faces.length > 0) {
     // "Staat erop": hij kan nu automatisch een gezicht krijgen, of een
     // aanwijzing met een plek vervalt.
-    await ctx.db.patch(faces[0]!._id, { recheck: true });
+    await ctx.db.patch(faces[0]!._id, { recheck: Date.now() });
     marked = true;
   }
   // Zonder gezicht van hem en "staat er niet op": het indelen verandert niets
@@ -2389,7 +2398,7 @@ async function markedFace(ctx: QueryCtx, take: number): Promise<Doc<"faces">[]> 
       .take(take)),
     ...(await ctx.db
       .query("faces")
-      .withIndex("by_recheck", (q) => q.eq("recheck", true))
+      .withIndex("by_recheck", (q) => q.gte("recheck", 0))
       .take(take)),
   ];
 }
@@ -2418,7 +2427,7 @@ export const classifyPhotos = internalMutation({
     for (const c of carried ?? []) changes.set(c.userId, c.kind);
     // De foto van de toewijzing eerst, als hij nog gemarkeerd is.
     const start =
-      first !== undefined && (await facesOfPhoto(ctx, first)).some((f) => f.refPending === true || f.recheck === true)
+      first !== undefined && (await facesOfPhoto(ctx, first)).some((f) => f.refPending === true || f.recheck !== undefined)
         ? [first]
         : [];
     const marked = (await markedFace(ctx, ASSIGN_STEP * 5)).map((f) => f.photoId);
@@ -2474,16 +2483,36 @@ export const markNotMember = mutation({
 
 // --- de wisronde (FC2) -------------------------------------------------------------------
 
+/** §A10 N3: zoveel rijen van `faceJobs` (één per lid met een planning) bekijkt het vangnet hooguit. */
+const JOBS_SCAN = 1000;
+
+/**
+ * WP56 §A10 N3, het vangnet: staan er gezichten gemarkeerd voor opnieuw
+ * indelen (`recheck`) of "oordeel volgt" (`refPending`), en staat er voor geen
+ * lid een stap van de keten klaar (`faceJobs.chainJob`), dan start hij de
+ * keten (`classifyPhotos`). Zo houdt een gezicht dat zijn lid verloor zijn
+ * kenmerken hooguit een uur, ook als de keten faalde (besluit 11).
+ */
+async function restartChain(ctx: MutationCtx): Promise<void> {
+  if ((await markedFace(ctx, 1)).length === 0) return;
+  for (const row of await ctx.db.query("faceJobs").take(JOBS_SCAN)) {
+    if (await isPending(ctx, row.chainJob)) return;
+  }
+  await ctx.scheduler.runAfter(0, internal.faces.classifyPhotos, {});
+}
+
 /**
  * Elk uur (cron "faces forget"): de kenmerken van een gezicht zonder lid
  * waarvan de 30 dagen voorbij zijn; het kader blijft, zonder groepje. En runs
  * ouder dan 14 dagen, behalve de laatste geslaagde (die heeft MON1 nodig).
+ * WP56 §A10 N3: ook het vangnet voor gemarkeerde gezichten (`restartChain`).
  */
 export const forgetExpired = internalMutation({
   args: {},
   returns: v.null(),
   handler: async (ctx) => {
     const now = Date.now();
+    await restartChain(ctx);
     const expired = await ctx.db
       .query("faces")
       .withIndex("by_expires", (q) => q.gte("expiresAt", 0).lte("expiresAt", now))
@@ -3546,6 +3575,17 @@ export async function faceDriftLines(ctx: { db: QueryCtx["db"] }): Promise<strin
       if (!photo || scan.failedOrientation !== orientationOf(photo)) continue;
       lines.push(`photos/${photo._id}: gezichten mislukt (${scan.failures} pogingen)`);
     }
+  }
+  // WP56 §A10 N3: gezichten die al meer dan twee uur op opnieuw indelen
+  // wachten (de keten faalde, en ook het vangnet van elk uur). Via de index,
+  // niet de hele tabel.
+  const waiting = await ctx.db
+    .query("faces")
+    .withIndex("by_recheck", (q) => q.gte("recheck", 0).lt("recheck", now - RECHECK_STUCK_MS))
+    .take(RECHECK_COUNT + 1);
+  if (waiting.length > 0) {
+    const count = waiting.length > RECHECK_COUNT ? `${RECHECK_COUNT}+` : `${waiting.length}`;
+    lines.push(`opnieuw indelen: ${count} gezicht(en) wachten er al langer dan 2 uur op (faces:classifyPhotos)`);
   }
   // Heraudit N3: een toestemming die langer dan een uur op "wissen" staat
   // (FC1 blijft hangen); het lid kan dan niet aanzetten (A-keuze 17).

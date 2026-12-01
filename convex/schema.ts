@@ -639,9 +639,10 @@ export default defineSchema({
     // als oude aanwijzing, R4) en haalt de markering weg.
     refPending: v.optional(v.boolean()),
     // WP56 §A3: de foto van dit gezicht moet opnieuw ingedeeld worden (na
-    // `assign` of `unassign`, die alleen het directe gevolg schrijven). De
-    // eerste beoordeling van de foto haalt de markering weg.
-    recheck: v.optional(v.boolean()),
+    // `assign` of `unassign`, die alleen het directe gevolg schrijven), sinds
+    // dit tijdstip. De eerste beoordeling van de foto haalt de markering weg;
+    // het uurlijkse vangnet en MON1 kijken naar het tijdstip (§A10 N3).
+    recheck: v.optional(v.number()),
   })
     .index("by_photo", ["photoId"])
     .index("by_user", ["userId"])
