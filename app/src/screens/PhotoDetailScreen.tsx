@@ -29,6 +29,7 @@ import { api } from "../convexApi";
 import { useAuthState } from "../data/authStateContext";
 import { useSharePhoto } from "../data/share";
 import { useLiveQuery } from "../data/useLiveQuery";
+import { personDetailStep, type PersonDetailStep, type PhotosOfList } from "../lib/faces";
 import { photoAlbumLines } from "../lib/myPhotos";
 import { DOUBLE_TAP_MS, tapIntent } from "../lib/photoDetailStand";
 import { formatPhotoDate, nextAfterRemoval, sortAlbumPhotos } from "../lib/photos";
@@ -56,7 +57,7 @@ import {
 } from "./PhotoMenu";
 import { WebPager } from "../components/WebPager";
 import { personPath, type FaceBase } from "../lib/groupRoutes";
-import { useFaceBase } from "./FaceScreens";
+import { usePhotosOf, useFaceBase, type PersonPhoto } from "./FaceScreens";
 import { LoadError } from "./GroupParts";
 import {
   FacePickOverlay,
@@ -179,8 +180,18 @@ function DetailContent({
     isVideo: entry.photo.video !== undefined,
   };
   // WP50: de gezichten van de foto in beeld, en de gezichtsacties boven de rest.
-  const { faces, onReport } = useFacesFor(entry?.albumPhoto.photoId);
-  const faceActions = useFaceActions({ me: me?._id, photo: menuPhoto, faces, onFeedback: setFeedback });
+  const { faces, menu: faceMenu, onReport } = useFacesFor(entry?.albumPhoto.photoId);
+  // WP57: Acties wacht tot de gezichtsactie vaststaat (invariant 4, besluit 1).
+  const faceActions = useFaceActions({
+    me: me?._id,
+    photo: menuPhoto,
+    faces,
+    menu: faceMenu,
+    onFeedback: setFeedback,
+    openMenu: (extra) => {
+      if (menuPhoto) menu.open(menuPhoto, extra);
+    },
+  });
   const hasActions = menu.hasActions(menuPhoto, faceActions.extra.length);
   // WP50 fix-cyclus 3: de kiesstand op de foto ("Dit ben ik…", "Wie staat erop…").
   const pick = faceActions.pick;
@@ -234,7 +245,7 @@ function DetailContent({
   const title = entry ? formatPhotoDate(entry.photo) : "Foto";
   const actions =
     hasActions && menuPhoto && !picking ? (
-      <ActionsButton onPress={() => menu.open(menuPhoto, faceActions.extra)} onDark={stand.view.black} />
+      <ActionsButton onPress={faceActions.onActions} busy={faceActions.waiting} onDark={stand.view.black} />
     ) : undefined;
   const header = (
     <Stack.Screen
@@ -398,13 +409,27 @@ function DetailContent({
 
 // --- WP50 C6: het detail van "Foto's met …" -------------------------------------------------
 
-type PersonEntry = FunctionReturnType<typeof api.faces.photosOf>[number];
+type PersonView = {
+  // De laatste lijst van de keten die het detail verwerkte, en zijn id's.
+  list: PhotosOfList<PersonPhoto> | null;
+  ids: string[] | null;
+  current: string;
+  // Null tot de eerste lijst er is.
+  step: PersonDetailStep["kind"] | null;
+};
+
+// Grens waarop het detail de volgende stap laadt: zoveel foto's voor het eind.
+const PERSON_DETAIL_AHEAD = 5;
 
 // Vegen door de foto's van "Foto's met …", in de volgorde van die lijst (de
 // backend: nieuwste eerst), met "In <groep>" of "Overal" zoals het raster.
 // Acties: Delen en de gezichtsacties; de rest hoort in het album. Zegt de
 // persoon "Ik sta hier niet op", dan verdwijnt de foto uit de lijst en gaat
 // het detail naar de volgende, zoals bij verwijderen (A-invariant 6).
+// WP57: een eigen keten van `photosOfPage` (het raster pauzeert eronder), die
+// doorlaadt voordat de laatste geladen foto in beeld komt. De foto in beeld
+// volgt `personDetailStep` (A4): staat de getikte foto er nog niet in, dan
+// "laden" en doorladen, nooit een andere foto.
 export function PersonPhotoDetailScreen({ kind }: { kind: "group" | "mine" | "profile" }) {
   const { userId, photoId, in: where } = useLocalSearchParams<{ userId: string; photoId: string; in?: string }>();
   const base = useFaceBase(kind);
@@ -451,35 +476,61 @@ function PersonDetailContent({
   const { colors } = useTheme();
   const routeGroupId = base.kind === "group" ? (base.groupId as Id<"groups">) : null;
   const groupId = inGroup && routeGroupId ? routeGroupId : undefined;
-  const shown = useLiveQuery(api.faces.photosOf, groupId ? { userId, groupId } : { userId });
+  const chain = usePhotosOf(userId, groupId);
   const me = useLiveQuery(api.users.profile, {});
   // Alleen Delen (`shareOnly`): de rol telt hier niet.
   const ctx = useMemo<MenuContext | undefined>(() => (me ? { me: me._id, role: "member" } : undefined), [me]);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
-  const ids = useMemo<string[]>(() => shown?.map((e) => e.photo._id) ?? [], [shown]);
-  const [current, setCurrent] = useState(initialPhotoId);
+  const [view, setView] = useState<PersonView>({ list: null, ids: null, current: initialPhotoId, step: null });
+  // Een nieuwe lijst: meteen de foto die erbij hoort (in dezelfde render, zodat
+  // er nooit even een andere foto staat).
+  if (chain.list && chain.list !== view.list) {
+    const nextIds = chain.list.items.map((e) => e.photo._id);
+    const step = personDetailStep({
+      ids: nextIds,
+      previous: view.ids,
+      isDone: chain.list.isDone,
+      current: view.current,
+    });
+    setView({
+      list: chain.list,
+      ids: nextIds,
+      current: step.kind === "show" ? step.photoId : view.current,
+      step: step.kind,
+    });
+  }
+  const shown = view.list?.items;
+  const ids = useMemo<string[]>(() => view.ids ?? [], [view.ids]);
+  const current = view.current;
   const stand = usePhotoDetailStand();
   const headerOptions = useDetailHeaderOptions(stand);
   const phone = usePhoneDetailLayout(stand);
   const [measuredPage, setMeasuredPage] = useState<{ width: number; height: number } | null>(null);
   const page = stand.allowed ? phone.page : measuredPage;
-  const list = useRef<FlatList<PersonEntry>>(null);
-  const previousIds = useRef<string[] | null>(null);
+  const list = useRef<FlatList<PersonPhoto>>(null);
 
+  // A4: de foto komt niet meer (alles geladen): terug naar het raster.
   useEffect(() => {
-    if (shown === undefined) return;
-    const before = previousIds.current ?? ids;
-    previousIds.current = ids;
-    const next = nextAfterRemoval(before, ids, current);
-    if (next === null) {
-      if (router.canGoBack()) router.back();
-      return;
-    }
-    if (next !== current) setCurrent(next);
-  }, [ids]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (view.step === "back" && router.canGoBack()) router.back();
+  }, [view.list, view.step]);
 
-  const index = Math.max(0, ids.indexOf(current));
-  const entry = shown?.[index];
+  const at = ids.indexOf(current);
+  const index = Math.max(0, at);
+  const showing = shown !== undefined && at >= 0;
+  // A3, A4.3: doorladen tot de foto er is (één stap per nieuwe lijst), en
+  // voordat de laatste geladen foto in beeld komt (één stap per plek in de
+  // lijst). `loadMore` blijft dezelfde functie, dus laden alleen laat deze
+  // effecten niet opnieuw vragen (S1).
+  const { loadMore } = chain;
+  useEffect(() => {
+    if (view.step === "more") loadMore();
+  }, [view.list, view.step, loadMore]);
+  const nearEnd = showing && at >= ids.length - PERSON_DETAIL_AHEAD;
+  useEffect(() => {
+    if (nearEnd) loadMore();
+  }, [nearEnd, at, ids.length, loadMore]);
+
+  const entry = showing ? shown[at] : undefined;
   const menu = usePhotoMenu({
     place: null,
     ctx,
@@ -497,8 +548,18 @@ function PersonDetailContent({
     exifOrientation: entry.photo.exifOrientation,
     isVideo: entry.photo.video !== undefined,
   };
-  const { faces, onReport } = useFacesFor(entry?.photo._id);
-  const faceActions = useFaceActions({ me: me?._id, photo: menuPhoto, faces, onFeedback: setFeedback });
+  const { faces, menu: faceMenu, onReport } = useFacesFor(entry?.photo._id);
+  // WP57: Acties wacht tot de gezichtsactie vaststaat (invariant 4, besluit 1).
+  const faceActions = useFaceActions({
+    me: me?._id,
+    photo: menuPhoto,
+    faces,
+    menu: faceMenu,
+    onFeedback: setFeedback,
+    openMenu: (extra) => {
+      if (menuPhoto) menu.open(menuPhoto, extra);
+    },
+  });
   const hasActions = menu.hasActions(menuPhoto, faceActions.extra.length);
   // WP50 fix-cyclus 3: de kiesstand op de foto ("Dit ben ik…", "Wie staat erop…").
   const pick = faceActions.pick;
@@ -530,13 +591,13 @@ function PersonDetailContent({
     />
   );
   const swipe = useSwipeInfo(index, ids.length, page?.width ?? 0);
-  const infoEntry = shown?.[swipe.infoIndex] ?? entry;
+  const infoEntry = showing ? (shown[swipe.infoIndex] ?? entry) : undefined;
   const pager = usePageInView(list, index, ids.length, page?.width);
 
   const showPage = (i: number) => {
     const id = ids[i];
     if (id && id !== current) {
-      setCurrent(id);
+      setView((v) => ({ ...v, current: id, step: "show" }));
       setFeedback(null);
     }
   };
@@ -548,7 +609,7 @@ function PersonDetailContent({
   const title = entry ? formatPhotoDate(entry.photo) : "Foto";
   const actions =
     hasActions && menuPhoto && !picking ? (
-      <ActionsButton onPress={() => menu.open(menuPhoto, faceActions.extra)} onDark={stand.view.black} />
+      <ActionsButton onPress={faceActions.onActions} busy={faceActions.waiting} onDark={stand.view.black} />
     ) : undefined;
   const header = (
     <Stack.Screen options={{ title, headerRight: actions ? () => actions : undefined, ...headerOptions, ...pickOptions }} />
@@ -590,7 +651,7 @@ function PersonDetailContent({
   );
   const photos =
     page &&
-    shown &&
+    showing &&
     (Platform.OS === "web" ? null : (
       <Animated.FlatList
         ref={list}
@@ -642,6 +703,7 @@ function PersonDetailContent({
     return (
       <>
         {header}
+        {chain.probes}
         {facesNode}
         {faceActions.sheet}
         <DetailStatusBar stand={stand} />
@@ -651,7 +713,7 @@ function PersonDetailContent({
           info={infoNode}
           feedback={feedbackNode}
           scrollKey={feedback ?? menu.sharing}
-          loading={shown === undefined ? <LoadingState label="Foto laden…" /> : undefined}
+          loading={showing ? undefined : <LoadingState label="Foto laden…" />}
           header={picking ? undefined : <DetailOverlayHeader stand={stand} title={title} right={actions} />}
         />
       </>
@@ -663,7 +725,8 @@ function PersonDetailContent({
       {header}
       {facesNode}
       {faceActions.sheet}
-      {shown === undefined ? (
+      {chain.probes}
+      {!showing ? (
         <LoadingState label="Foto laden…" />
       ) : (
         <PhotoDetailLayout
