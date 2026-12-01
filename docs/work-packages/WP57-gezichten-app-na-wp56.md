@@ -56,6 +56,10 @@ Bij "Foto's van …" ziet een lid alle foto's van dat lid, niet alleen de nieuws
 
 ---
 
+## Besluiten na A (regie)
+
+- **Besluit 1 (regie, 2026-12-01, D1):** Acties wacht in alle drie de detailschermen: album (`DetailContent` in `PhotoDetailScreen.tsx`), Mijn foto's (`MyPhotoDetailScreen.tsx`) en "Foto's van …". Centraal in `FaceParts.tsx`; de scope groeit met `MyPhotoDetailScreen.tsx`. Reden: Wouter zag het halve menu juist in het album.
+
 ## Spec-criticus aanvullingen (A vult in)
 
 > A, 2026-12-01. Geen pariteit met de oude app: v1 had geen gezichtsherkenning.
