@@ -28,7 +28,6 @@ import {
   sameSummary,
   touchCluster,
   touchClusters,
-  touchPhoto,
   writeSummary,
 } from "./lib/clusterSummaries";
 
@@ -254,35 +253,84 @@ async function embeddingOf(ctx: QueryCtx, faceId: Id<"faces">): Promise<Doc<"fac
 // --- indelen (A4) ---------------------------------------------------------------
 
 type Mode = "first" | "again" | "reassess";
-type ReferenceCache = Map<Id<"users">, Reference[]>;
 
 type Reference = {
   faceId: Id<"faces">;
   photoId: Id<"photos">;
   embedding: number[];
   scope?: string;
-  /** Besluit 20: de foto van de referentie staat in een groep met de schakelaar aan. */
-  active: boolean;
 };
 
 /**
- * Of een referentie voor een foto in deze (actieve) groepen telt (besluit
- * 16c). Voor het oordeel van A4.1 (`forVerdict`) telt bovendien alleen een
- * referentie op een foto in een groep met de schakelaar aan (besluit 20).
+ * WP56 §A2.2: wat het indelen één keer per aanroep leest, niet per foto: de
+ * referenties per lid, de toestemming, de leden per groep, of een groep de
+ * schakelaar aan heeft, en de groepen met de schakelaar aan per foto. Of een
+ * referentie op een foto in zo'n groep staat (besluit 20), zoekt hij pas op
+ * als het oordeel van besluit 16 nodig is.
  */
-function countsFor(r: Reference, photoId: Id<"photos">, photoGroups: string[], forVerdict = false): boolean {
-  if (forVerdict && !r.active) return false;
+type ClassifyCache = {
+  refs: Map<Id<"users">, Reference[]>;
+  consent: Map<Id<"users">, boolean>;
+  members: Map<Id<"groups">, Id<"users">[]>;
+  groupOn: Map<Id<"groups">, boolean>;
+  active: Map<Id<"photos">, Id<"groups">[]>;
+};
+
+function newCache(): ClassifyCache {
+  return { refs: new Map(), consent: new Map(), members: new Map(), groupOn: new Map(), active: new Map() };
+}
+
+async function consentOf(ctx: QueryCtx, cache: ClassifyCache, userId: Id<"users">): Promise<boolean> {
+  let on = cache.consent.get(userId);
+  if (on === undefined) {
+    on = await hasConsent(ctx, userId);
+    cache.consent.set(userId, on);
+  }
+  return on;
+}
+
+/** Besluit 20: de groepen van de foto met de schakelaar aan; elke groep één keer gelezen. */
+async function activeGroupsCached(ctx: QueryCtx, cache: ClassifyCache, photoId: Id<"photos">): Promise<Id<"groups">[]> {
+  const known = cache.active.get(photoId);
+  if (known) return known;
+  const out: Id<"groups">[] = [];
+  for (const groupId of await groupsOfPhoto(ctx, photoId)) {
+    let on = cache.groupOn.get(groupId);
+    if (on === undefined) {
+      on = (await ctx.db.get(groupId))?.faceRecognition === true;
+      cache.groupOn.set(groupId, on);
+    }
+    if (on) out.push(groupId);
+  }
+  cache.active.set(photoId, out);
+  return out;
+}
+
+async function membersOf(ctx: QueryCtx, cache: ClassifyCache, groupId: Id<"groups">): Promise<Id<"users">[]> {
+  let ids = cache.members.get(groupId);
+  if (!ids) {
+    ids = (
+      await ctx.db
+        .query("memberships")
+        .withIndex("by_group", (q) => q.eq("groupId", groupId))
+        .collect()
+    ).map((m) => m.userId);
+    cache.members.set(groupId, ids);
+  }
+  return ids;
+}
+
+/** Of een referentie voor een foto in deze (actieve) groepen telt (besluit 16c). */
+function countsFor(r: Reference, photoId: Id<"photos">, photoGroups: string[]): boolean {
   return r.photoId !== photoId && (r.scope === undefined || photoGroups.includes(r.scope));
 }
 
 /**
- * De nieuwste 50 referenties met kenmerken van een lid (A4.1). `scope`: een
- * referentie van de oprichter van groep G telt alleen bij foto's in G
- * (besluit 16c); zonder scope telt hij in alle groepen van het lid.
+ * De nieuwste 50 referenties met kenmerken van een lid (A4.1): met de hand
+ * aangewezen gezichten met een positief oordeel. Ook de basis van de
+ * vergelijking in `reassessUser` (WP56 §A1.2: wat telt is wat in of uit de 50 gaat).
  */
-async function referencesOf(ctx: QueryCtx, userId: Id<"users">, cache: ReferenceCache): Promise<Reference[]> {
-  const cached = cache.get(userId);
-  if (cached) return cached;
+async function referenceFaces(ctx: QueryCtx, userId: Id<"users">): Promise<Doc<"faces">[]> {
   const rows: Doc<"faces">[] = [];
   for (const how of ["member", "founder"] as const) {
     rows.push(
@@ -293,19 +341,36 @@ async function referencesOf(ctx: QueryCtx, userId: Id<"users">, cache: Reference
         .take(REFERENCES_PER_MEMBER * 2)),
     );
   }
-  const refs: Reference[] = [];
-  for (const f of rows
+  return rows
     .filter((f) => f.hasEmbedding === true && f.ref === true)
     .sort((a, b) => b._creationTime - a._creationTime)
-    .slice(0, REFERENCES_PER_MEMBER)) {
+    .slice(0, REFERENCES_PER_MEMBER);
+}
+
+/**
+ * De referenties van een lid met hun kenmerken (A4.1). `scope`: een
+ * referentie van de oprichter van groep G telt alleen bij foto's in G
+ * (besluit 16c); zonder scope telt hij in alle groepen van het lid.
+ */
+async function referencesOf(ctx: QueryCtx, userId: Id<"users">, cache: ClassifyCache): Promise<Reference[]> {
+  const cached = cache.refs.get(userId);
+  if (cached) return cached;
+  const refs: Reference[] = [];
+  for (const f of await referenceFaces(ctx, userId)) {
     const e = await embeddingOf(ctx, f._id);
-    if (e) {
-      const active = (await activeGroupsOfPhoto(ctx, f.photoId)).length > 0;
-      refs.push({ faceId: f._id, photoId: f.photoId, embedding: e.embedding, scope: f.refScope, active });
-    }
+    if (e) refs.push({ faceId: f._id, photoId: f.photoId, embedding: e.embedding, scope: f.refScope });
   }
-  cache.set(userId, refs);
+  cache.refs.set(userId, refs);
   return refs;
+}
+
+/** WP56: een referentie in de vergelijking van `reassessUser`: het gezicht en waar hij telt. */
+function referenceEntry(f: Doc<"faces">): string {
+  return f.refScope === undefined ? f._id : `${f._id}@${f.refScope}`;
+}
+
+function faceOfEntry(entry: string): string {
+  return entry.split("@")[0]!;
 }
 
 /** Open gezichten (A4 Groepjes 1) uit de vector-index, nagekeken in deze transactie. */
@@ -366,6 +431,8 @@ const REFERENCES_BEFORE_CHECK = 3;
  * (`neverRef`, N3). Met al 3 referenties die voor deze foto gelden (N4: van
  * het lid zelf, of van een oprichter van een groep van de foto), alleen als
  * het op een daarvan lijkt. Zonder kenmerken (nog) niet te beoordelen.
+ * "Oordeel volgt" (`refPending`, na `assign` of `assignCluster`) wordt altijd
+ * beoordeeld, nooit als oude aanwijzing (R4).
  */
 async function referenceVerdict(
   ctx: MutationCtx,
@@ -373,19 +440,23 @@ async function referenceVerdict(
   f: Doc<"faces">,
   embedding: number[] | undefined,
   photoGroups: string[],
-  cache: ReferenceCache,
-  rejudge = false,
+  cache: ClassifyCache,
 ): Promise<boolean | undefined> {
   if (f.notMember === true || f.neverRef === true) return false;
-  // A6b: "oordeel volgt" (assignCluster) wordt altijd beoordeeld, nooit als R4.
-  if (!rejudge && f.refPending !== true && f.userId === d.userId && isManual(f.how)) {
+  if (f.refPending !== true && f.userId === d.userId && isManual(f.how)) {
     if (f.ref !== undefined) return f.ref;
     // Met de hand aangewezen vóór het oordeel bestond (R4): geen voorbeeld,
     // tot het lid of de oprichter het opnieuw aanwijst.
     if (embedding !== undefined) return false;
   }
   if (embedding === undefined) return undefined;
-  const others = (await referencesOf(ctx, d.userId, cache)).filter((r) => countsFor(r, f.photoId, photoGroups, true));
+  const others: Reference[] = [];
+  for (const r of await referencesOf(ctx, d.userId, cache)) {
+    if (!countsFor(r, f.photoId, photoGroups)) continue;
+    // Besluit 20: voor het oordeel telt alleen een referentie op een foto in een groep met de schakelaar aan.
+    if ((await activeGroupsCached(ctx, cache, r.photoId)).length === 0) continue;
+    others.push(r);
+  }
   return others.length < REFERENCES_BEFORE_CHECK || others.some((r) => cosine(embedding, r.embedding) >= THRESHOLD);
 }
 
@@ -397,14 +468,16 @@ async function referenceVerdict(
  * - `reassess`: Convex beoordeelt opnieuw (nieuwe referentie, kring, beslissing);
  *   een gezicht in een open groepje blijft daar, een gezicht dat zijn lid
  *   verliest, verliest zijn kenmerken.
+ * Met `touched` herberekent de aanroeper de geraakte groepjes zelf, één keer
+ * per aanroep (WP56 §A2.2); zonder doet `classify` het meteen.
  */
 async function classify(
   ctx: MutationCtx,
   photoId: Id<"photos">,
   mode: Mode,
   near: Id<"faceEmbeddings">[] = [],
-  cache: ReferenceCache = new Map(),
-  rejudge?: Id<"faces">,
+  cache: ClassifyCache = newCache(),
+  touched?: Set<string>,
 ): Promise<Map<Id<"users">, Set<Id<"faces">>>> {
   const now = Date.now();
   const faces = (await facesOfPhoto(ctx, photoId)).sort((a, b) => a._creationTime - b._creationTime);
@@ -416,10 +489,10 @@ async function classify(
   }
   const decisions = new Map<Id<"users">, Doc<"photoPeople">>();
   for (const [userId, d] of await decisionsOf(ctx, photoId)) {
-    if (await hasConsent(ctx, userId)) decisions.set(userId, d);
+    if (await consentOf(ctx, cache, userId)) decisions.set(userId, d);
   }
   // Besluit 20: alleen groepen met de schakelaar aan tellen (kring, groepjes, oordeel).
-  const active = await activeGroupsOfPhoto(ctx, photoId);
+  const active = await activeGroupsCached(ctx, cache, photoId);
   const photoGroups = active as string[];
 
   const assigned = new Map<Id<"faces">, { userId: Id<"users">; how: How; ref?: boolean; scope?: string }>();
@@ -441,7 +514,7 @@ async function classify(
       }
     }
     if (best) {
-      const ref = await referenceVerdict(ctx, d, best, embeddings.get(best._id), photoGroups, cache, best._id === rejudge);
+      const ref = await referenceVerdict(ctx, d, best, embeddings.get(best._id), photoGroups, cache);
       assigned.set(best._id, { userId: d.userId, how: d.by, ref, ...(d.scope ? { scope: d.scope } : {}) });
       taken.add(d.userId);
     }
@@ -453,13 +526,9 @@ async function classify(
   );
   const candidates = new Set<Id<"users">>();
   for (const groupId of active) {
-    const members = await ctx.db
-      .query("memberships")
-      .withIndex("by_group", (q) => q.eq("groupId", groupId))
-      .collect();
-    for (const m of members) {
-      if (excluded.has(m.userId) || taken.has(m.userId) || candidates.has(m.userId)) continue;
-      if (await hasConsent(ctx, m.userId)) candidates.add(m.userId);
+    for (const userId of await membersOf(ctx, cache, groupId)) {
+      if (excluded.has(userId) || taken.has(userId) || candidates.has(userId)) continue;
+      if (await consentOf(ctx, cache, userId)) candidates.add(userId);
     }
   }
   const eligible = faces.filter((f) => !assigned.has(f._id) && embeddings.has(f._id) && f.notMember !== true);
@@ -485,7 +554,7 @@ async function classify(
   // 3. Schrijven; bij de eerste verwerking de groepjes.
   const pool = mode === "first" ? await openNeighbours(ctx, near, photoId, now) : [];
   const refsAfter = new Map<Id<"users">, Set<Id<"faces">>>();
-  const touched = new Set<string>();
+  const changed = new Set<string>();
   const forget: FaceState = {
     userId: undefined,
     how: undefined,
@@ -542,27 +611,34 @@ async function classify(
     if (!a) next.neverRef = f.neverRef;
     // WP53: een gewijzigd gezicht in een groepje → dat groepje opnieuw samenvatten.
     if (await writeState(ctx, f, next)) {
-      if (f.cluster !== undefined) touched.add(f.cluster);
-      if (next.cluster !== undefined) touched.add(next.cluster);
+      if (f.cluster !== undefined) changed.add(f.cluster);
+      if (next.cluster !== undefined) changed.add(next.cluster);
     }
   }
-  await touchClusters(ctx, touched);
+  if (touched) for (const c of changed) touched.add(c);
+  else await touchClusters(ctx, changed);
   return refsAfter;
 }
 
+/** Schrijft de nieuwe stand van een gezicht als die verschilt; haalt `recheck` altijd weg. */
 async function writeState(ctx: MutationCtx, f: Doc<"faces">, next: FaceState): Promise<boolean> {
-  const patch: Partial<FaceState> = {};
+  const patch: Record<string, unknown> = {};
   let changed = false;
   for (const key of STATE_KEYS) {
     const before = f[key];
     const after = next[key];
     if (before !== after) {
-      (patch as Record<string, unknown>)[key] = after;
+      patch[key] = after;
       changed = true;
     }
   }
-  if (!changed) return false;
-  await ctx.db.patch(f._id, patch);
+  // WP56: de markering van `assign`/`unassign` is na deze beoordeling klaar.
+  if (f.recheck === true) patch.recheck = undefined;
+  if (!changed) {
+    if (f.recheck === true) await ctx.db.patch(f._id, patch as Partial<Doc<"faces">>);
+    return false;
+  }
+  await ctx.db.patch(f._id, patch as Partial<Doc<"faces">>);
   // De kenmerken volgen: weg als het gezicht ze niet meer mag hebben, en
   // `open` gelijk voor de vector-index.
   if (next.hasEmbedding !== true) {
@@ -580,6 +656,11 @@ async function writeState(ctx: MutationCtx, f: Doc<"faces">, next: FaceState): P
  * vervallen referentie alleen een beoordeling in Convex.
  */
 type ReferenceChanges = Map<Id<"users">, "added" | "lost">;
+
+const referenceChangeArg = v.object({
+  userId: v.id("users"),
+  kind: v.union(v.literal("added"), v.literal("lost")),
+});
 
 function referenceChanges(
   before: Map<Id<"users">, Set<Id<"faces">>> | Set<Id<"users">>,
@@ -602,7 +683,9 @@ function referenceChanges(
 /**
  * Per lid hooguit één beoordeling die nog niet liep (heraudit N1): staat er
  * al een, dan doet een nieuwe niets, of vervangt hem als de nieuwe ook een
- * ronde mag geven en de oude niet.
+ * ronde mag geven en de oude niet. De wachtende beoordeling neemt de nieuwe
+ * wijziging vanzelf mee: hij kijkt pas bij het lopen naar de referenties
+ * (WP56 §A2.3).
  */
 async function scheduleReferenceChanges(
   ctx: MutationCtx,
@@ -639,7 +722,7 @@ async function setJobs(
   ctx: MutationCtx,
   userId: Id<"users">,
   row: Doc<"faceJobs"> | null,
-  patch: Partial<Pick<Doc<"faceJobs">, "reassessJob" | "reassessRescan" | "roundJob">>,
+  patch: Partial<Omit<Doc<"faceJobs">, "_id" | "_creationTime" | "userId">>,
 ): Promise<void> {
   if (row) await ctx.db.patch(row._id, patch);
   else await ctx.db.insert("faceJobs", { userId, ...patch });
@@ -671,15 +754,19 @@ function needsService(f: Doc<"faces">): boolean {
 // --- nieuwe beoordelingen (A4.4, gepland) --------------------------------------------
 
 /**
- * Beoordeelt foto's opnieuw in Convex. Met `rescan` (een ronde, besluit 15)
- * gaat een foto met een gezicht zonder kenmerken (en zonder lid of markering)
- * ook opnieuw door de service.
+ * Beoordeelt foto's helemaal opnieuw in Convex (een publicatie, de
+ * schakelaar, een lid weg, een nieuw lid). Met `rescan` (een ronde, besluit
+ * 15) gaat een foto met een gezicht zonder kenmerken (en zonder lid of
+ * markering) ook opnieuw door de service. WP56 §A2.2: de referenties en de
+ * leden één keer per aanroep, en elk groepje één keer per aanroep.
  */
 export const reassessPhotos = internalMutation({
   args: { photoIds: v.array(v.id("photos")), rescan: v.boolean(), round: v.optional(v.number()) },
   returns: v.null(),
   handler: async (ctx, { photoIds, rescan, round }) => {
-    const cache: ReferenceCache = new Map();
+    const cache = newCache();
+    const touched = new Set<string>();
+    const changes: ReferenceChanges = new Map();
     for (const photoId of photoIds) {
       const scan = await ctx.db
         .query("faceScans")
@@ -692,12 +779,14 @@ export const reassessPhotos = internalMutation({
         await recordRound(ctx, round ?? Date.now());
       }
       const before = referencesOn(faces);
-      const after = await classify(ctx, photoId, "reassess", [], cache);
+      const after = await classify(ctx, photoId, "reassess", [], cache, touched);
       // WP53: publicaties, de schakelaar of de groep veranderden misschien
       // zonder dat een gezicht veranderde; de groepjes van de foto opnieuw.
-      await touchPhoto(ctx, photoId);
-      await afterReferenceChange(ctx, before, after, photoId);
+      for (const f of await facesOfPhoto(ctx, photoId)) if (f.cluster !== undefined) touched.add(f.cluster);
+      referenceChanges(before, after, changes);
     }
+    await touchClusters(ctx, touched);
+    await scheduleReferenceChanges(ctx, changes, photoIds.length === 1 ? photoIds[0] : undefined);
     return null;
   },
 });
@@ -746,11 +835,23 @@ async function photosInGroup(ctx: QueryCtx, groupId: Id<"groups">): Promise<Id<"
 }
 
 /**
- * Een referentie kwam erbij of ging weg: de foto's in de groepen van het lid,
- * meteen in Convex. Met `rescan` (een nieuwe toewijzing met de hand) ook een
- * ronde langs de service, hooguit één per 24 uur voor alle leden samen
- * (besluit 15). Valt hij binnen 24 uur na het begin van de vorige ronde, dan
- * wacht de ronde tot `slot`; rondes op hetzelfde `slot` horen samen.
+ * Een referentie kwam erbij of ging weg (WP56 §A2.1). Alleen de foto's
+ * waarvan de uitkomst door dit lid kan veranderen, gaan opnieuw:
+ * - wat in de nieuwste 50 kwam: elk gezicht met kenmerken dat niet met de
+ *   hand is aangewezen en geen "geen lid" heeft, en op zo'n referentie lijkt
+ *   (de vector-index, in `lookalikes`). Ook een gezicht van een ander lid,
+ *   want het indelen gaat per foto (§A1.1);
+ * - wat uit de nieuwste 50 ging: de foto's waar het lid automatisch op staat.
+ *   Een vervallen referentie kan alleen een gezicht veranderen dat hij won.
+ * De vergelijking is met de referenties die de vorige beoordeling verwerkte
+ * (`faceJobs.refs`); zonder vorige beoordeling telt alles. Zo neemt één
+ * beoordeling alle wijzigingen mee die er sinds de vorige bij kwamen.
+ *
+ * Met `rescan` (een nieuwe toewijzing met de hand) ook een ronde langs de
+ * service, hooguit één per 24 uur voor alle leden samen (besluit 15). Valt
+ * hij binnen 24 uur na het begin van de vorige ronde, dan wacht de ronde tot
+ * `slot`; rondes op hetzelfde `slot` horen samen. De uitgestelde aanroep
+ * doet alleen de ronde.
  */
 export const reassessUser = internalMutation({
   args: {
@@ -761,38 +862,398 @@ export const reassessUser = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, { userId, rescan, except, slot }) => {
-    const memberships = await ctx.db
+    if (rescan) await roundFor(ctx, userId, except, slot);
+    if (slot !== undefined) return null;
+    // Zonder toestemming heeft het lid geen referenties en geen gezichten meer (FC1).
+    if (!(await hasConsent(ctx, userId))) return null;
+    const window = (await referenceFaces(ctx, userId)).map(referenceEntry);
+    const row = await jobsOf(ctx, userId);
+    const prev = row?.refs;
+    const added = prev ? window.filter((r) => !prev.includes(r)) : window;
+    const lost = prev ? prev.some((r) => !window.includes(r)) : true;
+    if (added.length === 0 && !lost) return null;
+    const seq = (row?.seq ?? 0) + 1;
+    await setJobs(ctx, userId, row, { seq });
+    const snapshot = { seq, refs: window };
+    if (added.length > 0) {
+      await ctx.scheduler.runAfter(0, internal.faces.lookalikes, {
+        userId,
+        added: added.map((r) => faceOfEntry(r) as Id<"faces">),
+        lost,
+        snapshot,
+        ...(except ? { except } : {}),
+      });
+    } else {
+      await reassessStep(ctx, { userId, photoIds: [], auto: AUTO_FROM_START, snapshot, ...(except ? { except } : {}) });
+    }
+    return null;
+  },
+});
+
+/** Besluit 15: de ronde nu, of uitgesteld tot 24 uur na het begin van de vorige (hooguit één per lid, N1). */
+async function roundFor(
+  ctx: MutationCtx,
+  userId: Id<"users">,
+  except: Id<"photos"> | undefined,
+  slot: number | undefined,
+): Promise<void> {
+  const now = Date.now();
+  const lastRound = await lastRoundStart(ctx);
+  const allowed =
+    lastRound === undefined || now - lastRound >= ROUND_GAP_MS || (slot !== undefined && lastRound >= slot);
+  if (allowed) {
+    await ctx.scheduler.runAfter(0, internal.faces.markRound, { userId, round: now });
+    return;
+  }
+  // De ronde zelf na de 24 uur (hij gaat niet verloren); hooguit één uitgestelde per lid (heraudit N1).
+  const row = await jobsOf(ctx, userId);
+  if (row && (await isPending(ctx, row.roundJob))) return;
+  const next = lastRound + ROUND_GAP_MS;
+  const jobId = await ctx.scheduler.runAt(next, internal.faces.reassessUser, {
+    userId,
+    rescan: true,
+    ...(except ? { except } : {}),
+    slot: next,
+  });
+  await setJobs(ctx, userId, row, { roundJob: jobId });
+}
+
+/** WP56: zoveel gezichten per keer bij de ronde en bij de automatische gezichten van een lid. */
+const ROUND_PAGE = 200;
+const AUTO_PAGE = 100;
+/** Na zoveel foto's kijkt een stap naar zijn budget. */
+const CHECK_PHOTOS = 10;
+/** Het begin van de automatische gezichten van een lid (een cursor op `_creationTime`). */
+const AUTO_FROM_START = -1;
+
+/**
+ * WP56: een geplande stap leest hooguit dit. Ruim onder de grenzen van Convex
+ * en onder 8.000 documenten per aanroep (§A4.3), met ruimte voor het laatste
+ * stuk werk en de groepjes.
+ */
+const WORK: { databaseQueries: number; documentsRead: number; bytesRead: number } = {
+  databaseQueries: 2400,
+  documentsRead: 5500,
+  bytesRead: 5 * 1024 * 1024,
+};
+
+/**
+ * Besluit 15, de ronde (WP56 §A2.5): de foto's met een gezicht zonder
+ * kenmerken, zonder lid en zonder "geen lid" (`faces.by_service`), in een
+ * groep van het lid met de schakelaar aan en al eens verwerkt, gaan opnieuw
+ * door de service. Hij leest alleen zulke gezichten, niet elke foto van de
+ * groepen; in stappen met een cursor.
+ */
+export const markRound = internalMutation({
+  args: { userId: v.id("users"), round: v.number(), after: v.optional(v.number()) },
+  returns: v.null(),
+  handler: async (ctx, { userId, round, after }) => {
+    const groups = new Set<Id<"groups">>();
+    for (const m of await ctx.db
       .query("memberships")
       .withIndex("by_user", (q) => q.eq("userId", userId))
-      .collect();
-    const photoIds = new Set<Id<"photos">>();
-    for (const m of memberships) for (const p of await photosInGroup(ctx, m.groupId)) photoIds.add(p);
-    if (except) photoIds.delete(except);
-    if (!rescan) {
-      await scheduleReassess(ctx, [...photoIds], false);
-      return null;
+      .collect()) {
+      if ((await ctx.db.get(m.groupId))?.faceRecognition === true) groups.add(m.groupId);
     }
-    const now = Date.now();
-    const lastRound = await lastRoundStart(ctx);
-    const allowed =
-      lastRound === undefined || now - lastRound >= ROUND_GAP_MS || (slot !== undefined && lastRound >= slot);
-    if (allowed) {
-      await scheduleReassess(ctx, [...photoIds], true, now);
-      return null;
+    if (groups.size === 0) return null;
+    const budget = new Budget(ctx, WORK);
+    const seen = new Set<Id<"photos">>();
+    let cursor = after ?? AUTO_FROM_START;
+    let recorded = false;
+    for (;;) {
+      const page = await ctx.db
+        .query("faces")
+        .withIndex("by_service", (q) =>
+          q.eq("hasEmbedding", undefined).eq("userId", undefined).eq("notMember", undefined).gt("_creationTime", cursor),
+        )
+        .take(ROUND_PAGE);
+      if (page.length === 0) return null;
+      for (const f of page) {
+        cursor = f._creationTime;
+        if (seen.has(f.photoId)) continue;
+        seen.add(f.photoId);
+        if (!(await groupsOfPhoto(ctx, f.photoId)).some((g) => groups.has(g))) continue;
+        const scan = await ctx.db
+          .query("faceScans")
+          .withIndex("by_photo", (q) => q.eq("photoId", f.photoId))
+          .first();
+        if (scan?.firstResultAt === undefined) continue;
+        if (!scan.todo || !scan.again) await ctx.db.patch(scan._id, { todo: true, again: true });
+        if (!recorded) {
+          await recordRound(ctx, round);
+          recorded = true;
+        }
+      }
+      if (await budget.now()) {
+        await ctx.scheduler.runAfter(0, internal.faces.markRound, { userId, round, after: cursor });
+        return null;
+      }
     }
-    // Nu alleen in Convex; de ronde zelf na de 24 uur (hij gaat niet verloren).
-    if (slot === undefined) await scheduleReassess(ctx, [...photoIds], false);
-    // Hooguit één uitgestelde ronde per lid (heraudit N1).
-    const row = await jobsOf(ctx, userId);
-    if (row && (await isPending(ctx, row.roundJob))) return null;
-    const next = lastRound + ROUND_GAP_MS;
-    const jobId = await ctx.scheduler.runAt(next, internal.faces.reassessUser, {
-      userId,
-      rescan: true,
-      ...(except ? { except } : {}),
-      slot: next,
+  },
+});
+
+const snapshotArg = v.object({ seq: v.number(), refs: v.array(v.string()) });
+
+const reassessArgs = {
+  /** Het lid wiens referenties veranderden. */
+  userId: v.id("users"),
+  /** De foto's die nog opnieuw moeten. */
+  photoIds: v.array(v.id("photos")),
+  /** Daarna de foto's waar het lid automatisch op staat, na deze `_creationTime`; weg: niet (meer). */
+  auto: v.optional(v.number()),
+  except: v.optional(v.id("photos")),
+  /** Wijzigingen in de referenties die dit werk zelf gaf (een oordeel dat volgde). */
+  changes: v.optional(v.array(referenceChangeArg)),
+  /** De groepjes die de vorige stap niet meer herberekende. */
+  touch: v.optional(v.array(v.string())),
+  /** De referenties waar deze beoordeling van uitgaat; de eerste stap legt ze vast. */
+  snapshot: v.optional(snapshotArg),
+};
+const reassessArgsValidator = v.object(reassessArgs);
+
+/**
+ * WP56 §A2.1–A2.3: één stap van de beoordeling na een andere referentie. Elke
+ * foto helemaal opnieuw (`classify`), maar zonder `touchPhoto`: alleen de
+ * gezichten veranderen, en de groepjes van die gezichten één keer per stap.
+ * Stopt op zijn budget en gaat verder in een volgende stap; de laatste plant
+ * de beoordeling voor de referenties die daarbij veranderden.
+ */
+async function reassessStep(ctx: MutationCtx, a: Infer<typeof reassessArgsValidator>): Promise<void> {
+  if (a.snapshot) {
+    // Een latere beoordeling die al klaar is, wint (het volgnummer).
+    const row = await jobsOf(ctx, a.userId);
+    if (row && (row.refsSeq ?? 0) < a.snapshot.seq) {
+      await ctx.db.patch(row._id, { refs: a.snapshot.refs, refsSeq: a.snapshot.seq });
+    }
+  }
+  const budget = new Budget(ctx, WORK);
+  const cache = newCache();
+  const touched = new Set<string>(a.touch ?? []);
+  const changes: ReferenceChanges = new Map();
+  for (const c of a.changes ?? []) changes.set(c.userId, c.kind);
+  const seen = new Set<Id<"photos">>(a.except ? [a.except] : []);
+  let count = 0;
+  const full = async (): Promise<boolean> => ++count % CHECK_PHOTOS === 0 && (await budget.now());
+  const one = async (photoId: Id<"photos">): Promise<void> => {
+    if (seen.has(photoId)) return;
+    seen.add(photoId);
+    const scan = await ctx.db
+      .query("faceScans")
+      .withIndex("by_photo", (q) => q.eq("photoId", photoId))
+      .first();
+    if (scan?.firstResultAt === undefined) return;
+    const before = referencesOn(await facesOfPhoto(ctx, photoId));
+    const after = await classify(ctx, photoId, "reassess", [], cache, touched);
+    referenceChanges(before, after, changes);
+  };
+
+  let stopped = a.touch !== undefined && a.touch.length > 0 && (await budget.now());
+  let i = 0;
+  while (!stopped && i < a.photoIds.length) {
+    await one(a.photoIds[i++]!);
+    if (i < a.photoIds.length && (await full())) stopped = true;
+  }
+  let auto = a.auto;
+  while (!stopped && auto !== undefined) {
+    const after = auto;
+    const page = await ctx.db
+      .query("faces")
+      .withIndex("by_user_how", (q) => q.eq("userId", a.userId).eq("how", "auto").gt("_creationTime", after))
+      .take(AUTO_PAGE);
+    if (page.length === 0) {
+      auto = undefined;
+      break;
+    }
+    for (const f of page) {
+      auto = f._creationTime;
+      await one(f.photoId);
+      if (await full()) {
+        stopped = true;
+        break;
+      }
+    }
+  }
+  // De groepjes van de gezichten die veranderden, één keer (WP53); wat niet meer past, in de volgende stap.
+  const rest = touched.size > 0 && !(await budget.now()) ? await touchWithin(ctx, [...touched], budget) : [...touched];
+  const photoIds = a.photoIds.slice(i);
+  if (photoIds.length > 0 || auto !== undefined || rest.length > 0) {
+    await ctx.scheduler.runAfter(0, internal.faces.reassessSome, {
+      userId: a.userId,
+      photoIds,
+      ...(auto !== undefined ? { auto } : {}),
+      ...(a.except ? { except: a.except } : {}),
+      ...(changes.size > 0 ? { changes: [...changes].map(([userId, kind]) => ({ userId, kind })) } : {}),
+      ...(rest.length > 0 ? { touch: rest } : {}),
     });
-    await setJobs(ctx, userId, row, { roundJob: jobId });
+    return;
+  }
+  await scheduleReferenceChanges(ctx, changes, undefined);
+}
+
+export const reassessSome = internalMutation({
+  args: reassessArgs,
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    await reassessStep(ctx, args);
+    return null;
+  },
+});
+
+/** WP56 §A2.1: zoveel treffers geeft de vector-index hooguit per zoekvraag. */
+const SEARCH_LIMIT = 256;
+/** De vector-index is een voorselectie: wat net onder de drempel valt, telt mee; `classify` rekent zelf na. */
+const SEARCH_MARGIN = 0.05;
+/** Zoveel treffers zoekt één query op. */
+const RESOLVE_BATCH = 500;
+/** Zoveel gezichten leest één stap van het doorzoeken (zonder vector-index). */
+const SCAN_PAGE = 400;
+
+/** De kenmerken van deze referenties (voor het zoeken in `lookalikes`; verlaten de backend niet). */
+export const referenceVectors = internalQuery({
+  args: { faceIds: v.array(v.id("faces")) },
+  returns: v.array(v.array(v.float64())),
+  handler: async (ctx, { faceIds }) => {
+    const out: number[][] = [];
+    for (const id of faceIds) {
+      const e = await embeddingOf(ctx, id);
+      if (e) out.push(e.embedding);
+    }
+    return out;
+  },
+});
+
+/**
+ * WP56 §A1.1: een gezicht waarvan een andere referentie van `userId` de
+ * uitkomst kan veranderen: met kenmerken, niet met de hand aangewezen, zonder
+ * "geen lid". Een gezicht dat al automatisch van hem is, blijft van hem bij
+ * een referentie erbij (het wordt alleen een hogere score).
+ */
+function mayFollow(f: Doc<"faces">, userId: Id<"users">): boolean {
+  return f.hasEmbedding === true && f.notMember !== true && !isManual(f.how) && !(f.how === "auto" && f.userId === userId);
+}
+
+/** De foto's van de treffers die `mayFollow` zijn. */
+export const lookalikePhotos = internalQuery({
+  args: { userId: v.id("users"), ids: v.array(v.id("faceEmbeddings")) },
+  returns: v.array(v.id("photos")),
+  handler: async (ctx, { userId, ids }) => {
+    const out = new Set<Id<"photos">>();
+    for (const id of ids) {
+      const e = await ctx.db.get(id);
+      const f = e ? await ctx.db.get(e.faceId) : null;
+      if (f && mayFollow(f, userId)) out.add(f.photoId);
+    }
+    return [...out];
+  },
+});
+
+/**
+ * WP56 §A2.1, volledig boven de 256: zat een zoekvraag vol, dan loopt dit de
+ * gezichten zelf langs, in stappen: `auto` de automatische gezichten van
+ * andere leden (`faces.by_how`), `open` de gezichten in een groepje
+ * (`faces.by_cluster`). Een foto telt als een gezicht `mayFollow` is en op
+ * een van de referenties lijkt.
+ */
+export const scanLookalikes = internalQuery({
+  args: {
+    userId: v.id("users"),
+    faceIds: v.array(v.id("faces")),
+    source: v.union(v.literal("open"), v.literal("auto")),
+    cursor: v.union(v.string(), v.null()),
+  },
+  returns: v.object({ photoIds: v.array(v.id("photos")), next: v.union(v.string(), v.null()) }),
+  handler: async (ctx, { userId, faceIds, source, cursor }) => {
+    const vectors: number[][] = [];
+    for (const id of faceIds) {
+      const e = await embeddingOf(ctx, id);
+      if (e) vectors.push(e.embedding);
+    }
+    const query =
+      source === "auto"
+        ? ctx.db.query("faces").withIndex("by_how", (q) => q.eq("how", "auto"))
+        : ctx.db.query("faces").withIndex("by_cluster", (q) => q.gt("cluster", ""));
+    const res = await query.paginate({ numItems: SCAN_PAGE, cursor });
+    const out = new Set<Id<"photos">>();
+    for (const f of res.page) {
+      if (out.has(f.photoId) || !mayFollow(f, userId)) continue;
+      const e = await embeddingOf(ctx, f._id);
+      if (e && vectors.some((r) => cosine(e.embedding, r) >= THRESHOLD)) out.add(f.photoId);
+    }
+    return { photoIds: [...out], next: res.isDone ? null : res.continueCursor };
+  },
+});
+
+/**
+ * WP56 §A2.1: zoekt de foto's bij de referenties die in de nieuwste 50 van
+ * een lid kwamen (alleen een action kan de vector-index gebruiken), en doet
+ * dan de eerste stap van de beoordeling (`reassessSome`).
+ *
+ * Volledig, ook boven de 256 treffers per zoekvraag: zonder filter zoekt hij
+ * alle gezichten met kenmerken. Zat geen enkele zoekvraag vol (de laatste
+ * treffer onder de drempel), dan heeft hij alles. Anders (een lid met veel
+ * eigen gezichten) zoekt hij de open gezichten apart, en de automatische
+ * gezichten van anderen loopt hij zelf langs (`scanLookalikes`); zat ook de
+ * zoekvraag naar open gezichten vol, dan ook die.
+ */
+export const lookalikes = internalAction({
+  args: {
+    userId: v.id("users"),
+    added: v.array(v.id("faces")),
+    lost: v.boolean(),
+    snapshot: snapshotArg,
+    except: v.optional(v.id("photos")),
+  },
+  returns: v.null(),
+  handler: async (ctx, { userId, added, lost, snapshot, except }): Promise<null> => {
+    const vectors: number[][] = await ctx.runQuery(internal.faces.referenceVectors, { faceIds: added });
+    const hits = new Set<Id<"faceEmbeddings">>();
+    const search = async (vector: number[], open: boolean): Promise<boolean> => {
+      const res = await ctx.vectorSearch("faceEmbeddings", "by_open_embedding", {
+        vector,
+        limit: SEARCH_LIMIT,
+        ...(open ? { filter: (q) => q.eq("open", true) } : {}),
+      });
+      for (const hit of res) if (hit._score >= THRESHOLD - SEARCH_MARGIN) hits.add(hit._id);
+      return res.length >= SEARCH_LIMIT && res[res.length - 1]!._score >= THRESHOLD - SEARCH_MARGIN;
+    };
+    let crowded = false;
+    for (const vector of vectors) if (await search(vector, false)) crowded = true;
+    const scans: ("open" | "auto")[] = [];
+    if (crowded) {
+      scans.push("auto");
+      let openCrowded = false;
+      for (const vector of vectors) if (await search(vector, true)) openCrowded = true;
+      if (openCrowded) scans.push("open");
+    }
+    const photos = new Set<Id<"photos">>();
+    const ids = [...hits];
+    for (let i = 0; i < ids.length; i += RESOLVE_BATCH) {
+      const found: Id<"photos">[] = await ctx.runQuery(internal.faces.lookalikePhotos, {
+        userId,
+        ids: ids.slice(i, i + RESOLVE_BATCH),
+      });
+      for (const p of found) photos.add(p);
+    }
+    for (const source of scans) {
+      let cursor: string | null = null;
+      for (let step = 0; ; step++) {
+        if (step >= MAX_STEPS) throw new Error("faces/lookalikes: doorzoeken stopt niet");
+        const res: { photoIds: Id<"photos">[]; next: string | null } = await ctx.runQuery(
+          internal.faces.scanLookalikes,
+          { userId, faceIds: added, source, cursor },
+        );
+        for (const p of res.photoIds) photos.add(p);
+        if (res.next === null) break;
+        cursor = res.next;
+      }
+    }
+    await ctx.runMutation(internal.faces.reassessSome, {
+      userId,
+      photoIds: [...photos],
+      ...(lost ? { auto: AUTO_FROM_START } : {}),
+      snapshot,
+      ...(except ? { except } : {}),
+    });
     return null;
   },
 });
@@ -1060,15 +1521,81 @@ async function decide(
   if (by === "founder" && (await decisionOf(ctx, photoId, userId)).member) {
     throw new ConvexError({ code: "MEMBER_DECIDED" });
   }
-  const before = referencesOn(await facesOfPhoto(ctx, photoId));
   await writeDecision(ctx, photoId, userId, by, on, face?.box, groupId ? { scope: groupId } : {});
   // Het aangewezen gezicht heeft geen kenmerken meer (termijn voorbij, "geen
   // lid", eerder lid kwijt): de foto gaat opnieuw door de service, zodat het
   // een referentie wordt (besluit 11).
   if (face && face.hasEmbedding !== true) await markForService(ctx, photoId);
-  // Opnieuw aanwijzen = opnieuw beoordelen (ook een aanwijzing van vóór het oordeel, R4).
-  const after = await classify(ctx, photoId, "reassess", [], new Map(), face?._id);
-  await afterReferenceChange(ctx, before, after, photoId);
+
+  // WP56 §A3: hier alleen wat de app meteen moet zien. Het indelen van de
+  // foto (met de referenties van alle leden) volgt gepland, in
+  // `classifyPhotos`; daarna de beoordeling van de referenties (`reassessUser`).
+  const faces = (await facesOfPhoto(ctx, photoId)).sort((a, b) => a._creationTime - b._creationTime);
+  const touched = new Set<string>();
+  let lost = false;
+  let marked = false;
+  for (const f of faces) {
+    if (f._id === face?._id || f.userId !== userId) continue;
+    // "Staat erop" zonder gezicht: welk gezicht van hem is, beslist het indelen.
+    if (on && face === null) continue;
+    // Een ander gezicht, of "staat er niet op": het lid gaat meteen van dit
+    // gezicht af, zodat een ander het kan claimen (besluit 18). De kenmerken
+    // blijven tot het indelen beslist of een ander lid het krijgt; het telt
+    // tot dan niet als open groepje.
+    if (f.ref === true && f.hasEmbedding === true && isManual(f.how)) lost = true;
+    await ctx.db.patch(f._id, {
+      userId: undefined,
+      how: undefined,
+      ref: undefined,
+      refScope: undefined,
+      refPending: undefined,
+      recheck: true,
+    });
+    marked = true;
+  }
+  if (face) {
+    // Meteen van het lid, uit zijn groepje. Opnieuw aanwijzen = opnieuw
+    // beoordelen (ook een aanwijzing van vóór het oordeel, R4): het oordeel
+    // van besluit 16 volgt ("oordeel volgt", zoals bij assignCluster).
+    await ctx.db.patch(face._id, {
+      userId,
+      how: by,
+      refPending: true,
+      notMember: undefined,
+      neverRef: face.notMember === true || face.neverRef === true ? true : undefined,
+      cluster: undefined,
+      expiresAt: undefined,
+      open: undefined,
+    });
+    if (face.open === true) {
+      const e = await embeddingOf(ctx, face._id);
+      if (e?.open) await ctx.db.patch(e._id, { open: undefined });
+    }
+    if (face.cluster !== undefined) touched.add(face.cluster);
+    marked = true;
+  } else if (on && !marked && faces.length > 0) {
+    // "Staat erop": hij kan nu automatisch een gezicht krijgen, of een
+    // aanwijzing met een plek vervalt.
+    await ctx.db.patch(faces[0]!._id, { recheck: true });
+    marked = true;
+  }
+  // Zonder gezicht van hem en "staat er niet op": het indelen verandert niets
+  // (hij won hier geen gezicht), dus niets te plannen.
+  await touchClusters(ctx, touched);
+  if (lost) await scheduleReferenceChanges(ctx, new Map([[userId, "lost" as const]]), undefined);
+  if (marked) await scheduleChain(ctx, userId, photoId);
+}
+
+/**
+ * Plant het indelen na een toewijzing (`classifyPhotos`), tenzij er voor dit
+ * lid al een stap klaarstaat: die neemt de nieuwe markeringen mee (hij leest
+ * ze pas bij het lopen).
+ */
+async function scheduleChain(ctx: MutationCtx, owner: Id<"users">, first?: Id<"photos">): Promise<void> {
+  const row = await jobsOf(ctx, owner);
+  if (row && (await isPending(ctx, row.chainJob))) return;
+  const jobId = await ctx.scheduler.runAfter(0, internal.faces.classifyPhotos, { owner, ...(first ? { first } : {}) });
+  await setJobs(ctx, owner, row, { chainJob: jobId });
 }
 
 /** "Staat erop"; met `faceId`: dit gezicht is dat lid (A8). Haalt "geen lid" weg. */
@@ -1215,45 +1742,184 @@ async function photosWith(
   return out.sort((a, b) => (b.photo.takenAt ?? b.photo.createdAt) - (a.photo.takenAt ?? a.photo.createdAt));
 }
 
+const photoOfItem = v.object({ photo: photoShape, owner: v.union(publicProfile, v.null()) });
+type PhotoOfItem = Infer<typeof photoOfItem>;
+const photoOfPage = v.object({ page: v.array(photoOfItem), isDone: v.boolean(), continueCursor: v.string() });
+type PhotoOfPage = Infer<typeof photoOfPage>;
+
+/** WP56 §A2.4: zoveel foto's hooguit per pagina, ook als de app om meer vraagt. */
+const PHOTOS_PAGE_MAX = 100;
+
+/**
+ * De plek van een foto in "Foto's van …": de nieuwste eerst (`takenAt`, anders
+ * `createdAt`), bij gelijke datum de nieuwste rij eerst, dan het id. Zo is de
+ * volgorde vast en overlappen pagina's niet.
+ */
+type PhotoKey = [number, number, string];
+
+function photoKey(p: Doc<"photos">): PhotoKey {
+  return [p.takenAt ?? p.createdAt, p._creationTime, p._id];
+}
+
+function comparePhotoKeys(a: PhotoKey, b: PhotoKey): number {
+  if (a[0] !== b[0]) return b[0] - a[0];
+  if (a[1] !== b[1]) return b[1] - a[1];
+  return a[2] < b[2] ? -1 : a[2] > b[2] ? 1 : 0;
+}
+
+/** De cursor is de plek van het laatste item (JSON). Leeg of null: het begin. */
+function parsePhotoCursor(cursor: string | null): PhotoKey | null {
+  if (cursor === null || cursor === "") return null;
+  let x: unknown;
+  try {
+    x = JSON.parse(cursor);
+  } catch {
+    x = null;
+  }
+  if (
+    Array.isArray(x) &&
+    x.length === 3 &&
+    typeof x[0] === "number" &&
+    Number.isFinite(x[0]) &&
+    typeof x[1] === "number" &&
+    Number.isFinite(x[1]) &&
+    typeof x[2] === "string"
+  ) {
+    return x as PhotoKey;
+  }
+  throw new ConvexError({ code: "INVALID_CURSOR" });
+}
+
+/**
+ * Eén pagina van "Foto's van …" (WP56 §A2.4). Toegang, filter en vorm zoals
+ * WP51 §A2: een lid dat de caller niet mag zien, zonder toestemming of
+ * onbekend, of een groep van een ander, uit of weg: een lege, afgeronde
+ * pagina. De kandidaten zijn de foto's met een beslissing over het lid of een
+ * gezicht van het lid (via de indexen); per foto op de pagina kijkt hij of
+ * het lid er nu op staat (A4, zoals `peopleOf`). Leest dus de kandidaten en
+ * hun foto's (voor de volgorde), en alleen voor de pagina de rest.
+ */
+async function photosOfPageFor(
+  ctx: QueryCtx,
+  userId: Id<"users">,
+  groupId: Id<"groups"> | undefined,
+  numItems: number,
+  cursor: string | null,
+): Promise<PhotoOfPage> {
+  const caller = await requireCurrentUser(ctx);
+  const empty: PhotoOfPage = { page: [], isDone: true, continueCursor: cursor ?? "" };
+  if (!(await sharesGroup(ctx, caller._id, userId))) return empty;
+  // WP51 §A2: met een groep alleen als de vrager er lid van is en de
+  // schakelaar aan staat; een groep van een ander, uit of weg: niets (invariant 4).
+  if (groupId !== undefined) {
+    const group = await ctx.db.get(groupId);
+    if (!group || group.faceRecognition !== true || !(await getMembership(ctx, caller._id, groupId))) return empty;
+  }
+  if (!(await hasConsent(ctx, userId))) return empty;
+  const after = parsePhotoCursor(cursor);
+  const limit = Number.isFinite(numItems) ? Math.max(1, Math.min(PHOTOS_PAGE_MAX, Math.floor(numItems))) : PHOTOS_PAGE_MAX;
+
+  // De kandidaten: een beslissing over het lid of een gezicht van het lid.
+  const own = new Map<Id<"photos">, Doc<"faces">[]>();
+  for (const d of await ctx.db
+    .query("photoPeople")
+    .withIndex("by_user", (q) => q.eq("userId", userId))
+    .collect()) {
+    if (!own.has(d.photoId)) own.set(d.photoId, []);
+  }
+  for (const f of await ctx.db
+    .query("faces")
+    .withIndex("by_user", (q) => q.eq("userId", userId))
+    .collect()) {
+    own.set(f.photoId, [...(own.get(f.photoId) ?? []), f]);
+  }
+  const ordered: { photo: Doc<"photos">; key: PhotoKey }[] = [];
+  for (const photoId of own.keys()) {
+    const photo = await ctx.db.get(photoId);
+    if (!photo) continue;
+    const key = photoKey(photo);
+    if (after === null || comparePhotoKeys(key, after) > 0) ordered.push({ photo, key });
+  }
+  ordered.sort((a, b) => comparePhotoKeys(a.key, b.key));
+
+  const cache = newCache();
+  const member = new Map<string, boolean>();
+  const isMember = async (who: Id<"users">, g: Id<"groups">): Promise<boolean> => {
+    const k = `${who}/${g}`;
+    if (!member.has(k)) member.set(k, (await getMembership(ctx, who, g)) !== null);
+    return member.get(k)!;
+  };
+  const owners = new Map<Id<"users">, Infer<typeof publicProfile> | null>();
+  const ownerOf = async (ownerId: Id<"users">) => {
+    if (!owners.has(ownerId)) {
+      const u = await ctx.db.get(ownerId);
+      owners.set(ownerId, u ? { ...pick(u, publicProfileFields), ...(await avatarFieldsOf(ctx, u)) } : null);
+    }
+    return owners.get(ownerId)!;
+  };
+
+  const page: PhotoOfItem[] = [];
+  let last: PhotoKey | null = after;
+  let i = 0;
+  for (; i < ordered.length && page.length < limit; i++) {
+    const { photo, key } = ordered[i]!;
+    last = key;
+    // Besluit 20: een beslissing of toewijzing slaapt zolang de foto in geen
+    // groep met de schakelaar aan staat.
+    const active = await activeGroupsCached(ctx, cache, photo._id);
+    if (active.length === 0) continue;
+    // Staat het lid er nu op (A4): zijn beslissing (het lid zelf vóór een
+    // oprichter), anders een gezicht van hem: met de hand, of automatisch in
+    // zijn kring (besluit 13).
+    const { member: own1, founder } = await decisionOf(ctx, photo._id, userId);
+    const decision = own1 ?? founder;
+    let on = decision?.on === true;
+    if (decision === null) {
+      for (const f of own.get(photo._id) ?? []) {
+        if (isManual(f.how)) on = true;
+        else for (const g of active) if (await isMember(userId, g)) on = true;
+        if (on) break;
+      }
+    }
+    if (!on) continue;
+    if (groupId !== undefined) {
+      if (!(await groupsOfPhoto(ctx, photo._id)).includes(groupId)) continue;
+    } else {
+      // Besluit 20: alleen foto's in een groep met de schakelaar aan waar de caller lid van is.
+      let sees = false;
+      for (const g of active) if (await isMember(caller._id, g)) sees = true;
+      if (!sees) continue;
+    }
+    page.push({ photo: await photoView(ctx, photo), owner: await ownerOf(photo.ownerId) });
+  }
+  return { page, isDone: i >= ordered.length, continueCursor: last ? JSON.stringify(last) : "" };
+}
+
+/**
+ * WP56 §A2.4: "Foto's van …" gepagineerd, in de vorm van Convex
+ * (`paginationOpts`, `{ page, isDone, continueCursor }`), met een eigen
+ * cursor. Per item precies de vorm van `photosOf`. Hooguit 100 per pagina.
+ */
+export const photosOfPage = query({
+  args: { userId: v.id("users"), groupId: v.optional(v.id("groups")), paginationOpts: paginationOptsValidator },
+  returns: photoOfPage,
+  handler: async (ctx, { userId, groupId, paginationOpts }) =>
+    await photosOfPageFor(ctx, userId, groupId, paginationOpts.numItems, paginationOpts.cursor),
+});
+
 /**
  * De foto's van een lid, nieuwste eerst (A8). Alleen foto's waar de caller nu
  * toegang toe heeft; een lid dat hij niet mag zien, zonder toestemming of
- * onbekend: `[]` (A-keuze 11).
+ * onbekend: `[]` (A-keuze 11). WP56 §A2.4: voor app 2.0.4, zonder paginering;
+ * precies de eerste pagina van `photosOfPage`, de nieuwste 100.
  */
 export const photosOf = query({
   args: { userId: v.id("users"), groupId: v.optional(v.id("groups")) },
   // WP51 §A2: per foto de foto-vorm van het raster en de eigenaar, zoals
   // albums.listPhotos (photoView, publicProfile met de avatar).
-  returns: v.array(v.object({ photo: photoShape, owner: v.union(publicProfile, v.null()) })),
-  handler: async (ctx, { userId, groupId }) => {
-    const caller = await requireCurrentUser(ctx);
-    if (!(await sharesGroup(ctx, caller._id, userId))) return [];
-    // WP51 §A2: met een groep alleen als de vrager er lid van is en de
-    // schakelaar aan staat; een groep van een ander, uit of weg: [] (invariant 4).
-    if (groupId !== undefined) {
-      const group = await ctx.db.get(groupId);
-      if (!group || group.faceRecognition !== true || !(await getMembership(ctx, caller._id, groupId))) return [];
-    }
-    const owners = new Map<Id<"users">, Infer<typeof publicProfile> | null>();
-    const ownerOf = async (ownerId: Id<"users">) => {
-      if (!owners.has(ownerId)) {
-        const u = await ctx.db.get(ownerId);
-        owners.set(ownerId, u ? { ...pick(u, publicProfileFields), ...(await avatarFieldsOf(ctx, u)) } : null);
-      }
-      return owners.get(ownerId)!;
-    };
-    const out: { photo: Infer<typeof photoShape>; owner: Infer<typeof publicProfile> | null }[] = [];
-    for (const { photo } of await photosWith(ctx, userId)) {
-      if (groupId !== undefined) {
-        if (!(await groupsOfPhoto(ctx, photo._id)).includes(groupId)) continue;
-      } else if (!(await seesFacesOn(ctx, caller._id, photo._id))) {
-        // Besluit 20: alleen foto's in een groep met de schakelaar aan waar de caller lid van is.
-        continue;
-      }
-      out.push({ photo: await photoView(ctx, photo), owner: await ownerOf(photo.ownerId) });
-    }
-    return out;
-  },
+  returns: v.array(photoOfItem),
+  handler: async (ctx, { userId, groupId }) =>
+    (await photosOfPageFor(ctx, userId, groupId, PHOTOS_PAGE_MAX, null)).page,
 });
 
 /** De leden van de groep met toestemming (A8); geen lid: NOT_MEMBER. */
@@ -1277,32 +1943,6 @@ export const consentingMembers = query({
 });
 
 // --- groepjes, alleen de oprichter (besluit 9, 10; A4 Groepjes) -------------------------
-
-/**
- * De open gezichten van alle groepjes op foto's in een album van de groep
- * (voor `clusters`). Leest alleen de gezichten van de foto's van die groep
- * (via de publicaties), en nooit kenmerken (A6).
- */
-async function openFacesInGroup(ctx: QueryCtx, groupId: Id<"groups">): Promise<Doc<"faces">[]> {
-  const now = Date.now();
-  const out: Doc<"faces">[] = [];
-  for (const photoId of new Set(await photosInGroup(ctx, groupId))) {
-    for (const f of await facesOfPhoto(ctx, photoId)) {
-      if (
-        f.open !== true ||
-        f.userId !== undefined ||
-        f.notMember === true ||
-        f.hasEmbedding !== true ||
-        f.cluster === undefined ||
-        (f.expiresAt ?? 0) <= now
-      ) {
-        continue;
-      }
-      out.push(f);
-    }
-  }
-  return out.sort((a, b) => a._creationTime - b._creationTime);
-}
 
 /**
  * Het deel van één groepje in de groep (A4 Groepjes 5, heraudit N4): de
@@ -1367,57 +2007,6 @@ function skipsInRound(
   return facesOnPhoto.some((f) => f.userId === userId && f._id !== face._id);
 }
 
-export const clusters = query({
-  args: { groupId: v.id("groups") },
-  returns: v.array(
-    v.object({
-      clusterId: v.string(),
-      // WP51 §A3: met de stand van de foto (leeg is 1) en of hij formaten heeft.
-      faces: v.array(
-        v.object({
-          _id: v.id("faces"),
-          photoId: v.id("photos"),
-          box: boxValidator,
-          exifOrientation: v.number(),
-          hasFormats: v.boolean(),
-        }),
-      ),
-    }),
-  ),
-  handler: async (ctx, { groupId }) => {
-    const { group } = await requireFounder(ctx, groupId);
-    if (group.faceRecognition !== true) return []; // besluit 20
-    const byCluster = new Map<string, Doc<"faces">[]>();
-    for (const f of await openFacesInGroup(ctx, groupId)) {
-      const list = byCluster.get(f.cluster!) ?? [];
-      list.push(f);
-      byCluster.set(f.cluster!, list);
-    }
-    // Per foto één keer gelezen; de gezichten van een foto delen het.
-    const perPhoto = new Map<Id<"photos">, { exifOrientation: number; hasFormats: boolean }>();
-    const photoInfo = async (photoId: Id<"photos">) => {
-      if (!perPhoto.has(photoId)) {
-        const p = await ctx.db.get(photoId);
-        perPhoto.set(photoId, {
-          exifOrientation: p ? orientationOf(p) : 1,
-          hasFormats: p ? await hasCompleteFormats(ctx, p) : false,
-        });
-      }
-      return perPhoto.get(photoId)!;
-    };
-    const out = [];
-    for (const [clusterId, faces] of [...byCluster.entries()].sort((a, b) => b[1].length - a[1].length)) {
-      const shown = [];
-      for (const f of faces) {
-        const { x, y, w, h } = f.box;
-        shown.push({ _id: f._id, photoId: f.photoId, box: { x, y, w, h }, ...(await photoInfo(f.photoId)) });
-      }
-      out.push({ clusterId, faces: shown });
-    }
-    return out;
-  },
-});
-
 // --- WP53: de samenvatting van de groepjes -------------------------------------------
 
 const summarySample = v.object({
@@ -1431,8 +2020,8 @@ const summarySample = v.object({
 /**
  * WP53 §A3: de groepjes van een groep, gepagineerd, grootste eerst
  * (`by_group_count`, aflopend). Per groepje het aantal foto's en hooguit 3
- * voorbeelden. Toegang zoals `clusters`: alleen de oprichter, en met de
- * schakelaar uit een lege pagina. Leest hooguit `numItems` rijen.
+ * voorbeelden. Alleen de oprichter, en met de schakelaar uit een lege
+ * pagina. Leest hooguit `numItems` rijen.
  */
 export const clusterSummaries = query({
   args: { groupId: v.id("groups"), paginationOpts: paginationOptsValidator },
@@ -1731,7 +2320,7 @@ export const assignCluster = mutation({
     }
     await touchClusters(ctx, [clusterId]);
     // De keten (fix-cyclus 3): alleen de eerste stap; die plant de volgende.
-    if (done.length > 0) await ctx.scheduler.runAfter(0, internal.faces.classifyPhotos, {});
+    if (done.length > 0) await scheduleChain(ctx, userId);
     return { assigned: done.length };
   },
 });
@@ -1791,45 +2380,66 @@ export const clusterMembers = query({
 /** A6b: zoveel foto's deelt een stap van de keten na `assignCluster` opnieuw in. */
 const ASSIGN_STEP = 10;
 
-const referenceChangeArg = v.object({
-  userId: v.id("users"),
-  kind: v.union(v.literal("added"), v.literal("lost")),
-});
+/** De foto's met een gemarkeerd gezicht: "oordeel volgt" (`refPending`) of opnieuw indelen (`recheck`). */
+async function markedFace(ctx: QueryCtx, take: number): Promise<Doc<"faces">[]> {
+  return [
+    ...(await ctx.db
+      .query("faces")
+      .withIndex("by_refPending", (q) => q.eq("refPending", true))
+      .take(take)),
+    ...(await ctx.db
+      .query("faces")
+      .withIndex("by_recheck", (q) => q.eq("recheck", true))
+      .take(take)),
+  ];
+}
 
 /**
- * A6b (fix-cyclus 3): de keten na `assignCluster`. Elke stap deelt de foto's
- * van hooguit ASSIGN_STEP gezichten met "oordeel volgt" (`refPending`, index)
+ * A6b (fix-cyclus 3): de keten na `assignCluster`, en (WP56 §A3) na `assign`
+ * en `unassign`. Elke stap deelt de foto's van hooguit ASSIGN_STEP gemarkeerde
+ * gezichten ("oordeel volgt", `refPending`; opnieuw indelen, `recheck`)
  * opnieuw in; de beoordeling haalt de markering weg. De referenties van een
- * lid één keer per stap (cache). De wijzigingen in de referenties gaan mee
- * naar de volgende stap; alleen de laatste plant `reassessUser` (besluit 15,
- * ontdubbeld per lid). Een gezicht dat in het venster al beoordeeld werd, is
- * geen werk meer.
+ * lid één keer per stap (cache), en elk groepje één keer per stap. De
+ * wijzigingen in de referenties gaan mee naar de volgende stap; alleen de
+ * laatste plant `reassessUser` (besluit 15, ontdubbeld per lid). Een gezicht
+ * dat in het venster al beoordeeld werd, is geen werk meer. `owner`: het lid
+ * voor wie de keten in `faceJobs.chainJob` staat; `first`: de foto van de
+ * toewijzing die de keten begon, die gaat voor.
  */
 export const classifyPhotos = internalMutation({
-  args: { changes: v.optional(v.array(referenceChangeArg)) },
+  args: {
+    changes: v.optional(v.array(referenceChangeArg)),
+    owner: v.optional(v.id("users")),
+    first: v.optional(v.id("photos")),
+  },
   returns: v.null(),
-  handler: async (ctx, { changes: carried }) => {
+  handler: async (ctx, { changes: carried, owner, first }) => {
     const changes: ReferenceChanges = new Map();
     for (const c of carried ?? []) changes.set(c.userId, c.kind);
-    const pending = await ctx.db
-      .query("faces")
-      .withIndex("by_refPending", (q) => q.eq("refPending", true))
-      .take(ASSIGN_STEP * 5);
-    const photoIds = [...new Set(pending.map((f) => f.photoId))].slice(0, ASSIGN_STEP);
-    const cache: ReferenceCache = new Map();
+    // De foto van de toewijzing eerst, als hij nog gemarkeerd is.
+    const start =
+      first !== undefined && (await facesOfPhoto(ctx, first)).some((f) => f.refPending === true || f.recheck === true)
+        ? [first]
+        : [];
+    const marked = (await markedFace(ctx, ASSIGN_STEP * 5)).map((f) => f.photoId);
+    const photoIds = [...new Set([...start, ...marked])].slice(0, ASSIGN_STEP);
+    const cache = newCache();
+    const touched = new Set<string>();
     for (const photoId of photoIds) {
       const before = referencesOn(await facesOfPhoto(ctx, photoId));
-      const after = await classify(ctx, photoId, "reassess", [], cache);
+      const after = await classify(ctx, photoId, "reassess", [], cache, touched);
       referenceChanges(before, after, changes);
     }
-    const more = await ctx.db
-      .query("faces")
-      .withIndex("by_refPending", (q) => q.eq("refPending", true))
-      .first();
+    await touchClusters(ctx, touched);
+    const more = (await markedFace(ctx, 1)).length > 0;
     if (more && photoIds.length > 0) {
-      await ctx.scheduler.runAfter(0, internal.faces.classifyPhotos, {
+      const next = await ctx.scheduler.runAfter(0, internal.faces.classifyPhotos, {
         changes: [...changes].map(([userId, kind]) => ({ userId, kind })),
+        ...(owner ? { owner } : {}),
       });
+      // Alleen een bestaande rij (na FC1 of U20 komt er geen nieuwe bij).
+      const row = owner ? await jobsOf(ctx, owner) : null;
+      if (row) await ctx.db.patch(row._id, { chainJob: next });
       return null;
     }
     await scheduleReferenceChanges(ctx, changes, undefined);
