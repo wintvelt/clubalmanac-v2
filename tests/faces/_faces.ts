@@ -1,13 +1,16 @@
 import { convexTest } from "convex-test";
 import { ConvexError } from "convex/values";
 import { afterEach, beforeEach, expect, vi } from "vitest";
-import type { FunctionReference } from "convex/server";
+import type { FunctionReference, GenericDatabaseReader } from "convex/server";
+import type { DataModel } from "../../convex/_generated/dataModel";
 import schema from "../../convex/schema";
 import { api, internal } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { modules } from "../_helpers/modules";
 import { registerUser, withUser } from "../_helpers/auth";
 import { seedMember } from "../_helpers/membership";
+import { faceOrientation } from "../../convex/lib/faceCascade";
+import { hasCompleteFormats } from "../../convex/lib/formatSet";
 
 // WP43 — gedeelde opzet voor de tests van gezichtsherkenning.
 // Spec: docs/work-packages/WP43-gezichtsherkenning.md §Spec-criticus
@@ -81,7 +84,13 @@ export const facesApi = (
         { groupId: Id<"groups"> },
         { _id: Id<"users">; name?: string }[]
       >;
-      clusters: FunctionReference<"query", "public", { groupId: Id<"groups"> }, Cluster[]>;
+      // WP56 invariant 5: `faces.clusters` is weg; `clusterSummaries` (WP53) heeft dezelfde toegang.
+      clusterSummaries: FunctionReference<
+        "query",
+        "public",
+        { groupId: Id<"groups">; paginationOpts: { numItems: number; cursor: string | null } },
+        { page: R[]; isDone: boolean; continueCursor: string }
+      >;
       assignCluster: FunctionReference<
         "mutation",
         "public",
@@ -619,8 +628,59 @@ export function numberArrays(value: unknown): string[] {
 
 // --- groepjes (besluit 9-11) ------------------------------------------------------
 
+/**
+ * De groepjes van een groep zoals de oude read `faces.clusters` ze gaf (WP43
+ * A4 Groepjes 4, WP51 §A3). WP56 invariant 5: die read is weg. De toegang
+ * loopt via `clusterSummaries` (dezelfde `requireFounder`: lid NOT_ALLOWED,
+ * geen lid NOT_MEMBER); de inhoud komt uit de database, met precies de regel
+ * van de oude read: open gezichten (kenmerken, geen lid, geen "geen lid", een
+ * groepje, de 30 dagen niet voorbij) op foto's in een album van de groep, de
+ * oudste eerst, de grootste groepjes eerst; met de schakelaar uit niets.
+ */
 export async function clustersOf(t: T, who: Who, groupId: Id<"groups">): Promise<Cluster[]> {
-  return await as[who](t).query(facesApi.clusters, { groupId });
+  await as[who](t).query(facesApi.clusterSummaries, { groupId, paginationOpts: { numItems: 1, cursor: null } });
+  return (await t.run(async (c) => {
+    const ctx = { db: c.db as unknown as GenericDatabaseReader<DataModel>, storage: c.storage };
+    const group = await ctx.db.get(groupId);
+    if (!group || group.faceRecognition !== true) return [];
+    const now = Date.now();
+    const aps = await ctx.db
+      .query("albumPhotos")
+      .withIndex("by_group", (q) => q.eq("groupId", groupId))
+      .collect();
+    const open = [];
+    for (const photoId of new Set(aps.map((ap) => ap.photoId))) {
+      for (const f of await ctx.db
+        .query("faces")
+        .withIndex("by_photo", (q) => q.eq("photoId", photoId))
+        .collect()) {
+        if (f.open !== true || f.userId !== undefined || f.notMember === true || f.hasEmbedding !== true) continue;
+        if (f.cluster === undefined || (f.expiresAt ?? 0) <= now) continue;
+        open.push(f);
+      }
+    }
+    open.sort((a, b) => a._creationTime - b._creationTime);
+    const byCluster = new Map<string, typeof open>();
+    for (const f of open) byCluster.set(f.cluster!, [...(byCluster.get(f.cluster!) ?? []), f]);
+    const info = new Map<string, { exifOrientation: number; hasFormats: boolean }>();
+    const out = [];
+    for (const [clusterId, faces] of [...byCluster.entries()].sort((a, b) => b[1].length - a[1].length)) {
+      const shown = [];
+      for (const f of faces) {
+        if (!info.has(f.photoId)) {
+          const p = await ctx.db.get(f.photoId);
+          info.set(f.photoId, {
+            exifOrientation: faceOrientation(p?.exifOrientation),
+            hasFormats: p ? await hasCompleteFormats(c as unknown as Parameters<typeof hasCompleteFormats>[0], p) : false,
+          });
+        }
+        const { x, y, w, h } = f.box;
+        shown.push({ _id: f._id as string, photoId: f.photoId, box: { x, y, w, h }, ...info.get(f.photoId)! });
+      }
+      out.push({ clusterId, faces: shown });
+    }
+    return out;
+  })) as Cluster[];
 }
 
 /** Per groepje de foto-id's, gesorteerd; de groepjes op grootte en daarna op inhoud. */

@@ -86,3 +86,260 @@ Op prod liep de eerste ronde over Blob bibliotheek: 1753 foto's, 2590 gezichten 
 - WP54: `clusterMembers`.
 - WP55: schaaltests met `transactionLimits`, `Budget` en §A7 (`photosOf`).
 - TBD-rij "Foto's van … gepagineerd". Die gaat op in WP56 voor de backend en WP57 voor de app.
+
+---
+
+## Spec-criticus aanvullingen (A vult in)
+
+> A, 2026-12-01. Bronnen: `convex/faces.ts` (`decide`, `classify`, `referencesOf`, `scheduleReferenceChanges`, `reassessUser`, `reassessPhotos`, `classifyPhotos`, `assignCluster`, `photosOf`, `clusters`), `convex/lib/faceCascade.ts`, `convex/lib/clusterSummaries.ts`, de app (`FaceScreens.tsx`, `PhotoDetailScreen.tsx`, `app/tests/facesWiring.test.ts`), `.github/workflows/ci.yml`, en metingen in convex-test. Geen oude AWS-code: v1 had geen gezichtsherkenning.
+
+### A1. Kernvondsten
+
+1. **De draft mist gezichten (invariant 1).** Het automatisch indelen gaat per foto: elk lid krijgt hooguit één gezicht, de hoogste score eerst. Een nieuwe referentie van X kan daardoor:
+   - een gezicht overnemen dat automatisch aan Y hing, omdat X hoger scoort;
+   - Y daarmee een ander gezicht op die foto geven, dat niet op X lijkt.
+
+   Een vervallen referentie werkt andersom. "Gezichten zonder lid die op X lijken" en "gezichten die automatisch aan X hangen" missen dus het eerste gezicht, dat automatisch aan Y hing. Wat telt: elk gezicht met kenmerken dat niet met de hand is aangewezen en geen "geen lid" heeft (open, of automatisch van wie dan ook), en dat op een referentie van X lijkt. De hele foto van zo'n gezicht wordt opnieuw beoordeeld. Test: "een nieuwe referentie neemt een gezicht van een ander lid over".
+2. **Het venster van 50.** Per lid tellen de nieuwste 50 referenties. Een nieuwe referentie bij een lid met 50 duwt de oudste eruit. Een vervallen referentie bij een lid met meer dan 50 laat een oudere weer meetellen. Wat telt zijn dus de referenties die in of uit de nieuwste 50 gaan. Test: "een nieuwe referentie duwt de oudste uit de 50".
+3. **Waar het lezen nu zit** (gemeten in §A4.2):
+   - elke geplande stap leest de referenties van alle kandidaten opnieuw: per lid tot 100 gezichten, 50 kenmerken, en per referentie de groepen van zijn foto;
+   - per foto opnieuw de leden van de groep en hun toestemming;
+   - per foto het herberekenen van de groepjes op die foto (`touchPhoto`), ook als er niets veranderde. Dat is nodig na een publicatie of de schakelaar, niet na een andere referentie;
+   - `assign` en `unassign` delen de foto in binnen de mutation en lezen daarvoor ook de referenties van alle kandidaten (prod: 2.906 documenten voor `unassign`).
+4. **De ronde van besluit 15 lift mee op de volledige herbeoordeling.** Hij vindt de foto's met een vergeten gezicht door elke foto van de groepen te lezen. Blijft dat zo, dan kost de eerste toewijzing van een dag alsnog alles (§A2.5).
+5. **App 2.0.4 en de typecheck.** De app op prod roept `photosOf({ userId, groupId? })` aan en gebruikt het antwoord als lijst (`photos.length`, `shown.map`). CI typecheckt de app tegen de backend (`ci.yml`). Een ander antwoord van `photosOf` breekt dus 2.0.4 én de CI van dit backend-WP. Daarom een nieuwe query (§A2.4).
+6. **Andere paden die alle foto's van een groep langsgaan**, met dezelfde kosten: `reassessGroup` (een nieuw lid met toestemming), FG1 en FG2 (de schakelaar), en `afterLeave`. Ze vallen buiten de scope (§A7).
+7. **`touchPhoto` in `reassessPhotos`** (bevinding van regie, nagemeten). `reassessPhotos` rekent na elke foto de samenvatting opnieuw uit van elk groepje met een gezicht op die foto, ook als `classify` niets veranderde. Gemeten, met de grenzen aan:
+   - **Kosten.** 25 foto's met een open gezicht in groepjes van 12: 2.343 documenten (0,57 MB, 1.469 index-reads), alleen voor `touchPhoto`. Bij groepjes van 400 foto's (WP55 heraudit) kost één foto met twee open gezichten al 3.226 documenten en 1.629 index-reads. Vijf zulke foto's halen de grens van 4.096 index-reads niet, en een stuk van 25 zou op prod ±80.000 documenten lezen, boven de grens van 32.000.
+   - **Hetzelfde groepje telt per foto opnieuw.** Staan tien foto's van een stuk in hetzelfde groepje, dan rekent hij dat groepje tien keer uit.
+   - **Schrijven.** Verandert er niets, dan schrijft `writeSummary` niets (0 documenten geschreven, gemeten). De queries van `clusterSummaries` worden daar dus niet ongeldig van. Wel leest elke stap zo veel gezichten en publicaties, dat de kans op een conflict met `storeResult` groter wordt (invariant 4).
+   - **Wanneer het nodig is.** De samenvatting hangt af van de gezichten (open, groepje), de stand en formaten van de foto, de publicaties en de schakelaar. Na een andere referentie veranderen alleen gezichten, en die rekent `classify` al zelf opnieuw. `touchPhoto` is dan niet nodig. Na een publicatie, een foto uit een album, een groep weg of de schakelaar wel (WP53, de reden in de comment).
+8. **`faces.clusters`** gebruikt de app niet meer (`app/tests/facesWiring.test.ts`). De tests gebruikten hem als orakel; dat wordt een hulpfunctie in de tests (§A6).
+
+### A2. Keuzes
+
+**A2.1 Hoe invariant 1 de gezichten vindt: via de vector-index.**
+- De foto's die opnieuw moeten: elke foto met een gezicht dat kenmerken heeft, niet met de hand is aangewezen en geen "geen lid" heeft, en dat lijkt (cosinus ≥ de drempel) op een referentie die in of uit de nieuwste 50 van X ging (§A1.2). Op elke andere foto kan de uitkomst niet veranderen, als die foto al volgens de vorige referenties was ingedeeld. Het oordeel van besluit 16 over een met de hand aangewezen gezicht hangt niet aan deze ronde: dat volgt zijn eigen pad ("oordeel volgt").
+- Zoeken in de vector-index (alleen in een action, die daarna de beoordeling plant), per referentie die in of uit ging.
+- **Volledig, ook boven de 256.** De index geeft hooguit 256 treffers per zoekvraag. Een lid op 800 foto's heeft er meer. Er mag geen gezicht ontbreken. Hoe B dat oplost is vrij, bijvoorbeeld de automatische gezichten van X via een index, en open gezichten via een filter dat na het beoordelen niet meer treft.
+- Een foto te veel kost alleen lezen: hij wordt volledig beoordeeld, dus de uitkomst klopt. Een foto die B kan overslaan omdat de uitkomst aantoonbaar gelijk blijft, mag hij overslaan.
+- **Waarom niet via indexen in `faces`.** Dan moet hij bij elke toewijzing de kenmerken van alle open en automatische gezichten lezen. Bij 2× prod zijn dat ±5000 gezichten met hun kenmerken (±6 MB), en het groeit met de bibliotheek. De vector-index groeit met het aantal treffers.
+- convex-test dwingt de grens van 256 niet af. B houdt zich eraan, de audit kijkt het na.
+
+**A2.2 `classify` in de stand `reassess`: per aanroep lezen, niet per foto.**
+- De leden met toestemming per groep, en hun referenties met kenmerken en of hun foto in een groep met de schakelaar aan staat: één keer per aanroep.
+- Niet "alleen lid X als kandidaat": dan mist hij §A1.1.
+- **Geen `touchPhoto` als alleen referenties veranderden** (§A1.7). Wel de groepjes van de gezichten die echt veranderen, zoals `classify` nu al doet.
+- **Waar het wel moet**, blijft het: na een publicatie (`afterPublish`), een foto uit een album, een album of groep weg of een lid weg (`afterUnpublishFaces`), en de schakelaar (FG1, FG2). Daar is de reden van WP53 de aanleiding; die paden roepen `reassessPhotos` aan. Zo blijft de reden gedekt, en de tests van WP53 invariant 2 (album in en uit, groep weg, schakelaar uit en aan) bewaken het.
+- **Elk groepje één keer per aanroep**, niet één keer per foto. Ook in `reassessPhotos`.
+
+**A2.3 Samenvoegen: per lid één openstaande beoordeling, die de nieuwe wijzigingen opneemt.**
+- Per lid staat er hooguit één beoordeling klaar, zoals nu met `faceJobs` (heraudit N1 van WP43).
+- Komt er voor dat lid een wijziging bij voordat die beoordeling liep, dan gaat de wijziging mee in dezelfde beoordeling. Tien toewijzingen aan hetzelfde lid geven zo één ronde.
+- Een vaste vertraging is niet nodig: de wachtrij bundelt zelf. Een korte vertraging van enkele seconden mag, zolang de gate binnen een minuut klaar is.
+
+**A2.4 "Foto's van …" gepagineerd: een nieuwe query `faces.photosOfPage`.**
+- Argumenten `{ userId, groupId?, paginationOpts }`, met de standaard `paginationOptsValidator`. Antwoord `{ page, isDone, continueCursor }`. Per item precies de vorm van `photosOf`: `{ photo, owner }`.
+- Volgorde, filter en toegang precies als `photosOf` (WP51 §A2): de nieuwste eerst, met `groupId` alleen die groep.
+- De volgorde komt van de foto's, niet van een index. Daarom een eigen cursor binnen die vorm: de plek na het laatste item. Bij gelijke datum een vaste volgorde, zodat pagina's elkaar niet overlappen en niets overslaan. `splitCursor` en `pageStatus` zijn niet nodig.
+- Hooguit 100 per pagina. Vraagt de app om meer, dan krijgt hij er 100.
+- **`photosOf` blijft**, met dezelfde argumenten en vorm, voor app 2.0.4. Hij geeft voortaan precies de eerste pagina van 100: de nieuwste 100. Na WP57, zodra 2.0.4 niet meer gebruikt wordt, kan `photosOf` weg (zoals nu `clusters`).
+- Waarom een nieuwe naam: §A1.5.
+- Voor WP57: `usePaginatedQuery` werkt met deze vorm. Verandert de lijst terwijl hij open staat (iemand wordt toegewezen), dan kan op een paginagrens even een foto dubbel staan of ontbreken, tot de lijst opnieuw laadt. De app ontdubbelt op foto-id. De "ene query die groeit" van de groepjes (WP53) werkt hier maar tot 100.
+
+**A2.5 De ronde langs de service (besluit 15): hetzelfde gedrag, anders gevonden.**
+- Gelijk blijft:
+  - welke foto's: met een gezicht zonder kenmerken, zonder lid en zonder "geen lid", in een groep van het lid met de schakelaar aan;
+  - hooguit één ronde per 24 uur voor alle leden samen, daarna uitgesteld (de ronde gaat niet verloren);
+  - ontdubbelen per lid (N1) en de poort los van een foto (`faceRounds`, N2).
+- Anders: hij vindt die foto's zonder elke foto van de groepen te lezen, bijvoorbeeld via een index op zulke gezichten.
+- Reden: invariant 2. Na 30 dagen zijn de meeste onbekenden op prod zo'n vergeten gezicht. De kosten groeien dan met het aantal vergeten gezichten, niet met de groep.
+
+**A2.6 Wat blijft.**
+- `internal.faces.reassessUser({ userId, rescan, except?, slot? })` blijft de ingang voor "de referenties van dit lid veranderden". P12 roept hem aan via `removeFacesOfPhoto`, en de tests gebruiken hem. Hoe hij werkt, is aan B.
+- `internal.faces.reassessPhotos({ photoIds, rescan, round? })` blijft "deze foto's helemaal opnieuw", met het herberekenen van hun groepjes (§A2.2). Hij is er voor publicaties, de schakelaar en vertrek, en de tests gebruiken hem als orakel. De nieuwe beoordeling na een andere referentie hoeft hem niet te gebruiken.
+- `classifyPhotos` (WP53 A6b) mag blijven of opgaan in de nieuwe beoordeling. Hooguit 10 foto's per stap blijft gelden (`tests/faces/wp53.test.ts`).
+
+**A2.7 Schema.** Niet voorgeschreven. Een filterveld op `faceEmbeddings` voor de vector-index, een index op `faces` voor de ronde, of een tabel voor de wachtrij mag. Een nieuwe verwijzing komt in `MONITORED_FKS` (WP10), en in de cascades van U20 en FC1 (account weg, toestemming uit). De rij van FC3 in `docs/cascade-matrix.md` beschrijft het nieuwe pad.
+
+### A3. Wat de app meteen ziet (invariant 3)
+
+Het zware werk volgt gepland. Direct na de mutation, zonder dat er iets gepland liep, geldt:
+- **`assign` met een gezicht:** het lid staat op dat gezicht (`onPhoto`), en op geen ander gezicht van die foto. Zijn beslissing staat.
+- **`assign` zonder gezicht:** het lid staat op de foto (`people`, `photosOf`).
+- **`unassign`:**
+  - het lid staat niet meer op de foto, op geen enkel gezicht;
+  - het gezicht is meteen vrij: een ander lid kan het claimen (besluit 18, `tests/faces/claims.test.ts`);
+  - de kenmerken van dat gezicht mogen blijven tot de geplande beoordeling beslist of een ander lid het krijgt. Daarna is het gelijk aan de volledige herbeoordeling. Tot dan telt zo'n gezicht niet als open groepje.
+- **`assignCluster` en `markNotMember`:** zoals nu (WP53 A6b).
+- **Het oordeel van besluit 16** over een aangewezen gezicht (referentie of niet) mag gepland volgen, zoals nu bij `assignCluster` ("oordeel volgt", `refPending`).
+- **De weigeringen** blijven precies gelijk: `NOT_MEMBER`, `NO_CONSENT` en `MEMBER_DECIDED`.
+
+### A4. De getallen
+
+#### A4.1 De wereld van invariant 2
+
+`tests/faces/_wp56.ts`, `wp56World`:
+- één groep ("De Heeren") met 4000 foto's;
+- 20 leden met toestemming. 19 van hen hebben 50 referenties (met de hand door het lid zelf);
+- carol staat automatisch op 800 foto's, de 18 anderen elk op 80;
+- alice heeft nog geen referenties, en 150 open gezichten in groepjes van 12;
+- onbekenden staan op 1800 foto's, in groepjes van 12;
+- 300 vergeten gezichten (zonder kenmerken en zonder lid);
+- samen 5440 gezichten.
+
+De wereld staat rechtstreeks in de database, als vast punt: een volledige herbeoordeling verandert niets. Dat is getoetst op een wereld van 400 foto's met dezelfde opbouw.
+
+#### A4.2 Gemeten: de huidige code in die wereld
+
+Gemeten met de leesmeter (§A6), met de grenzen van Convex aan:
+- **Eén geplande beoordeling van één foto** (`reassessPhotos`): 3.847 documenten, 1,8 MB en 2.919 index-reads. Bijna alles daarvan is het lezen van de referenties van de 20 kandidaten. Met 25 foto's haalt één aanroep in convex-test de grens van 4.096 index-reads niet: convex-test telt elke `get` mee. Op prod liep hij wel, met tot 10.639 documenten.
+- **Eén toewijzing** (alice wijst haar eerste gezicht aan): 161 geplande aanroepen, namelijk 1 `reassessUser` en 160 `reassessPhotos` van 25 foto's. De meting stopte na 8 aanroepen en 50.153 documenten. Doorgerekend is dat ±800.000 documenten en ±300 MB per toewijzing. Op prod: 1,55 GB in 9 minuten.
+- **`assign` met een gezicht:** 3.720 documenten (1,8 MB). **`unassign`:** 3.664 (1,8 MB). Allebei delen ze de foto in, en lezen daarvoor de referenties van alle kandidaten.
+- **`assignCluster`** (12 foto's): 99 documenten. **`markNotMember`** (12 foto's): 67.
+- **`onPhoto`:** 16 documenten. **`clusterMembers`** (12 foto's, 20 leden): 129. **`clusterSummaries`** (een pagina van 20): 23.
+- **`photosOf`** voor een lid op 850 foto's past niet binnen de grenzen (WP55 §A7.2: al niet bij 400).
+
+#### A4.3 Invariant 2: al het geplande werk van één toewijzing samen
+
+| Toewijzing | Documenten | Bytes | Geplande aanroepen |
+|---|---|---|---|
+| Een lid met hooguit 150 foto's (alice), of een groepje van 12 foto's | 25.000 | 25 MiB | 10 |
+| Het lid met de meeste foto's (carol: 800 automatisch, 50 referenties), een referentie erbij of weg | 50.000 | 50 MiB | 20 |
+| Tien groepjes kort na elkaar aan hetzelfde lid | 80.000 | 80 MiB | 40 |
+| Tien leden die kort na elkaar elk een referentie kwijtraken (tien keer de eerste regel) | 250.000 | 250 MiB | 100 |
+| Elke geplande aanroep afzonderlijk | 8.000 | 8 MiB | — |
+
+Onderbouwing:
+- **Per stap.** Een geplande stap leest de referenties van de kandidaten. Gemeten: ±3.800 documenten (§A4.2). Dat kan lager, bijvoorbeeld door de groepen van een referentie alleen op te zoeken als het oordeel van besluit 16 nodig is. De getallen gaan uit van ±4.000 per stap, plus ±15 per foto.
+- **alice:** ±150 foto's in twee stappen, plus het zoeken en de ronde: ±11.000. Met de keten van `assignCluster` (twee stappen van hooguit 10 foto's) erbij: ±19.000.
+- **carol:** beoordeelt B haar 800 foto's (de eenvoudige weg), dan zijn dat ±7 stappen: ±40.000. Kan B laten zien dat er niets verandert, dan veel minder.
+- **Tien groepjes aan één lid:** de keten over 120 foto's (12 stappen, ±48.000) plus één samengevoegde beoordeling (±11.000). Zonder samenvoegen is het tien keer de eerste regel.
+- **Per aanroep:** 8.000 documenten duurt op prod ruim onder een seconde. Op prod las één `reassessPhotos` tot 10.639 documenten, in gemiddeld 3,7 s.
+- **Nu** is het ±800.000 per toewijzing (§A4.2).
+
+Elke geplande aanroep blijft bovendien binnen de grenzen van Convex (`transactionLimits`). De tests stoppen zodra het werk boven 1,2 keer het getal komt: in convex-test kan een te dure toewijzing anders een half uur lopen.
+
+**Voor de gate.** Per toewijzing hooguit 10 geplande aanroepen, bij een lid met weinig foto's. Tien groepjes kort na elkaar geven samen hooguit 40 aanroepen als ze naar hetzelfde lid gaan, en hooguit 100 als ze naar tien leden gaan. Op dev is de wereld kleiner, dus liggen de aantallen daar lager. Alles is binnen een minuut klaar.
+
+#### A4.4 Invariant 3: één mutation
+
+Bij de wereld van §A4.1, met groepjes van 12 foto's:
+
+| Mutation | Documenten | Nu (§A4.2) |
+|---|---|---|
+| `assign`, met of zonder gezicht | 600 | 3.720 |
+| `unassign` | 600 | 3.664 |
+| `assignCluster` (12 foto's) | 300 | 99 |
+| `markNotMember` (12 foto's) | 200 | 67 |
+
+Elke mutation leest bovendien hooguit 1 MiB.
+
+Onderbouwing:
+- Wat een mutation nodig heeft: de toegang, de beslissing, de gezichten van de foto, en het groepje van een gezicht dat verandert. Eventueel de referenties van het lid zelf, voor het oordeel van besluit 16 (±250). Samen ±50 tot 350 documenten.
+- De referenties van alle kandidaten (±3.800 documenten, 1,8 MB) passen er niet in. Die horen in het geplande werk.
+- Bij `assignCluster` en `markNotMember` groeit het met de grootte van het groepje, niet met de groep. Hun getal is ±3 keer wat ze nu lezen, als ruimte voor B.
+
+#### A4.5 Invariant 6: één read
+
+| Read | Documenten | Nu (§A4.2) |
+|---|---|---|
+| `onPhoto` (een foto met 3 gezichten) | 50 | 16 |
+| `clusterMembers` (12 foto's, 20 leden) | 300 | 129 |
+| `clusterSummaries` (een pagina van 20) | 50 | 23 |
+
+Ze lezen nu al weinig. Het getal is ruimte voor B en een bewaking dat het zo blijft. Traag op prod waren ze doordat ze steeds opnieuw laadden: het werk op de achtergrond schreef steeds in `faces` en in de samenvattingen. Dat lost invariant 2 op.
+
+#### A4.6 Invariant 5: "Foto's van …"
+
+- Een pagina van 100 leest hooguit 8.000 documenten bij een lid op 850 foto's, in de wereld van §A4.1, en blijft binnen de grenzen. Dat geldt ook voor `photosOf` van 2.0.4.
+- Alle pagina's achter elkaar geven elke foto één keer, in dezelfde volgorde en vorm als `photosOf`.
+
+### A5. Invariant 4: een resultaat gaat nooit verloren
+
+- Het werk op de achtergrond loopt in korte stappen (§A4.3) en schrijft alleen wat echt verandert. Zo blijft de kans klein op een conflict met `storeResult`. Convex probeert een mutation bij een conflict zelf opnieuw.
+- Faalt de transactie van `storeResult` toch, dan is er niets bewaard. De foto blijft op naam van die run en staat nog op `todo`. De service logt het en gaat door (`run.py`). De volgende run krijgt de foto opnieuw. Zo gaat een resultaat nooit verloren; het komt hooguit later. Test: "de transactie van een resultaat faalt".
+- Dat `storeResult` niet meer faalt, toont de gate: geen fout in de logs van prod. convex-test speelt geen conflicten na.
+
+### A6. Tests
+
+**Nieuw: `tests/faces/wp56.test.ts`, met hulp in `tests/faces/_wp56.ts`.**
+- De leesmeter in `_wp56.ts` telt wat convex-test per transactie als gelezen telt, ook voor mutations en geplande functies.
+- Invariant 1, op kleine werelden. Steeds daarna het orakel: een volledige herbeoordeling van elke foto (`reassessPhotos`) verandert niets meer, aan geen gezicht en geen samenvatting. De gevallen:
+  - een gezicht van een ander lid overnemen (§A1.1), en die referentie weer kwijt;
+  - het venster van 50 (§A1.2);
+  - de referentie van een oprichter telt alleen in zijn groep (besluit 16c);
+  - een groep waar het lid niet in zit;
+  - "staat er niet op" blijft staan;
+  - vijf soorten toewijzingen kort na elkaar in een wereld van 400 foto's en 20 leden.
+- Invariant 2, op de wereld van §A4.1: assign (alice), assignCluster (alice), carol (erbij en weg), tien groepjes aan alice, tien leden. Steeds ook de uitkomst, en bij alice de ronde van besluit 15.
+- Invariant 3: de vier mutations met hun getal, en wat de app meteen ziet (§A3). Ook "het vrijgekomen gezicht meteen claimen".
+- Invariant 4: een resultaat waarvan de transactie faalt.
+- Invariant 5: `photosOfPage` (argumenten, pagina's = `photosOf`, met groep, niets te zien, hooguit 100), `photosOf` voor 2.0.4, op schaal (850 foto's), en `clusters` weg.
+- Invariant 6: de drie reads met hun getal.
+
+**Rood nu** (16 tests, om de juiste reden; gedraaid tegen de huidige code):
+- invariant 2 (5 tests): 161 tot 1.610 geplande aanroepen, en gestopt boven het getal;
+- invariant 3, de leesgrenzen (1 test): `assign` 3.720, `assign` zonder gezicht 3.659 en `unassign` 3.664 documenten, elk ±1,8 MB;
+- invariant 5 (8 tests): `photosOfPage` bestaat niet, `photosOf` geeft 130 in plaats van 100, `clusters` bestaat nog;
+- de inventaris van publieke queries (2 tests in `tests/readWhitelist/inventory.test.ts`).
+
+**Niet apart getest:** "elk groepje één keer per aanroep" in `reassessPhotos` (§A2.2). De grenzen van invariant 2 dekken het pad na een andere referentie.
+
+**Groen nu**, als bewaking voor B (11 tests):
+- invariant 1 (de huidige code beoordeelt alles);
+- invariant 4;
+- invariant 6;
+- het getal van `assignCluster` en `markNotMember`, en wat de app meteen ziet (in de test van invariant 3);
+- de omvang van de wereld.
+
+**Bestaande tests met een andere verwachting (invariant 7):**
+
+| Test | Wat verandert | Reden |
+|---|---|---|
+| `tests/faces/_faces.ts`, `clustersOf` | Leest de groepjes uit de database met de regel van de oude read. De toegang loopt via `clusterSummaries`. Voor de aanroepers blijft de verwachting gelijk. | `faces.clusters` gaat weg (invariant 5) |
+| `tests/faces/clusters.test.ts` (5 weigeringen), `tests/faces/groupSwitch.test.ts` (1) | Dezelfde codes, nu op `clusterSummaries` | idem; WP53 invariant 4: dezelfde toegang |
+| `tests/faces/wp51.test.ts`, invariant 3 (3 tests) | Weg. Dezelfde velden staan in de voorbeelden van `clusterSummaries` (`wp53.test.ts`) | idem |
+| `tests/faces/wp54.test.ts`, "de recorder werkt" | Toetst de recorder met `status` in plaats van `clusters` | idem |
+| `tests/readWhitelist/inventory.test.ts` | `faces:clusters` eruit, `faces:photosOfPage` erin | invariant 5 |
+
+**Blijven gelijk**, en zijn voor B van belang:
+- `tests/faces/rounds.test.ts` N1 telt geplande functies op de namen `reassessUser` en `reassessPhotos`;
+- `tests/faces/wp53.test.ts` "keten" telt de stappen na `assignCluster`: hooguit 10 foto's per stap;
+- `tests/faces/wp55.test.ts` roept `reassessUser` en `reassessGroup` rechtstreeks aan;
+- `tests/faces/claims.test.ts` claimt een gezicht direct na `unassign`, zonder dat er iets gepland liep (§A3).
+
+### A7. Risico's en buiten de scope
+
+- **Andere paden over een hele groep** (§A1.6): een nieuw lid met toestemming (`reassessGroup`), de schakelaar (FG1, FG2) en een lid dat vertrekt. Ze zijn zeldzaam en blijven zoals ze zijn. Bij 2× prod gaat dat over 160 stukken van 25 foto's. Komt een nieuw lid vaak voor, dan is het een vervolg-WP, met dezelfde aanpak als hier.
+- **Grote groepjes op het pad van publicaties en de schakelaar** (§A1.7). Een stuk van 25 foto's met open gezichten in groepjes van honderden foto's past ook met "elk groepje één keer" niet altijd in één transactie. Dat pad (een foto in een album van een groep, de schakelaar) valt buiten de scope. Gebeurt het op prod, dan is het een vervolg-WP met stappen op budget, zoals WP55.
+- **De grens van 256** van de vector-index dwingt convex-test niet af (§A2.1).
+- **App 2.0.4 ziet tot WP57 hooguit 100 foto's** bij "Foto's van …", en de rij "Foto's waarop ik sta" telt tot 100.
+- **Paginering en live wijzigingen** (§A2.4): op een paginagrens kan even een foto dubbel staan of ontbreken.
+- **Een gezicht na `unassign`** houdt zijn kenmerken enkele seconden, tot de geplande beoordeling (§A3). Nu gebeurt dat in de mutation zelf.
+- **Looptijd van de tests.** Elke schaaltest bouwt de wereld van §A4.1 (±1 minuut). Tegen de huidige code duurt het hele bestand ±48 minuten, omdat het werk pas stopt boven het getal. Met begrensd werk verwacht ik ±10 minuten, zoals `wp55.test.ts`.
+- **convex-test** telt elke `get` als index-read, strenger dan Convex (WP55 A1). De grenzen van §A4 zijn in documenten en bytes; daar klopt convex-test goed.
+
+### A8. Wat B bouwt
+
+- **`convex/faces.ts`:**
+  - de beoordeling na een andere referentie volgens §A2.1–A2.3, achter `reassessUser`;
+  - `classify` in de stand `reassess` volgens §A2.2;
+  - de ronde volgens §A2.5;
+  - `decide` (`assign`, `unassign`) volgens §A3;
+  - `photosOfPage`, en `photosOf` als de eerste pagina (§A2.4);
+  - `clusters` weg.
+- Waar nodig het schema (§A2.7) en `convex/lib/faceCascade.ts`.
+- **Runbook** `docs/runbooks/gezichtsherkenning.md`:
+  - wat een toewijzing op de achtergrond doet;
+  - welke functies je in het dashboard ziet (onder Scheduled functions en in de logs);
+  - hoe je ziet dat het klaar is;
+  - wat normaal is: de aantallen van §A4.3.
+- **`docs/cascade-matrix.md`:** de rij FC3.
+- Niets aan de app, de service of `services/faces/`.
+
+### A9. Open vragen
+
+Geen die B tegenhouden. Ter kennis voor regie en Wouter:
+1. `photosOfPage` is een nieuwe naam naast `photosOf` (§A2.4, reden §A1.5). Liever één naam, dan moet de app in hetzelfde WP mee. Dat kan niet, want backend en app staan in aparte WP's.
+2. Tot WP57 toont 2.0.4 hooguit 100 foto's bij "Foto's van …" (§A7). De draft stond dat toe.

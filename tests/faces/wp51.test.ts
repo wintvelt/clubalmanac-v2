@@ -5,21 +5,15 @@ import { seedMember } from "../_helpers/membership";
 import * as facesModule from "../../convex/faces";
 import {
   as,
-  clustersOf,
   consent,
-  face,
   facesApi,
-  FakeService,
   groupsFaces,
   inClub,
   inOther,
-  LEFT,
   newT,
   numberArrays,
-  person,
   seedPhoto,
   seedWorld,
-  settle,
   useFacesEnv,
   type R,
   type T,
@@ -31,7 +25,7 @@ import {
 // Spec: docs/work-packages/WP51-gezichten-reads.md §A1–A4.
 //   Invariant 1: photosOf met een optionele groep; zonder groep het gedrag van nu.
 //   Invariant 2: per foto de foto-vorm van het raster plus de eigenaar, nieuwste eerst.
-//   Invariant 3: clusters per gezicht met de stand (leeg is 1) en hasFormats.
+//   Invariant 3: vervallen (WP56: `faces.clusters` is weg).
 //   Invariant 4: een groep van een ander, een groep met de schakelaar uit en een
 //                groep die weg is geven hetzelfde: [].
 //   Invariant 5: geen kenmerken of interne velden; vaste vormen.
@@ -164,50 +158,10 @@ describe("invariant 2 en 5: de foto-vorm van het raster", () => {
   });
 });
 
-describe("invariant 3: clusters met stand en formaten", () => {
-  it("per gezicht exifOrientation (leeg is 1) en hasFormats", async () => {
-    const t = newT();
-    const w = await seedWorld(t);
-    const service = new FakeService();
-    const plain = await seedPhoto(t, w.users.alice, { albums: inClub(w) });
-    const turned = await seedPhoto(t, w.users.alice, { albums: inClub(w), orientation: 6 });
-    service.set(plain.photoId, [face(LEFT, person(90))]).set(turned.photoId, [face(LEFT, person(91))]);
-    await settle(t, service);
-    const faces = (await clustersOf(t, "bob", w.groups.club)).flatMap((c) => c.faces);
-    const byPhoto = new Map(faces.map((f) => [f.photoId as string, f]));
-    expect(byPhoto.get(plain.photoId)).toMatchObject({ exifOrientation: 1, hasFormats: true });
-    expect(byPhoto.get(turned.photoId)).toMatchObject({ exifOrientation: 6, hasFormats: true });
-  });
-
-  it("formaten weg uit storage: hasFormats false", async () => {
-    const t = newT();
-    const w = await seedWorld(t);
-    const service = new FakeService();
-    const p = await seedPhoto(t, w.users.alice, { albums: inClub(w) });
-    service.set(p.photoId, [face(LEFT, person(90))]);
-    await settle(t, service);
-    await t.run(async (ctx) => {
-      const photo = await ctx.db.get(p.photoId);
-      await ctx.storage.delete(photo!.formats!.groot);
-    });
-    const [f] = (await clustersOf(t, "bob", w.groups.club)).flatMap((c) => c.faces);
-    expect(f!.hasFormats).toBe(false);
-  });
-
-  it("geen kenmerken of interne velden per gezicht", async () => {
-    const t = newT();
-    const w = await seedWorld(t);
-    const service = new FakeService();
-    const p = await seedPhoto(t, w.users.alice, { albums: inClub(w) });
-    service.set(p.photoId, [face(LEFT, person(90))]);
-    await settle(t, service);
-    const clusters = await clustersOf(t, "bob", w.groups.club);
-    expect(numberArrays(clusters)).toEqual([]);
-    for (const f of clusters.flatMap((c) => c.faces)) {
-      expect(Object.keys(f).sort()).toEqual(["_id", "box", "exifOrientation", "hasFormats", "photoId"]);
-    }
-  });
-});
+// Invariant 3 (`faces.clusters` met stand en formaten) is vervallen: WP56
+// invariant 5 haalt `faces.clusters` weg. Dezelfde velden (`exifOrientation`,
+// `hasFormats`) staan in de voorbeelden van `clusterSummaries`
+// (tests/faces/wp53.test.ts, invariant 2 en "formaten weg uit storage").
 
 describe("invariant 6: de argumenten", () => {
   type ArgsJson = { value?: Record<string, { fieldType: { type: string; tableName?: string }; optional: boolean }> };

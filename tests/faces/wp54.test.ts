@@ -478,12 +478,14 @@ async function growGroup(t: T, w: World, service: FakeService): Promise<void> {
 }
 
 describe("invariant 5: licht", () => {
-  it("de recorder werkt: clusters (de hele groep) leest meer als de groep groeit", async () => {
+  // WP56 invariant 5: `faces.clusters` is weg; de recorder wordt nu getoetst
+  // met `status` (intern), dat de hele tabellen leest.
+  it("de recorder werkt: status (alle foto's en gezichten) leest meer als de groep groeit", async () => {
     const t = newT();
     const { w, service } = await parityWorld(t);
-    const small = await measure(t, "bob", "clusters", { groupId: w.groups.club });
+    const small = await measure(t, "bob", "status", {});
     await growGroup(t, w, service);
-    const big = await measure(t, "bob", "clusters", { groupId: w.groups.club });
+    const big = await measure(t, "bob", "status", {});
     expect(total(big)).toBeGreaterThan(total(small));
     expect(small.some((r) => r.table === "faces" && r.docs > 0)).toBe(true);
   });

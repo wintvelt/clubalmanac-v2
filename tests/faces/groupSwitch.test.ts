@@ -55,6 +55,9 @@ import { runSwitchCheck } from "./_scale";
 
 useFacesEnv();
 
+// WP56 invariant 5: `faces.clusters` is weg; dezelfde toegang via `clusterSummaries` (WP53 invariant 4).
+const PAGE = { numItems: 10, cursor: null };
+
 const sweepRef = (
   internal as unknown as { faces: { sweepSwitchedOff: FunctionReference<"mutation", "internal", Record<string, never>> } }
 ).faces.sweepSwitchedOff;
@@ -308,7 +311,7 @@ describe("de functies in een groep met de schakelaar uit: niets te zien", () => 
     expect(await as.bob(t).mutation(facesApi.markNotMember, { groupId: w.groups.club, clusterId })).toEqual({
       marked: 0,
     });
-    await expectCode(as.alice(t).query(facesApi.clusters, { groupId: w.groups.club }), "NOT_ALLOWED");
+    await expectCode(as.alice(t).query(facesApi.clusterSummaries, { groupId: w.groups.club, paginationOpts: PAGE }), "NOT_ALLOWED");
   });
 
   it("A-keuze 21: een gedeelde foto (club aan, Ander uit) toont niets aan wie alleen in Ander zit", async () => {

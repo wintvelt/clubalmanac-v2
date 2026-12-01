@@ -43,6 +43,9 @@ import {
 
 useFacesEnv();
 
+// WP56 invariant 5: `faces.clusters` is weg; dezelfde toegang via `clusterSummaries` (WP53 invariant 4).
+const PAGE = { numItems: 10, cursor: null };
+
 /** Twee foto's met onbekende 90, één met onbekende 91, allemaal in de club. */
 async function strangers(t: T, w: World, service = new FakeService()) {
   const a = await seedPhoto(t, w.users.alice, { albums: inClub(w) });
@@ -92,11 +95,11 @@ describe("alleen de oprichter, alleen zijn deel", () => {
     const t = newT();
     const w = await seedWorld(t);
     await strangers(t, w);
-    await expectCode(as.alice(t).query(facesApi.clusters, { groupId: w.groups.club }), "NOT_ALLOWED");
-    await expectCode(as.frank(t).query(facesApi.clusters, { groupId: w.groups.club }), "NOT_ALLOWED");
-    await expectCode(as.erin(t).query(facesApi.clusters, { groupId: w.groups.club }), "NOT_MEMBER");
-    await expectCode(as.dave(t).query(facesApi.clusters, { groupId: w.groups.club }), "NOT_MEMBER");
-    await expectCode(as.wm(t).query(facesApi.clusters, { groupId: w.groups.club }), "NOT_MEMBER");
+    await expectCode(as.alice(t).query(facesApi.clusterSummaries, { groupId: w.groups.club, paginationOpts: PAGE }), "NOT_ALLOWED");
+    await expectCode(as.frank(t).query(facesApi.clusterSummaries, { groupId: w.groups.club, paginationOpts: PAGE }), "NOT_ALLOWED");
+    await expectCode(as.erin(t).query(facesApi.clusterSummaries, { groupId: w.groups.club, paginationOpts: PAGE }), "NOT_MEMBER");
+    await expectCode(as.dave(t).query(facesApi.clusterSummaries, { groupId: w.groups.club, paginationOpts: PAGE }), "NOT_MEMBER");
+    await expectCode(as.wm(t).query(facesApi.clusterSummaries, { groupId: w.groups.club, paginationOpts: PAGE }), "NOT_MEMBER");
   });
 
   it("de oprichter van een andere groep ziet de gezichten van de club niet", async () => {
