@@ -1,10 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { convexTest } from "convex-test";
-import type { FunctionReference, GenericDatabaseReader } from "convex/server";
 import schema from "../../convex/schema";
-import { api, internal } from "../../convex/_generated/api";
-import type { DataModel, Id } from "../../convex/_generated/dataModel";
-import * as facesModule from "../../convex/faces";
+import { internal } from "../../convex/_generated/api";
+import type { Id } from "../../convex/_generated/dataModel";
 import { modules } from "../_helpers/modules";
 import { seedMember } from "../_helpers/membership";
 import { withUser } from "../_helpers/auth";
@@ -12,7 +10,6 @@ import {
   as,
   consent,
   DAY,
-  DIM,
   drain,
   face,
   faceAt,
@@ -38,26 +35,24 @@ import {
   whoAt,
   withReference,
   type PhotoOfItem,
-  type R,
   type T,
   type Who,
 } from "./_faces";
 import { faceMonitor, newLimitedT, scaleWorld } from "./_scale";
+import { look, metered, wp56World } from "./_wp56";
 import {
-  diffRows,
-  drainMetered,
-  look,
-  faceRows,
-  fullReassessment,
-  jobIds,
-  metered,
-  SLOT,
-  summaryRows,
-  wp56World,
-  type Job,
-  type Reads,
-  type Wp56World,
-} from "./_wp56";
+  MUTATION,
+  READ,
+  PAGE,
+  type PhotoPage,
+  wp56,
+  typed,
+  mix,
+  expectSameAsFull,
+  rowAt,
+  xOwners,
+} from "./_wp56Bounds";
+import * as facesModule from "../../convex/faces";
 
 // WP56 — gezichten snel toewijzen op prod.
 // Spec: docs/work-packages/WP56-gezichten-snel-toewijzen.md §A1–§A9.
@@ -77,168 +72,12 @@ import {
 // De getallen staan in §A4. Gemeten met de leesmeter van `_wp56.ts`: wat
 // convex-test per transactie telt als gelezen document (zoals
 // `getTransactionMetrics`), opgeteld over alle transacties.
+//
+// Dit bestand: invariant 1, 3, 4, 5 en 6, en S1, N1 en N3. Invariant 2 staat in wp56Planned, wp56Carol, wp56TenClusters en wp56TenMembers.
+// (WP58: wp56.test.ts opgesplitst zodat de delen naast elkaar draaien; de
+// tests zelf zijn ongewijzigd. Getallen en gedeelde hulp: _wp56Bounds.ts.)
 
 useFacesEnv();
-
-// --- de getallen (§A4) -------------------------------------------------------------
-
-const MiB = 1024 * 1024;
-
-/** Invariant 2: per toewijzing, al het geplande werk samen. */
-const PLANNED = {
-  /** Een lid met hooguit 150 foto's (alice), of een groepje van 12 foto's. */
-  typical: { documents: 25_000, bytes: 25 * MiB, calls: 10 },
-  /** Het lid met de meeste foto's (carol: 800 automatisch, 50 referenties). */
-  big: { documents: 50_000, bytes: 50 * MiB, calls: 20 },
-  /** Tien groepjes kort na elkaar aan hetzelfde lid. */
-  tenSame: { documents: 80_000, bytes: 80 * MiB, calls: 40 },
-  /** Tien leden die elk een referentie kwijtraken, kort na elkaar: tien keer `typical`. */
-  tenDifferent: { documents: 250_000, bytes: 250 * MiB, calls: 100 },
-  /** Elke geplande aanroep afzonderlijk. */
-  perCall: { documents: 8_000, bytes: 8 * MiB },
-};
-
-/** Invariant 3: één mutation, bij de omvang van invariant 2 (groepjes van 12 foto's). */
-const MUTATION = { assign: 600, unassign: 600, assignCluster: 300, markNotMember: 200, bytes: 1 * MiB };
-
-/** Invariant 6: één read, bij de omvang van invariant 2. */
-const READ = { onPhoto: 50, clusterMembers: 300, clusterSummaries: 50 };
-
-/** Invariant 5: een pagina van "Foto's van …". */
-const PAGE = { max: 100, documents: 8_000, legacy: 100 };
-
-// --- forward-declared (bestaat nog niet) -------------------------------------------
-
-type PageOpts = { numItems: number; cursor: string | null };
-type PhotoPage = { page: PhotoOfItem[]; isDone: boolean; continueCursor: string };
-
-const wp56 = (
-  api as unknown as {
-    faces: {
-      photosOfPage: FunctionReference<
-        "query",
-        "public",
-        { userId: Id<"users">; groupId?: Id<"groups">; paginationOpts: PageOpts },
-        PhotoPage
-      >;
-      clusterMembers: FunctionReference<
-        "query",
-        "public",
-        { groupId: Id<"groups">; clusterId: string },
-        { photoCount: number; members: { userId: Id<"users">; already: number }[] }
-      >;
-    };
-  }
-).faces;
-
-// --- hulp ---------------------------------------------------------------------------
-
-/** De database met de indexen van het schema (de `T` van de helpers is ongetypeerd). */
-const typed = (db: unknown) => db as GenericDatabaseReader<DataModel>;
-
-/** Een eenheidsvector uit (dimensie, gewicht)-paren; de gewichten zijn al genormeerd. */
-function mix(parts: [number, number][]): number[] {
-  const v = new Array<number>(DIM).fill(0);
-  for (const [d, x] of parts) v[d] = x;
-  return v;
-}
-
-/**
- * Invariant 1, het orakel: na het geplande werk verandert een volledige
- * herbeoordeling van elke foto niets meer, aan geen enkel gezicht en aan geen
- * samenvatting. Zo is de uitkomst gelijk aan die van de huidige volledige
- * herbeoordeling na dezelfde toewijzing.
- */
-async function expectSameAsFull(t: T): Promise<void> {
-  const faces = await faceRows(t);
-  const sums = await summaryRows(t);
-  await fullReassessment(t);
-  expect(diffRows(faces, await faceRows(t)), "gezichten die de volledige herbeoordeling nog verandert").toEqual([]);
-  expect(await summaryRows(t), "samenvattingen na de volledige herbeoordeling").toEqual(sums);
-}
-
-/** Het gezicht op de plek `box` van een foto, rechtstreeks uit de database. */
-async function rowAt(t: T, photoId: Id<"photos">, box: { x: number; y: number }): Promise<R> {
-  const row = await t.run(async (ctx) => {
-    const faces = await typed(ctx.db)
-      .query("faces")
-      .withIndex("by_photo", (q) => q.eq("photoId", photoId))
-      .collect();
-    const f = faces.find((x) => Math.abs(x.box.x - box.x) < 1e-6 && Math.abs(x.box.y - box.y) < 1e-6);
-    if (!f) return null;
-    const e = await typed(ctx.db)
-      .query("faceEmbeddings")
-      .withIndex("by_face", (q) => q.eq("faceId", f._id))
-      .first();
-    return { ...f, embedding: e !== null };
-  });
-  expect(row, `geen gezicht op ${JSON.stringify(box)}`).not.toBeNull();
-  return row as R;
-}
-
-function expectPlanned(
-  res: { reads: Reads; jobs: Job[]; stopped: boolean },
-  bound: { documents: number; bytes: number; calls: number },
-  label: string,
-): void {
-  const ran = res.jobs.filter((j) => j.state === "success" || j.state === "failed");
-  if (!res.stopped) {
-    expect(res.jobs.filter((j) => j.state === "failed").map((j) => j.name), `${label}: geplande functies die faalden`).toEqual(
-      [],
-    );
-  }
-  expect.soft(res.reads.documents, `${label}: documenten, al het geplande werk samen`).toBeLessThanOrEqual(bound.documents);
-  expect.soft(res.reads.bytes, `${label}: bytes, al het geplande werk samen`).toBeLessThanOrEqual(bound.bytes);
-  expect.soft(ran.length, `${label}: geplande aanroepen`).toBeLessThanOrEqual(bound.calls);
-  expect.soft(res.reads.maxDocuments, `${label}: documenten in één geplande aanroep`).toBeLessThanOrEqual(
-    PLANNED.perCall.documents,
-  );
-  expect.soft(res.reads.maxBytes, `${label}: bytes in één geplande aanroep`).toBeLessThanOrEqual(PLANNED.perCall.bytes);
-}
-
-/** Wat er gepland staat sinds `before` laten lopen, met de meter, en begrenzen. */
-async function plannedAfter(
-  t: T,
-  label: string,
-  bound: { documents: number; bytes: number; calls: number },
-  act: () => Promise<unknown>,
-): Promise<{ reads: Reads; jobs: Job[]; stopped: boolean }> {
-  const before = await jobIds(t);
-  await act();
-  const res = await drainMetered(t, before, { documents: Math.round(1.2 * bound.documents) });
-  expect.soft(res.stopped, `${label}: gestopt boven 1,2 keer ${bound.documents} documenten`).toBe(false);
-  expectPlanned(res, bound, label);
-  return res;
-}
-
-/** Per foto: wie er op de plek van alice' open gezichten (SLOT.x) staat. */
-async function xOwners(t: T, world: Wp56World): Promise<Map<string, string | null>> {
-  const rows = await t.run(async (ctx) => {
-    const out: [string, string | null][] = [];
-    for (const faceId of world.xFaces.values()) {
-      const f = await ctx.db.get(faceId);
-      out.push([faceId as string, f?.userId ?? null]);
-    }
-    return out;
-  });
-  return new Map(rows);
-}
-
-/** Op hoeveel van zijn foto's `userId` automatisch staat (plek SLOT.auto). */
-async function autoCount(t: T, world: Wp56World, userId: Id<"users">): Promise<number> {
-  const photos = world.autoPhotos.get(userId) ?? [];
-  return await t.run(async (ctx) => {
-    let n = 0;
-    for (const photoId of photos) {
-      const faces = await typed(ctx.db)
-        .query("faces")
-        .withIndex("by_photo", (q) => q.eq("photoId", photoId))
-        .collect();
-      if (faces.some((f) => f.box.x === SLOT.auto.x && f.userId === userId && f.how === "auto")) n++;
-    }
-    return n;
-  });
-}
 
 // =====================================================================================
 // Invariant 1: hetzelfde eindresultaat als de volledige herbeoordeling
@@ -444,101 +283,6 @@ describe("invariant 1: een toewijzing geeft hetzelfde eindresultaat als de volle
     for (const [faceId, owner] of await xOwners(t, world)) expect(owner, `gezicht ${faceId} van alice`).toBe(world.x);
     await expectSameAsFull(t);
   }, 300_000);
-});
-
-// =====================================================================================
-// Invariant 2: begrensd per toewijzing, en samengevoegd
-// =====================================================================================
-
-describe("invariant 2: al het geplande werk van één toewijzing samen begrensd (twee keer prod)", () => {
-  it("de wereld heeft de omvang van invariant 2", async () => {
-    const t = newLimitedT();
-    const world = await wp56World(t);
-    expect(world.photos.length).toBeGreaterThanOrEqual(4000);
-    expect(world.faceCount).toBeGreaterThanOrEqual(5000);
-    expect(world.members).toHaveLength(20);
-    for (const m of world.members.slice(0, 19)) expect(world.refPhotos.get(m)).toHaveLength(50);
-  }, 300_000);
-
-  it("assign: alice wijst haar eerste gezicht aan; haar 149 andere gezichten worden van haar, en de ronde van besluit 15 vindt de foto's die opnieuw door de service moeten", async () => {
-    const t = newLimitedT();
-    const world = await wp56World(t);
-    const [photoId, faceId] = [...world.xFaces.entries()][0]!;
-    await plannedAfter(t, "assign (alice, eerste referentie)", PLANNED.typical, () =>
-      as.alice(t).mutation(facesApi.assign, { photoId: photoId as Id<"photos">, userId: world.x, faceId }),
-    );
-    const owners = await xOwners(t, world);
-    expect([...owners.values()].filter((o) => o !== world.x)).toEqual([]);
-    // Besluit 15: de foto's van de groep met een gezicht zonder kenmerken, zonder lid en zonder "geen lid".
-    const marked = await t.run(async (ctx) => {
-      let n = 0;
-      for (const p of world.forgottenPhotos) {
-        const s = await typed(ctx.db)
-          .query("faceScans")
-          .withIndex("by_photo", (q) => q.eq("photoId", p))
-          .first();
-        if (s?.todo === true && s.again === true) n++;
-      }
-      return { n, rounds: (await ctx.db.query("faceRounds").collect()).length };
-    });
-    expect(marked).toEqual({ n: world.forgottenPhotos.length, rounds: 1 });
-  }, 600_000);
-
-  it("assignCluster: een groepje van 12 foto's aan alice; daarna zijn al haar gezichten van haar", async () => {
-    const t = newLimitedT();
-    const world = await wp56World(t);
-    const clusterId = [...world.xClusters.keys()][3]!;
-    await plannedAfter(t, "assignCluster (12 foto's, alice)", PLANNED.typical, () =>
-      as.bob(t).mutation(facesApi.assignCluster, { groupId: world.groups.A, clusterId, userId: world.x }),
-    );
-    const owners = await xOwners(t, world);
-    expect([...owners.values()].filter((o) => o !== world.x)).toEqual([]);
-  }, 600_000);
-
-  it("het lid met de meeste foto's (carol): een referentie erbij (de oudste valt uit de 50) en een referentie weg", async () => {
-    const t = newLimitedT();
-    const world = await wp56World(t);
-    const own = world.autoPhotos.get(world.big)![0]!;
-    const faceId = await t.run(async (ctx) =>
-      (await typed(ctx.db)
-        .query("faces")
-        .withIndex("by_photo", (q) => q.eq("photoId", own))
-        .collect()).find((f) => f.userId === world.big)!._id,
-    );
-    await plannedAfter(t, "assign (carol, 51e referentie)", PLANNED.big, () =>
-      as.carol(t).mutation(facesApi.assign, { photoId: own, userId: world.big, faceId }),
-    );
-    expect(await autoCount(t, world, world.big)).toBe(799);
-    await plannedAfter(t, "unassign (carol, een referentie weg)", PLANNED.big, () =>
-      as.carol(t).mutation(facesApi.unassign, { photoId: world.refPhotos.get(world.big)![5]!, userId: world.big }),
-    );
-    expect(await autoCount(t, world, world.big)).toBe(799);
-  }, 1_800_000);
-
-  it("tien groepjes kort na elkaar aan alice: samengevoegd, niet tien keer het werk", async () => {
-    const t = newLimitedT();
-    const world = await wp56World(t);
-    const clusters = [...world.xClusters.keys()].slice(0, 10);
-    await plannedAfter(t, "tien keer assignCluster (alice)", PLANNED.tenSame, async () => {
-      for (const clusterId of clusters) {
-        await as.bob(t).mutation(facesApi.assignCluster, { groupId: world.groups.A, clusterId, userId: world.x });
-      }
-    });
-    const owners = await xOwners(t, world);
-    expect([...owners.values()].filter((o) => o !== world.x)).toEqual([]);
-  }, 1_800_000);
-
-  it("tien leden raken kort na elkaar elk een referentie kwijt: elk begrensd", async () => {
-    const t = newLimitedT();
-    const world = await wp56World(t);
-    const lids = world.members.slice(3, 13);
-    await plannedAfter(t, "tien keer unassign (tien leden)", PLANNED.tenDifferent, async () => {
-      for (const [k, userId] of lids.entries()) {
-        await withUser(t, `user_lid${k}`).mutation(facesApi.unassign, { photoId: world.refPhotos.get(userId)![0]!, userId });
-      }
-    });
-    for (const userId of lids) expect(await autoCount(t, world, userId)).toBe(world.autoPhotos.get(userId)!.length);
-  }, 1_800_000);
 });
 
 // =====================================================================================
@@ -851,7 +595,6 @@ describe("invariant 6: onPhoto, clusterMembers en clusterSummaries bij twee keer
     expect.soft(s.reads.documents, "clusterSummaries (20): documenten").toBeLessThanOrEqual(READ.clusterSummaries);
   }, 600_000);
 });
-
 
 // =====================================================================================
 // Fix-cyclus 1 (audit WP56): S1, N1 en N3. Spec §A10.
