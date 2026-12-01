@@ -59,6 +59,7 @@ Bij "Foto's van …" ziet een lid alle foto's van dat lid, niet alleen de nieuws
 ## Besluiten na A (regie)
 
 - **Besluit 1 (regie, 2026-12-01, D1):** Acties wacht in alle drie de detailschermen: album (`DetailContent` in `PhotoDetailScreen.tsx`), Mijn foto's (`MyPhotoDetailScreen.tsx`) en "Foto's van …". Centraal in `FaceParts.tsx`; de scope groeit met `MyPhotoDetailScreen.tsx`. Reden: Wouter zag het halve menu juist in het album.
+- **Besluit 2 (regie, 2026-12-01, na de audit):** fix-cyclus 1 neemt S1 (het detail en het raster laden per stap één pagina, niet twee), N1 (een keten die niet verder kan telt als klaar: in A1 en getest), N2 (een fout in de probe herstelt bij een andere foto) en N3 (doc-comment van `faceMenuItems`). N4 gaat regie na bij de gate.
 
 ## Spec-criticus aanvullingen (A vult in)
 
