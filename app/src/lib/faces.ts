@@ -83,6 +83,74 @@ export function faceMenuItems({
   return [founderGroupId !== null ? "whoIsOn" : "thisIsMe"];
 }
 
+/**
+ * WP57 A6: de gezichtsacties onder Acties zodra ze vaststaan, of `null`
+ * zolang een read die ervoor nodig is nog laadt (`undefined`). Meteen vast bij
+ * een filmpje, op het web, en als geen eigen groep de schakelaar aan heeft.
+ * Anders na de groepen van de foto; bij een foto die meedoet daarna na
+ * `onPhoto`, en voor een gewoon lid ook na `myConsent` (anders vraagt de app
+ * om toestemming die er misschien al is). De oprichter heeft `myConsent` niet
+ * nodig.
+ */
+export function faceMenuNow({
+  isVideo,
+  readOnly,
+  me,
+  routeGroupId,
+  photoGroups,
+  myGroups,
+  people,
+  consent,
+}: {
+  isVideo: boolean;
+  readOnly: boolean;
+  me: string;
+  routeGroupId: string | null;
+  photoGroups: readonly PhotoGroup[] | undefined;
+  myGroups: readonly MyGroup[] | undefined;
+  people: readonly { _id: string }[] | undefined;
+  consent: boolean | undefined;
+}): FaceMenuItem[] | null {
+  if (isVideo || readOnly) return [];
+  if (myGroups === undefined) return null;
+  if (!myGroups.some((g) => g.faceRecognition === true)) return [];
+  if (photoGroups === undefined) return null;
+  const on = facesOn({ photoGroups, myGroups });
+  if (!on) return [];
+  if (people === undefined) return null;
+  const founderGroupId = founderFaceGroup({ me, routeGroupId, photoGroups, myGroups });
+  if (founderGroupId === null && consent === undefined) return null;
+  return faceMenuItems({ on, me, people, founderGroupId, isVideo });
+}
+
+/**
+ * WP57 A7: Acties wacht tot de gezichtsactie vaststaat. Aanroepen bij een tik
+ * (`tap`) en bij elke nieuwe stand. `waiting` is de foto waarop gewacht wordt;
+ * `open` de gezichtsacties waarmee het menu nu opengaat (ook `[]`), of `null`
+ * (geen menu). Het menu opent hooguit één keer per wachten; een andere foto,
+ * of het scherm uit beeld, laat het wachten vervallen.
+ */
+export function actionsMenu({
+  waiting,
+  tap,
+  photoId,
+  items,
+  inView,
+}: {
+  waiting: string | null;
+  tap: boolean;
+  photoId: string | undefined;
+  items: FaceMenuItem[] | null;
+  inView: boolean;
+}): { waiting: string | null; open: FaceMenuItem[] | null } {
+  if (tap) {
+    if (photoId === undefined || !inView) return { waiting: null, open: null };
+    return items !== null ? { waiting: null, open: items } : { waiting: photoId, open: null };
+  }
+  if (waiting === null || !inView || photoId !== waiting) return { waiting: null, open: null };
+  return items !== null ? { waiting: null, open: items } : { waiting, open: null };
+}
+
 const MENU_LABELS: Record<FaceMenuItem, string> = {
   thisIsMe: "Dit ben ik…",
   // C4 (besluit na A): de sleutel als emoji in het menu.
@@ -620,4 +688,113 @@ export function clusterCountText({ count, more }: { count: number; more: boolean
 /** "1 foto", "12 foto's". */
 export function photoCount(n: number): string {
   return n === 1 ? "1 foto" : `${n} foto's`;
+}
+
+// --- "Foto's van …" met alle foto's (WP57 A1–A5) ------------------------------------------
+
+/** Eén pagina van `faces.photosOfPage`, met de cursor waarvoor hij kwam. */
+export type PhotosOfAnswer<T extends { photo: { _id: string } }> = {
+  cursor: string | null;
+  value: { page: readonly T[]; isDone: boolean; continueCursor: string };
+};
+
+export type PhotosOfList<T> = { items: T[]; isDone: boolean };
+
+/**
+ * De keten van pagina's (A1–A3). `pages[k]` is het laatste antwoord voor
+ * pagina k, of `undefined`. Geeft de cursors die nu een abonnement horen te
+ * hebben (`cursors[0]` is het begin) en de lijst, of `null` zolang een pagina
+ * nog geen antwoord heeft op zijn huidige cursor.
+ *
+ * Pagina k+1 begint bij de `continueCursor` van pagina k zoals die nu is; heeft
+ * pagina k nog alleen een antwoord op een oude cursor, dan die van dat
+ * antwoord (pagina k+1 blijft zo staan tot pagina k er weer is). Een pagina
+ * komt erbij zolang de lijst korter is dan `limit`; een pagina die al geladen
+ * is, blijft. Na een pagina die klaar is, een lege cursor, of een cursor die
+ * al in de keten staat, komt er geen meer. In die laatste twee gevallen kan de
+ * keten niet verder, en telt de lijst als klaar (anders wacht het scherm
+ * eeuwig).
+ */
+export function photosOfPages<T extends { photo: { _id: string } }>({
+  pages,
+  limit,
+}: {
+  pages: readonly (PhotosOfAnswer<T> | undefined)[];
+  limit: number;
+}): { cursors: (string | null)[]; list: PhotosOfList<T> | null } {
+  const cursors: (string | null)[] = [null];
+  const seen = new Set<string>();
+  const items: T[] = [];
+  let fresh = true;
+  let isDone = false;
+  for (let k = 0; ; k++) {
+    const answer = pages[k];
+    if (answer === undefined) {
+      fresh = false;
+      break;
+    }
+    if (answer.cursor !== cursors[k]) fresh = false;
+    for (const item of answer.value.page) {
+      if (seen.has(item.photo._id)) continue;
+      seen.add(item.photo._id);
+      items.push(item);
+    }
+    if (answer.value.isDone) {
+      isDone = true;
+      break;
+    }
+    const next = answer.value.continueCursor;
+    if (next === "" || cursors.includes(next)) {
+      isDone = true;
+      break;
+    }
+    if (items.length >= limit && pages[k + 1] === undefined) break;
+    cursors.push(next);
+  }
+  return { cursors, list: fresh ? { items, isDone } : null };
+}
+
+/** A5: het aantal bij "Foto's waarop ik sta"; nooit te laag. Niets zonder lijst. */
+export function photosOfCountText(list: { items: readonly unknown[]; isDone: boolean } | null | undefined): string | null {
+  if (!list) return null;
+  return list.isDone ? String(list.items.length) : `${list.items.length}+`;
+}
+
+export type PersonDetailStep = { kind: "show"; photoId: string } | { kind: "more" } | { kind: "back" };
+
+/**
+ * A4: welke foto het detail van "Foto's van …" toont bij een nieuwe lijst
+ * (`ids`), na de vorige (`previous`, of `null`). De foto in beeld blijft als hij
+ * erin staat. Verdween hij: de eerste foto erna die er nog is, anders de foto
+ * die nu direct na de laatste overgebleven voorganger staat (het begin zonder
+ * voorganger), anders die voorganger. Stond hij er nog nooit in: doorladen
+ * ("more") zolang de lijst niet klaar is, anders terug. Nooit een andere foto
+ * dan waarop je tikte, zolang die nog kan komen.
+ */
+export function personDetailStep({
+  ids,
+  previous,
+  isDone,
+  current,
+}: {
+  ids: readonly string[];
+  previous: readonly string[] | null;
+  isDone: boolean;
+  current: string;
+}): PersonDetailStep {
+  if (ids.includes(current)) return { kind: "show", photoId: current };
+  const at = previous?.indexOf(current) ?? -1;
+  if (previous && at >= 0 && ids.length > 0) {
+    const now = new Set(ids);
+    const after = previous.slice(at + 1).find((id) => now.has(id));
+    if (after !== undefined) return { kind: "show", photoId: after };
+    const before = previous
+      .slice(0, at)
+      .reverse()
+      .find((id) => now.has(id));
+    if (before === undefined) return { kind: "show", photoId: ids[0]! };
+    const next = ids[ids.indexOf(before) + 1];
+    return { kind: "show", photoId: next ?? before };
+  }
+  return isDone ? { kind: "back" } : { kind: "more" };
 }
