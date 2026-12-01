@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import type { FunctionReference } from "convex/server";
+import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import {
   as,
@@ -7,12 +9,13 @@ import {
   expectCode,
   facesApi,
   newT,
-  photosOf,
   refsTo,
   seedWorld,
   useFacesEnv,
   wp43Tables,
+  type R,
   type T,
+  type Who,
   type World,
 } from "./_faces";
 
@@ -25,6 +28,36 @@ import {
 useFacesEnv();
 
 const MANY = 520; // meer dan de 500 rijen per soort per stap
+
+// WP56 §A2.4: `photosOf` geeft hooguit de nieuwste 100. Deze tests gaan over
+// alle 520 foto's, dus ze lopen alle pagina's van `photosOfPage` langs.
+const photosOfPage = (
+  api as unknown as {
+    faces: {
+      photosOfPage: FunctionReference<
+        "query",
+        "public",
+        { userId: Id<"users">; paginationOpts: { numItems: number; cursor: string | null } },
+        { page: { photo: R }[]; isDone: boolean; continueCursor: string }
+      >;
+    };
+  }
+).faces.photosOfPage;
+
+async function photosOf(t: T, who: Who, userId: Id<"users">): Promise<string[]> {
+  const out: string[] = [];
+  let cursor: string | null = null;
+  for (let i = 0; i < 50; i++) {
+    const res: { page: { photo: R }[]; isDone: boolean; continueCursor: string } = await as[who](t).query(photosOfPage, {
+      userId,
+      paginationOpts: { numItems: 100, cursor },
+    });
+    out.push(...res.page.map((x) => x.photo._id as string));
+    if (res.isDone) return out;
+    cursor = res.continueCursor;
+  }
+  throw new Error("photosOfPage: de paginering eindigt niet");
+}
 
 async function manyDecisions(t: T, w: World): Promise<Id<"photos">[]> {
   const photoIds = await t.run(async (ctx) => {

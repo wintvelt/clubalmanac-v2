@@ -302,6 +302,9 @@ Ze lezen nu al weinig. Het getal is ruimte voor B en een bewaking dat het zo bli
 | `tests/faces/wp51.test.ts`, invariant 3 (3 tests) | Weg. Dezelfde velden staan in de voorbeelden van `clusterSummaries` (`wp53.test.ts`) | idem |
 | `tests/faces/wp54.test.ts`, "de recorder werkt" | Toetst de recorder met `status` in plaats van `clusters` | idem |
 | `tests/readWhitelist/inventory.test.ts` | `faces:clusters` eruit, `faces:photosOfPage` erin | invariant 5 |
+| `tests/faces/inventory.test.ts`, "precies acht queries …" | `faces:clusters` eruit, `faces:photosOfPage` erin (nog steeds acht) | invariant 5 |
+| `tests/faces/inventory.test.ts`, "de functies voor groepjes …" | De argumenten van `clusterSummaries` (`groupId`, `paginationOpts`) in plaats van `clusters` | invariant 5 |
+| `tests/faces/consentWipe.test.ts` (2 tests) | Telt de 520 foto's van carol via alle pagina's van `photosOfPage`, en "niets meer te zien" ook over alle pagina's. De bedoeling blijft: meer dan 500 rijen per stap, en daarna nergens meer zichtbaar | §A2.4: `photosOf` geeft hooguit de nieuwste 100 |
 
 **Blijven gelijk**, en zijn voor B van belang:
 - `tests/faces/rounds.test.ts` N1 telt geplande functies op de namen `reassessUser` en `reassessPhotos`;
