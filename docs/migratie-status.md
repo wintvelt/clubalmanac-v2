@@ -145,7 +145,7 @@ Besluit Wouter 2026-11-15: niemand gebruikt de oude webapp. Volgorde: eerst de o
 
 **App 2.0.2** (filmpjes, toevoegscherm, selectiebalk, Geld, filmproject) vrijgegeven in de App Store op 2026-11-27.
 
-**App 2.0.3** (foto-detail schermvullend, versielabel, teksten uit het Android-werk) vrijgegeven in de App Store op 2026-11-29. Main staat op 2.0.4.
+**App 2.0.3** (foto-detail schermvullend, versielabel, teksten uit het Android-werk) vrijgegeven in de App Store op 2026-11-29. **App 2.0.4** (gezichtsherkenning, met de nieuwe privacytekst) ligt bij Apple voor review; Android 2.0.4 (versiecode 9) staat sinds 2026-12-02 op de interne testtrack.
 
 [WP37](./work-packages/WP37-filmpjes-in-albums.md) ✅ 2026-11-22: filmpjes in albums (hooguit 3 minuten), op de iPhone verkleind naar 1080p, opslag in Cloudflare R2, met poster, duur en plek op de kaart, ook in de webapp. Audit en red-team verwerkt. Gate op een iPhone 15 Pro tegen dev met echte R2: verkleinen, tonen, afspelen, geluid, kaart, doorgaan na een app-switch, eerste tik op Uploaden. Live met app 2.0.2. R2 op prod staat sinds 2026-11-25 (beide buckets, token `clubalmanac-prod`, env-vars, checks schoon), met backup van R2 (eerste run groen) en een budget alert van $10.
 
