@@ -9,8 +9,9 @@ on:
   pull_request:
 
 # Een nieuwe push op dezelfde PR stopt de lopende run. Per workflow, zodat CI
-# de andere workflows (backup, site, webapp) niet stopt. Op main wachten runs
-# op elkaar in plaats van te stoppen.
+# de andere workflows (backup, site, webapp) niet stopt. Op main stopt een
+# lopende run niet; de nieuwe wacht. GitHub houdt per groep maar één wachtende
+# run vast: komt er nog een bij, dan wordt de oudere wachtende run gestopt.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

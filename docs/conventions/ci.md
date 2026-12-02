@@ -9,7 +9,7 @@ Bij elke pull request en elke push naar `main` draait alles: typecheck en tests 
 - **`root`**: de root-tests in 4 delen naast elkaar (`npm test -- --shard=i/4`). Vitest verdeelt de bestanden zelf.
 - **`app`**: typecheck root en app, en de app-tests.
 - **`test`**: de poort. De ruleset op `main` eist deze check. Hij wacht op alle jobs, draait altijd (`always()`) en is alleen groen als elke job `success` is. Na een fout, een overgeslagen job of een handmatige stop is hij rood.
-- Een nieuwe push op een PR stopt de lopende run van die PR (`concurrency`, per workflow).
+- Een nieuwe push op een PR stopt de lopende run van die PR (`concurrency`, per workflow). Op `main` stopt een lopende run niet; de nieuwe wacht. Per groep houdt GitHub maar één wachtende run vast: een oudere wachtende run wordt gestopt als er een nieuwere bijkomt.
 
 Een nieuwe job hoort onder `needs` van `test`, anders houdt zijn fout de merge niet tegen. `tests/ci/workflow.test.ts` toetst dit.
 

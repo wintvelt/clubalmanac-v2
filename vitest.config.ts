@@ -1,5 +1,5 @@
 import { defineConfig } from "vitest/config";
-import { convexTestPerTable } from "./tests/_setup/convexTestPerTable";
+import { convexTestPerTable } from "./tests/_setup/convexTestPerTable.ts";
 
 export default defineConfig({
   // WP58: convex-test 0.0.52 met een lijst per tabel, zodat een query alleen
