@@ -45,6 +45,7 @@ const PRIVACY: readonly InfoBlock[] = [
       "je naam, zodat leden weten wie je bent",
       "de groepen en albums die je maakt",
       "de foto's die je deelt, met de plaats waar ze zijn gemaakt als je toestel die opslaat",
+      "als je gezichtsherkenning aanzet: de kenmerken van je gezicht, om je op foto's te herkennen",
     ],
   },
   {
@@ -67,6 +68,7 @@ const PRIVACY: readonly InfoBlock[] = [
       "Foto's: die je deelt in de groepen waar je lid van bent.",
       "Locatie van foto's: de GPS-gegevens die je toestel in een foto opslaat, en de plaatsnaam die we daaruit afleiden.",
       "Gebruik: wanneer je de app voor het laatst opende.",
+      "Gezichtskenmerken: alleen als je gezichtsherkenning aanzet. Zie Gezichtsherkenning.",
     ],
   },
   {
@@ -77,7 +79,20 @@ const PRIVACY: readonly InfoBlock[] = [
   {
     kind: "paragraph",
     lead: "Waarvoor.",
-    text: "Om je een account te geven, je te laten inloggen, je foto's met je groepen te delen, en je te mailen als dat voor de app nodig is. Er zijn geen advertenties, geen tracking en geen geautomatiseerde besluiten over personen.",
+    text: "Om je een account te geven, je te laten inloggen, je foto's met je groepen te delen, en je te mailen als dat voor de app nodig is, en om je op foto's te herkennen als je dat aanzet. Er zijn geen advertenties, geen tracking en geen geautomatiseerde besluiten over personen.",
+  },
+  {
+    kind: "paragraph",
+    lead: "Gezichtsherkenning.",
+    text: "Gezichtsherkenning staat uit. Pas als jij het aanzet op Profiel, en de oprichter het aanzet voor een groep, zoekt de app op de foto's van die groep naar gezichten. Per gezicht berekent de app een reeks getallen: de kenmerken. Daarmee herkent de app je op andere foto's. Kenmerken zijn biometrische gegevens. We verwerken ze alleen met jouw uitdrukkelijke toestemming. Leden van je groepen zien op welke foto's je staat.",
+  },
+  {
+    kind: "paragraph",
+    text: "Ook gezichten van mensen die (nog) geen toestemming gaven, worden gevonden. Hun kenmerken bewaren we hooguit 30 dagen, zodat de oprichter een gezicht aan een lid kan toewijzen. Daarna wissen we ze. Is iemand geen lid, dan wissen we de kenmerken meteen.",
+  },
+  {
+    kind: "paragraph",
+    text: "Zet je gezichtsherkenning uit, dan wist de app meteen wat hij van je gezicht weet. Het berekenen gebeurt op een eigen server van de beheerder in Nederland. De foto wordt daar niet bewaard. De kenmerken staan bij Convex in Dublin.",
   },
   {
     kind: "paragraph",

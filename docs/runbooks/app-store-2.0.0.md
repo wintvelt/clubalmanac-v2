@@ -101,6 +101,7 @@ The demo account is a regular member of the group "Demo", which has a few sample
 | Location | Precise Location | GPS uit de foto (alleen zichtbaar voor groepsleden) |
 | Identifiers | User ID | account-ID |
 | Usage Data | Product Interaction | laatste bezoek per groep en album, voor de tellers van nieuwe foto's |
+| Sensitive Info | (biometric data) | gezichtskenmerken bij gezichtsherkenning (WP43/WP50); toegevoegd 2026-12-01 bij 2.0.4 |
 
 Geen Diagnostics: de app heeft geen crash- of analysetool. Ook geen *Product Personalization* of *Analytics* als doel; de opgave van 1.6.0 had die wel (en *Other Diagnostic Data*). App Privacy geldt voor de app, niet per versie: na *Publish* staat het meteen op de productpagina.
 
