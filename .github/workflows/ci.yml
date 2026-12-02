@@ -1,12 +1,48 @@
 name: CI
 
+# WP58: elke PR en elke push naar main draait alles (root en app, ook de
+# schaaltests). Geen paths-filter: dan verschijnt de check `test` niet en
+# blokkeert de PR. Uitleg: docs/conventions/ci.md.
 on:
   push:
     branches: [main]
   pull_request:
 
+# Een nieuwe push op dezelfde PR stopt de lopende run. Per workflow, zodat CI
+# de andere workflows (backup, site, webapp) niet stopt. Op main stopt een
+# lopende run niet; de nieuwe wacht. GitHub houdt per groep maar één wachtende
+# run vast: komt er nog een bij, dan wordt de oudere wachtende run gestopt.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  test:
+  # De root-tests in delen, naast elkaar. Vitest verdeelt de bestanden zelf.
+  # Elk deel installeert root én app: tests/ importeert app-code, en
+  # app/tsconfig.json leunt op expo (WP17b).
+  root:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: "npm"
+          cache-dependency-path: |
+            package-lock.json
+            app/package-lock.json
+      - run: npm ci
+      - run: npm ci
+        working-directory: app
+      - run: npm test -- --shard=${{ matrix.shard }}/4
+
+  # Typecheck (root en app) en de app-tests. App (WP13): eigen package en
+  # lockfile, geen root-workspace. De app-typecheck leest convex/ uit de root,
+  # dus na de root-`npm ci`.
+  app:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -18,15 +54,26 @@ jobs:
             package-lock.json
             app/package-lock.json
       - run: npm ci
-      # App (WP13): eigen package + lockfile, geen root-workspace. De
-      # typecheck leest convex/ uit de root, dus na de root-`npm ci`.
-      # Vóór de root-tests: tests/photoActions importeert app-code, en
-      # app/tsconfig.json leunt op expo (WP17b).
       - run: npm ci
         working-directory: app
       - run: npm run typecheck
-      - run: npm test
       - run: npm run typecheck
         working-directory: app
       - run: npm test
         working-directory: app
+
+  # De poort: de ruleset op main eist de check `test`. Hij draait altijd, ook
+  # na een fout of een handmatige stop, en is alleen groen als elke job
+  # hierboven geslaagd is. Een overgeslagen check telt in GitHub als geslaagd,
+  # dus ook skipped en cancelled maken hem rood.
+  test:
+    needs: [root, app]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Alle jobs geslaagd
+        run: |
+          echo "root: ${{ needs.root.result }}"
+          echo "app: ${{ needs.app.result }}"
+          if [ "${{ needs.root.result }}" != "success" ]; then exit 1; fi
+          if [ "${{ needs.app.result }}" != "success" ]; then exit 1; fi

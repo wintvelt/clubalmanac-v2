@@ -9,6 +9,7 @@ Files in deze folder:
 - [`commit-discipline.md`](./commit-discipline.md) — Wie committed wanneer, push-hook gedrag
 - [`prompt-discipline.md`](./prompt-discipline.md) — Geen pseudo-code in B-prompts (bias-vermijding)
 - [`external-services.md`](./external-services.md) — Photon (geocoding) / Mailjet (email) / Clerk (auth) keuzes
+- [`ci.md`](./ci.md) — Wat CI draait (altijd alles), de check `test` als poort, de aanpassing aan convex-test
 - [`integration-tests.md`](./integration-tests.md) — Aparte test-laag tegen echte externe services (productie-blind-spots)
 - [`convex-runtimes.md`](./convex-runtimes.md) — Isolate vs `"use node"` runtime keuze + splits-patroon bij Buffer-vereisende libs
 - [`data-migration-preflight.md`](./data-migration-preflight.md) — 0e sub-fase vóór schema/data-werk: tag + snapshot + count-query + strategie
