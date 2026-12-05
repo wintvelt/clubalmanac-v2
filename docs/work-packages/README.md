@@ -93,6 +93,7 @@ WP1-WP4 liepen vóór de formele spec-doc-discipline (geen WP-file). Status uit 
 | TBD | Android-ronde gezichten (uit WP50, G5): zoomen in de bewerkstand Wie staat erop?, kaders en labels zoomen mee, plus de gate op Android. | — | later |
 | TBD | Koppeling per groep voor het clubboek (Geld en declaraties): een kleine tabel legt per groep vast welk geheim bij welke groep hoort, in plaats van `FINANCE_GROUP_ID` en `CLAIMS_GROUP_ID` met één geheim per soort. Eigen backend-WP met een kleine aanpassing in het clubboek. | — | als er een tweede groep komt |
 | TBD | Regelafstand van de namen onder een foto (wens Wouter 2026-12-04, op de iPhone met 2.0.4): bij "Op deze foto" is de regelafstand tussen de regels met namen te groot. Dat de namen over meer regels lopen is prima; alleen de afstand tussen de regels moet kleiner, in het foto-detail en in Mijn foto's (`FaceParts.tsx`). Alleen UI, gate in de simulator. | — | voor 2.0.5 |
+| TBD | Terugpijl in de webapp na herladen (gezien 2026-12-05 op dev): wie in de webapp het scherm van één lid in een afrekening herlaadt, gaat met de terugpijl naar Mijn groepen in plaats van terug naar de afrekening. Zonder herladen klopt het. Alleen webapp (de webapp is een terugvaloptie). | — | later |
 | Phase 5 | Hard cutover | [`WP31-cutover.md`](./WP31-cutover.md) | zie WP31 |
 
 Per WP-start: trigger [`phase-kickoff`](https://github.com/anthropics/claude-code) skill in een regie-sessie, draft-spec hier neerzetten, A→B→audit-flow doorlopen.
