@@ -460,16 +460,15 @@ export function monitorHeartbeatTemplate(opts: {
 
   const statusHtml = opts.driftPresent
     ? `<p><strong>Let op:</strong> er is openstaande drift die door dedup geen nieuwe alert-mail meer triggert. Raadpleeg het Convex dashboard-log voor de actuele drift-rijen.</p>`
-    : `<p>Geen nieuwe drift sinds de vorige melding.</p>`;
+    : `<p>Geen drift gevonden.</p>`;
   const statusText = opts.driftPresent
     ? `Let op: er is openstaande drift die door dedup geen nieuwe alert-mail meer triggert. Raadpleeg het Convex dashboard-log voor de actuele drift-rijen.`
-    : `Geen nieuwe drift sinds de vorige melding.`;
+    : `Geen drift gevonden.`;
 
   const htmlPart = `
 <p>Hi Admin,</p>
 <p>De dagelijkse integriteits-check draait nog (stand ${escapeHtml(opts.timestamp)}).</p>
 ${statusHtml}
-<p>Deze maandelijkse heartbeat bevestigt dat de monitor actief is — afwezigheid van mail is dus géén bewijs van "geen drift".</p>
 ${SIGNATURE_HTML}
 `.trim();
 
@@ -478,9 +477,6 @@ ${SIGNATURE_HTML}
 De dagelijkse integriteits-check draait nog (stand ${opts.timestamp}).
 
 ${statusText}
-
-Deze maandelijkse heartbeat bevestigt dat de monitor actief is — afwezigheid van mail is dus geen bewijs van "geen drift".
-
 ${SIGNATURE_TEXT}`;
 
   return { subject, htmlPart, textPart };
