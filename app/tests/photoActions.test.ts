@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   composeRotation,
+  deletedTitle,
   photoActionLabel,
   photoActions,
   previewOrientation,
@@ -365,5 +366,12 @@ describe("WP20 photoActions: melden", () => {
 
   it("label: Melden als ongepast", () => {
     expect(photoActionLabel("flag")).toBe("Melden als ongepast");
+  });
+});
+
+describe("deletedTitle: de melding na verwijderen", () => {
+  it("noemt een filmpje een filmpje", () => {
+    expect(deletedTitle(true)).toBe("Filmpje verwijderd");
+    expect(deletedTitle(false)).toBe("Foto verwijderd");
   });
 });

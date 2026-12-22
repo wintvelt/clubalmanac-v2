@@ -16,6 +16,7 @@ import { placeShareActions, placeShareLabel, shareNotice, type PlaceShareAction 
 import { addOutcome, myPhotoActions } from "../lib/myPhotos";
 import { profilePhotoNotice } from "../lib/profileEdit";
 import {
+  deletedTitle,
   deleteMessage,
   photoActionLabel,
   photoActions,
@@ -79,12 +80,11 @@ const FAILED: Feedback = {
   message: "Er is niets veranderd. Probeer het later opnieuw.",
 };
 
-const SUCCESS: Record<Exclude<PhotoAction, "rotate">, Feedback> = {
+const SUCCESS: Record<Exclude<PhotoAction, "rotate" | "delete">, Feedback> = {
   albumCover: { kind: "success", title: "Albumcover ingesteld", message: "Elk lid ziet deze foto nu als cover van het album." },
   groupCover: { kind: "success", title: "Groepscover ingesteld", message: "Elk lid ziet deze foto nu als cover van de groep." },
   profilePhoto: { kind: "success", title: "Profielfoto ingesteld" },
   removeFromAlbum: { kind: "success", title: "Uit het album gehaald" },
-  delete: { kind: "success", title: "Foto verwijderd" },
   // WP20: ook als de foto al gemeld was (invariant 4: dat hoort de melder niet).
   flag: { kind: "success", title: "Je melding is doorgegeven", message: "De eigenaar krijgt bericht, zonder jouw naam." },
 };
@@ -325,7 +325,7 @@ export function usePhotoMenu({
         case "delete":
           // Invariant 2: altijd eerst vragen, en zeggen wat er weggaat.
           confirm(photo.isVideo ? "Filmpje overal verwijderen?" : "Foto overal verwijderen?", deleteMessage({ count: 1, videos: photo.isVideo === true ? 1 : 0 }), "Verwijderen", () =>
-            void attempt(() => removePhoto({ photoId }), SUCCESS.delete, FAILED, true),
+            void attempt(() => removePhoto({ photoId }), { kind: "success", title: deletedTitle(photo.isVideo === true) }, FAILED, true),
           );
           return;
         case "flag":
