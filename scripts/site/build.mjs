@@ -42,7 +42,8 @@ function blocksToHtml(blocks) {
       if (b.kind === "heading") return `<h2>${esc(b.text)}</h2>`;
       if (b.kind === "bullets") return `<ul>${b.items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>`;
       const lead = b.lead ? `<em>${esc(b.lead)}</em> ` : "";
-      return `<p>${lead}${esc(b.text)}</p>`;
+      const link = b.link ? ` <a href="${esc(b.link.url)}">${esc(b.link.text)}</a>` : "";
+      return `<p>${lead}${esc(b.text)}${link}</p>`;
     })
     .join("\n");
 }

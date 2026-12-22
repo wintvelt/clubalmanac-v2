@@ -7,7 +7,8 @@ import type { InfoSlug } from "../lib/infoPages";
 export type InfoBlock =
   | { kind: "heading"; text: string }
   // `lead`: de schuingedrukte aanloop van een alinea ("Verantwoordelijke.").
-  | { kind: "paragraph"; text: string; lead?: string }
+  // `link`: een link achter de tekst.
+  | { kind: "paragraph"; text: string; lead?: string; link?: { text: string; url: string } }
   | { kind: "bullets"; items: readonly string[] };
 
 const ABOUT: readonly InfoBlock[] = [
@@ -110,8 +111,15 @@ const PRIVACY: readonly InfoBlock[] = [
       "Convex: opslag van alle gegevens en foto's, op servers in Dublin (Ierland, EU).",
       "Clerk: inloggen. Clerk bewaart je e-mailadres en je inlogsessies. Clerk is een Amerikaans bedrijf. De doorgifte buiten de EU valt onder het EU-VS Data Privacy Framework.",
       "Mailjet: het versturen van e-mail, vanuit Frankrijk (EU).",
-      "Photon (Komoot): zet de GPS-gegevens van een foto om in een plaatsnaam. Alleen de coördinaten gaan erheen, niet je naam of e-mailadres. Komoot zit in Duitsland (EU).",
+      "Geoapify: zet de GPS-gegevens van een foto om in een plaatsnaam. Alleen de coördinaten gaan erheen, niet je naam of e-mailadres. Geoapify zit in Cyprus (EU) en gebruikt servers in de EU.",
     ],
+  },
+  {
+    kind: "paragraph",
+    lead: "Plaatsnamen.",
+    text: "© OpenStreetMap-bijdragers.",
+    // Voorwaarde van het gratis plan: deze vermelding, met een link.
+    link: { text: "Powered by Geoapify", url: "https://www.geoapify.com/" },
   },
   {
     kind: "paragraph",

@@ -1,4 +1,4 @@
-import { StyleSheet, View } from "react-native";
+import { Linking, StyleSheet, View } from "react-native";
 import { Screen } from "../components/Screen";
 import { Text } from "../components/Text";
 import { INFO_TEXTS, type InfoBlock } from "../content/infoTexts";
@@ -33,6 +33,8 @@ function Block({ block }: { block: InfoBlock }) {
           {block.lead && <Text style={styles.lead}>{block.lead}</Text>}
           {block.lead && block.text ? " " : ""}
           {block.text}
+          {block.link && " "}
+          {block.link && <InfoLink {...block.link} />}
         </Text>
       );
     case "bullets":
@@ -47,6 +49,14 @@ function Block({ block }: { block: InfoBlock }) {
         </View>
       );
   }
+}
+
+function InfoLink({ text, url }: { text: string; url: string }) {
+  return (
+    <Text color="primary" accessibilityRole="link" onPress={() => void Linking.openURL(url).catch(() => {})}>
+      {text}
+    </Text>
+  );
 }
 
 const styles = StyleSheet.create({
