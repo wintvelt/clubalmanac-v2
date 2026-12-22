@@ -32,7 +32,7 @@
     "vitest": "^4.1.5"
   },
   "dependencies": {
-    "convex": "^1.50.0",
+    "convex": "^1.52.0",
     "exif-parser": "^0.1.12",
     "heic-decode": "2.1.0",
     "nodemailer": "10.5.0",
