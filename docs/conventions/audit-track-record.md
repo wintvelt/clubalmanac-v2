@@ -139,7 +139,6 @@ Twee audits op rij (WP4 `INTEGRATION_TEST_ENABLED`, WP5 vijf nieuwe env-vars) we
 - **WP20 mail-teksten** (gate): de afwijsmail begint met "HELAAS:" en schrijft "clubalmanac" klein (v1-tekst uit WP5); de probleemmail toont de tijd als ISO-UTC en zet alle webmaster-adressen zichtbaar in To. Past bij WP5 N-2 in een mail-polish.
 - **WP20 nice-to-have** (heraudit H1–H3, red-team N6): de cron vergelijkt met `now` in plaats van 03:00:00 (ms-randje); het cron-uur staat in backend én app zonder test die ze gelijk houdt; de mail na `removeFlagged` heeft geen nieuwe poging.
 - **WP21 nice-to-have** (audit, red-team): de dagelijkse filmcontrole ziet niet als de bucket na T0 weer openbaar wordt (laat hem ook een kale URL proberen), mailt elke dag zonder dedup, en telt een 3xx als gezond; covers zijn ~3 MB per stuk; een positie van 0 vlak voor een fout kan de hervatplek wissen.
-- **Mogelijk flaky `tests/http/upload.test.ts`** (WP24-audit N5): één keer rood in een volle run, los groen.
 - **Inventaristest beeld-ids ziet geen httpAction-routes** en geen `v.string()` die later als `Id<"_storage">` wordt gebruikt (WP24-heraudit).
 - **WP5 N-3**: `console.log` free-form structurering in graceful-skip-paths. Niet grep-baar. Past in cross-cutting observability/logging-werkpakket (zie [`migratie-plan-convex.md` §Monitoring & backup](../migratie-plan-convex.md)).
 

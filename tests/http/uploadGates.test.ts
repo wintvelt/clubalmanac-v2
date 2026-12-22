@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { convexTest } from "convex-test";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as constants from "../../convex/lib/constants";
 import schema from "../../convex/schema";
 import { registerUser, withUser } from "../_helpers/auth";
@@ -29,6 +29,16 @@ const NOTHING = { photos: 0, reservations: 0, storage: 0, albumPhotos: 0, photoC
 async function owen(t: ReturnType<typeof convexTest>) {
   return await registerUser(t, "user_owen", "owen@x.com", "Owen");
 }
+
+// Elke upload plant werk (metadata, formaten) dat hier niet getoetst wordt. De
+// nepklok houdt het tegen. Anders loopt het nog als het bestand al klaar is, en
+// keurt Vitest de hele run af ("Closing rpc while … was pending").
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("A-invariant 12: een herhaling geeft de bestaande foto, ook op de limiet", () => {
   it("de laatste foto onder de limiet, antwoord verloren, herhaling met dezelfde id: dezelfde foto", async () => {

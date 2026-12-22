@@ -1,5 +1,5 @@
 import { convexTest } from "convex-test";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Id } from "../../convex/_generated/dataModel";
 import schema from "../../convex/schema";
 import { registerUserWithInvite, withUser } from "../_helpers/auth";
@@ -133,6 +133,16 @@ function uploadInit(opts: {
     body: opts.body ?? FILE_BYTES,
   };
 }
+
+// Elke upload plant werk (metadata, formaten) dat hier niet getoetst wordt. De
+// nepklok houdt het tegen. Anders loopt het nog als het bestand al klaar is, en
+// keurt Vitest de hele run af ("Closing rpc while … was pending").
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("POST /upload — auth", () => {
   it("zonder identity returnt 401", async () => {
