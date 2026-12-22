@@ -5,10 +5,11 @@ import {
   type NativeStackNavigationOptions,
   type Theme as NavigationTheme,
 } from "expo-router";
-import { HeaderBackButton, type HeaderBackButtonProps } from "expo-router/react-navigation";
+import { HeaderBackButton, useNavigationState, type HeaderBackButtonProps } from "expo-router/react-navigation";
 import { Platform, Pressable, StyleSheet, useWindowDimensions } from "react-native";
 import { Text } from "../components/Text";
 import { fullscreenAllowed } from "../lib/photoDetailStand";
+import { backSkipsParent } from "../lib/webBack";
 import { WIDE_FROM } from "../lib/wideLayout";
 import { size, space, useTheme } from "../theme";
 
@@ -85,6 +86,18 @@ function WebBackButton(props: HeaderBackButtonProps & { canGoBack?: boolean }) {
       accessibilityLabel={rest.label ? `Terug naar ${rest.label}` : "Terug"}
     />
   );
+}
+
+// Na herladen in de browser ligt onder een diep scherm alleen Mijn groepen (het
+// anker van de Home-stack). De terugpijl gaat dan naar het scherm erboven in de
+// route (`path`), niet naar Mijn groepen. Zonder herladen, en op iOS en
+// Android, blijft de gewone terugknop.
+export function useParentBack(path: string, label: string): Pick<NativeStackNavigationOptions, "headerLeft"> {
+  const below = useNavigationState((s) => s.routes[s.index - 1]?.name);
+  if (!backSkipsParent({ os: Platform.OS, below })) return {};
+  return {
+    headerLeft: (props) => <WebBackButton {...props} label={label} onPress={() => router.replace(path)} />,
+  };
 }
 
 // Modale schermen: "Sluiten" rechtsboven (design.md §7). Zonder scherm eronder

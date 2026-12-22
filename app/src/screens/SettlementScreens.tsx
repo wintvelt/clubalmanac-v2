@@ -43,6 +43,7 @@ import {
   type SettlementImageInfo,
   type SettlementRow,
 } from "../lib/settlements";
+import { useParentBack } from "../navigation/stackOptions";
 import { border, LARGE_TEXT_SCALE, radius, size, space, typography, useTheme, type ColorTokens } from "../theme";
 import { LoadError } from "./GroupParts";
 import { SIDE_COVER_BOX, WideSplit } from "./WideSide";
@@ -142,6 +143,7 @@ export function SettlementScreen() {
 function SettlementOverview({ groupId, settlementId }: { groupId: Id<"groups">; settlementId: Id<"settlements"> }) {
   const settlement = useSettlement(settlementId);
   const wide = useWideLayout();
+  const back = useParentBack(groupPath(groupId), "Groep");
   if (settlement === undefined) return <Loading />;
 
   const openParticipant = (name: string) => router.push(participantPath(groupId, settlementId, name));
@@ -199,7 +201,7 @@ function SettlementOverview({ groupId, settlementId }: { groupId: Id<"groups">; 
       underHeader
       header={<SettlementCover settlementId={settlementId} name={settlement.name} image={settlement} />}
     >
-      <Stack.Screen options={{ title: settlement.name, headerShown: true }} />
+      <Stack.Screen options={{ title: settlement.name, headerShown: true, ...back }} />
       {intro}
       {tiles}
       {participants}
@@ -397,10 +399,11 @@ export function SettlementTableScreen() {
 
 function TableContent({ groupId, settlementId }: { groupId: Id<"groups">; settlementId: Id<"settlements"> }) {
   const settlement = useSettlement(settlementId);
+  const back = useParentBack(settlementPath(groupId, settlementId), "Afrekening");
   if (settlement === undefined) return <Loading />;
   return (
     <Screen underHeader fullWidth>
-      <Stack.Screen options={{ title: settlement.name, headerShown: true }} />
+      <Stack.Screen options={{ title: settlement.name, headerShown: true, ...back }} />
       <SettlementTable
         settlement={settlement}
         onOpen={(name) => router.push(participantPath(groupId, settlementId, name))}
@@ -532,6 +535,7 @@ function ParticipantContent({
   name: string;
 }) {
   const settlement = useSettlement(settlementId);
+  const back = useParentBack(settlementPath(groupId, settlementId), "Afrekening");
   if (settlement === undefined) return <Loading />;
   // Op naam (uniek per afrekening). Staat hij er niet (meer) in, dan geen
   // gegevens van een ander.
@@ -553,7 +557,7 @@ function ParticipantContent({
   const outcome = participantOutcome(row, settlement.lustrum);
   return (
     <Screen underHeader>
-      <Stack.Screen options={{ title: row.name, headerShown: true }} />
+      <Stack.Screen options={{ title: row.name, headerShown: true, ...back }} />
       <View style={styles.intro}>
         <Text variant="title" accessibilityRole="header">
           {row.name}
