@@ -28,6 +28,15 @@ crons.daily(
   {},
 );
 
+// Dagelijks de ontbrekende plaatsnamen alsnog invullen, als de dienst bij de
+// upload niet antwoordde. 06:15 UTC, na alle controles.
+crons.daily(
+  "place names missing",
+  { hourUTC: 6, minuteUTC: 15 },
+  internal.photos.fillMissingPlaceNames,
+  {},
+);
+
 // IB2: dagelijks pending invites waarvan expiresAt gepasseerd is naar
 // status="expired" patchen (natural expiry, stil — geen mail). Zie
 // cascade-matrix.md row IB2. 04:00 UTC zodat het niet samenvalt met

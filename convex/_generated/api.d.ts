@@ -43,6 +43,7 @@ import type * as lib_mp4 from "../lib/mp4.js";
 import type * as lib_names from "../lib/names.js";
 import type * as lib_photoAccess from "../lib/photoAccess.js";
 import type * as lib_photoFormats from "../lib/photoFormats.js";
+import type * as lib_placeName from "../lib/placeName.js";
 import type * as lib_profilePhoto from "../lib/profilePhoto.js";
 import type * as lib_r2 from "../lib/r2.js";
 import type * as lib_s3Presign from "../lib/s3Presign.js";
@@ -107,6 +108,7 @@ declare const fullApi: ApiFromModules<{
   "lib/names": typeof lib_names;
   "lib/photoAccess": typeof lib_photoAccess;
   "lib/photoFormats": typeof lib_photoFormats;
+  "lib/placeName": typeof lib_placeName;
   "lib/profilePhoto": typeof lib_profilePhoto;
   "lib/r2": typeof lib_r2;
   "lib/s3Presign": typeof lib_s3Presign;

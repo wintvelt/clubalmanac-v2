@@ -32,7 +32,7 @@ vi.mock("exif-parser", () => ({
 
 beforeEach(() => {
   exifTags = {};
-  // Geen echte Photon-aanroep vanuit de geplande extractMetadata.
+  // Geen echte Geoapify-aanroep vanuit de geplande extractMetadata.
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => Response.json({ type: "FeatureCollection", features: [] })),

@@ -1,6 +1,6 @@
 # WP7 — upload-pipeline empirische gate runbook
 
-Eén mens-gate uit [`work-packages/README.md`](../work-packages/README.md) WP7-rij. Pin't de complete upload-pipeline `POST /upload → reservation → storage → scheduled extractMetadata → Photon reverseGeocode → locationLabel` op een echte iPhone-foto met EXIF + GPS.
+Eén mens-gate uit [`work-packages/README.md`](../work-packages/README.md) WP7-rij. Pin't de complete upload-pipeline `POST /upload → reservation → storage → scheduled extractMetadata → Geoapify reverseGeocode → locationLabel` op een echte iPhone-foto met EXIF + GPS.
 
 Geïmplementeerd als integration-test (vs. WP5/WP6 die handmatige dashboard-stappen waren), omdat:
 - `/upload` vereist een Clerk JWT — moeilijk handmatig te extraheren
@@ -58,12 +58,12 @@ Aanvullende verificatie via Convex Logs (Convex dashboard → Logs):
 - Eén `internal.uploads.reserve` mutation
 - Eén `internal.photos.createFromUploadInternal` mutation (atomic: photo insert + reservation patch + scheduler-queue)
 - Eén `internal.photoMetadata.extractMetadata` action, success (let op: `photoMetadata` namespace, niet `photos` — verhuisd naar `"use node";` file in gate-fix)
-- Eventueel: Photon reverseGeocode fetch in log (debug-niveau)
+- Eventueel: Geoapify reverseGeocode fetch in log (debug-niveau)
 
 ## Bij fouten
 
 - **`takenAt` undefined na 15s polling**: extractMetadata heeft EXIF niet kunnen parsen. Mogelijke oorzaken: HEIC i.p.v. JPEG (graceful-no-op-pad), corrupte EXIF, of exif-parser-bug. Check Convex Logs op extractMetadata-error.
-- **`locationLabel` undefined maar `latitude`/`longitude` wel**: Photon API outage of GPS-coords te exotisch (Photon's coverage is wereldwijd maar niet perfect). Re-run later, of pin met andere photo.
+- **`locationLabel` undefined maar `latitude`/`longitude` wel**: Geoapify antwoordt niet of `GEOAPIFY_API_KEY` ontbreekt (zie de logs), of er is geen plaats op die plek. Re-run later, of pin met andere photo.
 - **401 op POST /upload**: Clerk JWT-template "convex" levert geen email-claim, of `auth.config.ts` mismatch. Check dat WP4 jwtRoundtrip-test ook nog groen is.
 - **403 photo-limit bereikt**: test-user heeft photoCount === photoLimit. Cleanup oude test-photos via `npx convex data photos` + manual delete, of bump photoLimit op test-user.
 - **409 race-loser**: zelfde X-Upload-Id binnen 30min. Onmogelijk in test (random uuid per run); duidt op test-runner-bug of stale state.

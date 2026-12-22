@@ -30,6 +30,7 @@ import { avatarFieldsOf } from "./lib/profilePhoto";
 import { removeOriginalsOfPhoto } from "./lib/filmOriginals";
 import { removeFacesOfPhoto, scanAfterRotate } from "./lib/faceCascade";
 import { touchPhoto } from "./lib/clusterSummaries";
+import { PLACE_NAME_RETRY_DELAYS_MS, lookupPlaceName } from "./lib/placeName";
 import { hasCompleteFormats, photoView, videoView } from "./lib/formatSet";
 import {
   applyOrientation,
@@ -445,7 +446,7 @@ function validSpot(s: { latitude: number; longitude: number }): boolean {
 
 // WP17d A-invariant 3: het enige pad voor de plek. Alleen de eigenaar, en die
 // check komt vóór de waarden. Een nieuwe plek wist meteen de oude plaatsnaam;
-// de nieuwe komt van Photon, na deze mutation. `null` haalt plek en
+// de nieuwe komt van Geoapify, na deze mutation. `null` haalt plek en
 // plaatsnaam weg.
 export const setLocation = mutation({
   args: { photoId: v.id("photos"), location: v.union(spot, v.null()) },
@@ -472,15 +473,93 @@ export const setLocation = mutation({
   },
 });
 
-// De plaatsnaam bij een gewijzigde plek. Photon faalt: geen plaatsnaam, geen
-// fout (de plek blijft).
+// De plaatsnaam bij een nieuwe of gewijzigde plek. De dienst faalt: geen
+// plaatsnaam en geen fout (de plek blijft), wel een volgende poging.
+// `attempt` telt de herkansingen; afwezig is de eerste poging.
 export const labelLocation = internalAction({
-  args: { photoId: v.id("photos"), latitude: v.number(), longitude: v.number() },
+  args: {
+    photoId: v.id("photos"),
+    latitude: v.number(),
+    longitude: v.number(),
+    attempt: v.optional(v.number()),
+  },
+  returns: v.null(),
+  handler: async (ctx, { attempt = 0, ...spot }) => {
+    // Foto gewist of plek gewijzigd of weggehaald: niets meer opvragen.
+    const photo: Doc<"photos"> | null = await ctx.runQuery(internal.photos.getByIdInternal, {
+      photoId: spot.photoId,
+    });
+    if (photo?.latitude !== spot.latitude || photo.longitude !== spot.longitude) return null;
+    const place = await lookupPlaceName(spot.latitude, spot.longitude);
+    if (place.kind === "found") {
+      await ctx.runMutation(internal.photos.applyLocationLabel, { ...spot, label: place.label });
+    } else if (place.kind === "failed") {
+      const delay = PLACE_NAME_RETRY_DELAYS_MS[attempt];
+      if (delay !== undefined) {
+        await ctx.scheduler.runAfter(delay, internal.photos.labelLocation, { ...spot, attempt: attempt + 1 });
+      }
+    }
+    return null;
+  },
+});
+
+/** Per ronde hoogstens zoveel foto's: ruim onder de gratis 3.000 aanvragen per dag. */
+export const PLACE_NAMES_PER_ROUND = 1000;
+/** Geoapify staat 5 aanvragen per seconde toe: 5 tegelijk, dan 2 seconden rust. */
+const PLACE_NAMES_PER_STEP = 5;
+const PLACE_NAMES_STEP_DELAY_MS = 2000;
+
+/** Foto's en filmpjes met een plek maar zonder plaatsnaam. */
+export const withoutPlaceName = internalQuery({
+  args: {},
+  returns: v.array(v.id("photos")),
+  handler: async (ctx) => {
+    const photos = await ctx.db
+      .query("photos")
+      .withIndex("by_label_and_latitude", (q) => q.eq("locationLabel", undefined).gte("latitude", -90))
+      .take(PLACE_NAMES_PER_ROUND);
+    return photos.filter((p) => p.longitude !== undefined).map((p) => p._id);
+  },
+});
+
+/**
+ * Dagelijkse cron: ontbrekende plaatsnamen alsnog invullen, in stappen.
+ * Zonder `photoIds` begint een nieuwe ronde. Antwoordt de dienst een hele stap
+ * lang niet, dan stopt de ronde tot de volgende dag. Een plek zonder plaats
+ * (op zee) wordt elke dag opnieuw gevraagd; dat zijn er weinig.
+ */
+export const fillMissingPlaceNames = internalAction({
+  args: { photoIds: v.optional(v.array(v.id("photos"))) },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const label = await photonLabel(args.latitude, args.longitude);
-    if (label === null) return null;
-    await ctx.runMutation(internal.photos.applyLocationLabel, { ...args, label });
+    const photoIds: Id<"photos">[] = args.photoIds ?? (await ctx.runQuery(internal.photos.withoutPlaceName, {}));
+    const step = photoIds.slice(0, PLACE_NAMES_PER_STEP);
+    const rest = photoIds.slice(PLACE_NAMES_PER_STEP);
+    const kinds = await Promise.all(
+      step.map(async (photoId) => {
+        const photo: Doc<"photos"> | null = await ctx.runQuery(internal.photos.getByIdInternal, { photoId });
+        if (photo?.latitude === undefined || photo.longitude === undefined || photo.locationLabel) return "done";
+        const { latitude, longitude } = photo;
+        const place = await lookupPlaceName(latitude, longitude);
+        if (place.kind === "found") {
+          await ctx.runMutation(internal.photos.applyLocationLabel, {
+            photoId,
+            latitude,
+            longitude,
+            label: place.label,
+          });
+        }
+        return place.kind;
+      }),
+    );
+    if (rest.length === 0) return null;
+    if (kinds.every((kind) => kind === "failed")) {
+      console.error(`[placeName] ronde gestopt: geen antwoord; nog ${photoIds.length} zonder plaatsnaam`);
+      return null;
+    }
+    await ctx.scheduler.runAfter(PLACE_NAMES_STEP_DELAY_MS, internal.photos.fillMissingPlaceNames, {
+      photoIds: rest,
+    });
     return null;
   },
 });
@@ -700,7 +779,7 @@ export const cleanupStorage = internalAction({
 // zet alleen `attachFormats`, samen met de formaten (WP25 A-invariant 12).
 //
 // WP17d besluit 4 (A-invariant 3): `seen` is de plek die extractMetadata op de
-// rij las, vóór de Photon-vraag. Heeft de eigenaar de plek in dat venster
+// rij las, vóór de vraag om de plaatsnaam. Heeft de eigenaar de plek in dat venster
 // gewijzigd of weggehaald, dan schrijft deze patch geen plek en geen
 // plaatsnaam: die horen bij een plek die niet meer geldt. `setLocation` vraagt
 // zelf de plaatsnaam van de nieuwe plek aan.
@@ -1017,76 +1096,16 @@ export const getByIdInternal = internalQuery({
   },
 });
 
-// Photon (Komoot) reverse-geocoding helper. Hergebruikt door extractMetadata
-// en (potentieel) backfill-jobs. Cyclus 2 audit-10: vervangt MapQuest om
-// secret-coupling weg te halen (geen API key nodig, EU data-residency,
-// OSM-source). Fair-use vereist een UA-header (Clubalmanac/2.0).
-//
-// Graceful degradation: timeout / 4xx / 5xx / network-fail / empty results
-// → null. Nooit throw — locationLabel is secundair en mag de extract-pipeline
-// niet laten falen. lang=en levert Latijns schrift voor non-ASCII regio's
-// (Georgië, Nepal, etc.) waar native script onleesbaar zou zijn voor de UI.
-//
-// Label-format: `${street || name}, ${city}, ${country}`, lege fields
-// gefilterd. `name` als fallback voor POIs (museum/kerk) waar OSM geen
-// `street` heeft (of lege string levert). 2s timeout houdt pipeline snappy.
+// De plaatsnaam bij een plek, of null als er geen is of de dienst faalt.
+// Gebruikt door `extractMetadata` (Node); zie lib/placeName.
 export const reverseGeocode = internalAction({
   args: { latitude: v.number(), longitude: v.number() },
   returns: v.union(v.string(), v.null()),
-  handler: async (_ctx, { latitude, longitude }) => photonLabel(latitude, longitude),
+  handler: async (_ctx, { latitude, longitude }) => {
+    const place = await lookupPlaceName(latitude, longitude);
+    return place.kind === "found" ? place.label : null;
+  },
 });
-
-async function photonLabel(latitude: number, longitude: number): Promise<string | null> {
-  const url = `https://photon.komoot.io/reverse?lat=${latitude}&lon=${longitude}&lang=en`;
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 2000);
-
-  try {
-    const response = await fetch(url, {
-      headers: { "User-Agent": "Clubalmanac/2.0" },
-      signal: controller.signal,
-    });
-
-    if (!response.ok) return null;
-
-    const body = (await response.json()) as {
-      features?: Array<{
-        properties?: {
-          street?: string;
-          name?: string;
-          city?: string;
-          country?: string;
-        };
-      }>;
-    };
-
-    const props = body?.features?.[0]?.properties;
-    if (!props) return null;
-
-    // street → name fallback: POIs zonder street (Rijksmuseum etc.) krijgen
-    // alsnog een herkenbaar label. Nullish-coalescing valt niet door op lege
-    // string, dus expliciete length-check (audit-13 §1).
-    const streetLabel =
-      typeof props.street === "string" && props.street.length > 0
-        ? props.street
-        : props.name;
-    const parts = [streetLabel, props.city, props.country].filter(
-      (p): p is string => typeof p === "string" && p.length > 0,
-    );
-    if (parts.length === 0) return null;
-    return parts.join(", ");
-  } catch (e) {
-    // network error, AbortError (timeout), of JSON-parse fail.
-    console.error(
-      `[reverseGeocode] Photon request failed lat=${latitude} lon=${longitude}`,
-      e,
-    );
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 // FL2: non-owner kan andermans photo flaggen. Idempotent — tweede flag
 // op al-geflagde photo is no-op (eerste flagger en timestamps blijven).

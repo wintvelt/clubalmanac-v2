@@ -96,7 +96,7 @@ const profileUrl = (id: string, formaat?: string) => `/beeld/profiel/${id}${form
 const FORMATS = [undefined, "klein", "groot"] as const;
 const label = (f: string | undefined) => (f ? `?formaat=${f}` : "zonder formaat");
 
-// setLocation plant een Photon-vraag in; die mag niet naar het netwerk.
+// setLocation plant een Geoapify-vraag in; die mag niet naar het netwerk.
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal("fetch", async () => new Response("nee", { status: 503 }));

@@ -16,7 +16,7 @@ die met mocks niet te valideren zijn (zie [`external-services.md`](./external-se
   zaken buiten onze controle. Lokaal handmatig draaien per werkpakket of
   vóór een release.
 - **Env-vars per werkpakket:** via `.env.integration` (in `.gitignore`).
-  WP1 (Photon) heeft geen env-vars nodig — publieke fair-use endpoint.
+  WP1 (Geoapify) vraagt `GEOAPIFY_API_KEY`.
 
 ## Werkpakketten
 
@@ -24,7 +24,7 @@ Elk werkpakket pinnt het contract van één externe service:
 
 | WP | Service | Status |
 |----|---------|--------|
-| WP1 | Photon reverse-geocoding | landed |
+| WP1 | Geoapify reverse-geocoding | landed |
 | WP2 | Convex storage roundtrip via `ConvexHttpClient` | landed |
 | WP4 | Clerk JWT roundtrip via `whoami` httpAction | A landed, B WIP |
 | WP5 | Mailjet send (direct Send-API-contract, via WP11) | landed |

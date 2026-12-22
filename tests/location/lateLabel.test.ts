@@ -10,12 +10,12 @@ import { modules } from "../_helpers/modules";
 // plaatsnaam van de upload (`extractMetadata`) wordt alleen bewaard als de
 // foto die plek nog heeft. Audit S1, red-team L1 (RT4, RT4b).
 //
-// Het venster: `extractMetadata` leest de rij, vraagt Photon (tot 2 s) en
+// Het venster: `extractMetadata` leest de rij, vraagt Geoapify (tot 2 s) en
 // schrijft daarna. Haalt de eigenaar in dat venster de plek weg, of verplaatst
 // hij hem, dan mag het adres van de oude plek niet terugkomen of de nieuwe
 // plaatsnaam overschrijven. Ook de plek zelf komt niet terug.
 //
-// De tests doen de wijziging ín de Photon-vraag van `extractMetadata` (de
+// De tests doen de wijziging ín de Geoapify-vraag van `extractMetadata` (de
 // fetch-stub), zoals de red-team. De EXIF-lezer is nep: het bestand heeft
 // geen EXIF, de plek staat al op de rij (zoals bij een upload uit de app).
 
@@ -30,19 +30,19 @@ const PARIS = { latitude: 48.8566, longitude: 2.3522 };
 const HOME_LABEL = "8 Dorpsstraat, Thuis, Nederland";
 const PARIS_LABEL = "Rue de Rivoli, Paris, France";
 
-function photon(props: { street: string; city: string; country: string }) {
+function geoapify(props: { street: string; city: string; country: string }) {
   return new Response(JSON.stringify({ type: "FeatureCollection", features: [{ type: "Feature", properties: props }] }), {
     status: 200,
   });
 }
 
-/** Photon-antwoord per plek: dicht bij HOME het huisadres, dicht bij PARIS Parijs. */
+/** Geoapify-antwoord per plek: dicht bij HOME het huisadres, dicht bij PARIS Parijs. */
 function answerFor(url: string, parisFails = false): Response {
   const lat = Number(new URL(url).searchParams.get("lat"));
   if (Math.abs(lat - PARIS.latitude) < 0.01) {
-    return parisFails ? new Response("nee", { status: 503 }) : photon({ street: "Rue de Rivoli", city: "Paris", country: "France" });
+    return parisFails ? new Response("nee", { status: 503 }) : geoapify({ street: "Rue de Rivoli", city: "Paris", country: "France" });
   }
-  return photon({ street: "8 Dorpsstraat", city: "Thuis", country: "Nederland" });
+  return geoapify({ street: "8 Dorpsstraat", city: "Thuis", country: "Nederland" });
 }
 
 async function setup(t: T) {
@@ -58,14 +58,16 @@ const row = (t: T, photoId: Id<"photos">) => t.run((ctx) => ctx.db.get(photoId))
 
 beforeEach(() => {
   vi.useFakeTimers();
+  vi.stubEnv("GEOAPIFY_API_KEY", "test-sleutel");
 });
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.useRealTimers();
 });
 
 describe("A-invariant 3: zonder ingreep bewaart de upload de plaatsnaam (controle)", () => {
-  it("geen wijziging tijdens de Photon-vraag: plek en huisadres blijven", async () => {
+  it("geen wijziging tijdens de Geoapify-vraag: plek en huisadres blijven", async () => {
     const t = convexTest(schema, modules);
     const { photoId } = await setup(t);
     vi.stubGlobal("fetch", async (url: string) => answerFor(String(url)));
@@ -80,7 +82,7 @@ describe("A-invariant 3: zonder ingreep bewaart de upload de plaatsnaam (control
 });
 
 describe("A-invariant 3: een late plaatsnaam alleen als de foto die plek nog heeft (audit S1, RT4)", () => {
-  it("weghalen tijdens de Photon-vraag: geen plek en geen plaatsnaam", async () => {
+  it("weghalen tijdens de Geoapify-vraag: geen plek en geen plaatsnaam", async () => {
     const t = convexTest(schema, modules);
     const { photoId } = await setup(t);
     vi.stubGlobal("fetch", async (url: string) => {
@@ -95,7 +97,7 @@ describe("A-invariant 3: een late plaatsnaam alleen als de foto die plek nog hee
     expect(r?.locationLabel).toBeUndefined();
   });
 
-  it("verplaatsen tijdens de Photon-vraag, Photon voor de nieuwe plek faalt: de nieuwe plek, niet het oude adres (RT4b)", async () => {
+  it("verplaatsen tijdens de Geoapify-vraag, Geoapify voor de nieuwe plek faalt: de nieuwe plek, niet het oude adres (RT4b)", async () => {
     const t = convexTest(schema, modules);
     const { photoId } = await setup(t);
     let moved = false;
@@ -114,7 +116,7 @@ describe("A-invariant 3: een late plaatsnaam alleen als de foto die plek nog hee
     expect(r?.locationLabel ?? "").not.toMatch(/Dorpsstraat|Thuis/);
   });
 
-  it("verplaatsen tijdens de Photon-vraag, de nieuwe plaatsnaam is er al: die blijft", async () => {
+  it("verplaatsen tijdens de Geoapify-vraag, de nieuwe plaatsnaam is er al: die blijft", async () => {
     const t = convexTest(schema, modules);
     const { photoId } = await setup(t);
     let moved = false;
@@ -122,7 +124,7 @@ describe("A-invariant 3: een late plaatsnaam alleen als de foto die plek nog hee
       if (!moved) {
         moved = true;
         await withUser(t, "user_owen").mutation(api.photos.setLocation, { photoId, location: PARIS });
-        // De Photon-vraag van "Locatie wijzigen" is klaar vóór die van de upload.
+        // De Geoapify-vraag van "Locatie wijzigen" is klaar vóór die van de upload.
         await t.finishAllScheduledFunctions(vi.runAllTimers);
         expect((await row(t, photoId))?.locationLabel, "de nieuwe plaatsnaam is er").toBe(PARIS_LABEL);
       }
@@ -138,7 +140,7 @@ describe("A-invariant 3: een late plaatsnaam alleen als de foto die plek nog hee
     });
   });
 
-  it("weghalen en terugzetten op dezelfde plek tijdens de Photon-vraag: de plaatsnaam mag dan (dezelfde plek)", async () => {
+  it("weghalen en terugzetten op dezelfde plek tijdens de Geoapify-vraag: de plaatsnaam mag dan (dezelfde plek)", async () => {
     const t = convexTest(schema, modules);
     const { photoId } = await setup(t);
     let once = false;

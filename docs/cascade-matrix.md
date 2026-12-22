@@ -45,7 +45,7 @@ Uitzondering: queries zonder trigger (puur read-tests) leven bij de query-owner.
 | Users | 20 | ✅ U3-U4, U7-U20; ❌ U1, U2, U5 eliminated, U6 geschrapt |
 | Groups | 7 | ✅ G1-G7 |
 | Albums | 3 | ✅ A1-A3 |
-| Photos | 12 | ✅ P1-P3, P5-P12; ❌ P4 geschrapt |
+| Photos | 13 | ✅ P1-P3, P5-P13; ❌ P4 geschrapt |
 | Album-photos (publications) | 4 | ✅ AP1, AP2, AP4; ❌ AP3 geschrapt |
 | Ratings | 1 | ❌ R1 (WP19a) |
 | Memberships | 6 | ✅ M1-M6 |
@@ -120,6 +120,7 @@ Uitzondering: queries zonder trigger (puur read-tests) leven bij de query-owner.
 | P10 | (nieuw, WP37) | PO delete | Een filmpje: het object (de eindsleutel onder `videos/`) uit R2 | 3 (extern) | In `internalRemovePhoto` (`photos.remove`, `photos.removeFlagged`, FL1-cron, `users.deleteSelf`): `internal.videos.deleteObjects` gepland na de transactie, best-effort; de poster en zijn formaten gaan zoals elk beeld (U7-stijl `cleanupStorage`). Uit een album halen wist niets. Mislukt R2, dan is de rij toch weg en meldt MON2 het wees-object | `tests/videos/cascade.test.ts` | ✅ |
 | P11 | (nieuw, WP38 besluit 16) | PO delete | Een filmpje met een inzending: het origineel gaat mee (rij, object en open upload in R2). "Uit album" raakt de inzending niet (besluit 4) | 3 (extern) | In `internalRemovePhoto` via `removeOriginalsOfPhoto` (lib/filmOriginals), naast P10 | `tests/filmProject/cascade.test.ts` (besluit 16, ook een upload onderweg; account verwijderen) | ✅ |
 | P12 | (nieuw, WP43) | PO delete | De gezichten met hun kenmerken, de verwerking en de beslissingen met de hand van de foto (`faces`, `faceEmbeddings`, `faceScans`, `photoPeople`): daarna wijst niets meer naar de foto. Was een gezicht een referentie (met de hand aangewezen, met kenmerken), dan vervalt die ook voor eerdere foto's: de foto's in de groepen van dat lid worden opnieuw beoordeeld (A4.4). Een resultaat van de service voor een foto die intussen weg is, wordt niet bewaard (invariant 18) | 3 | In `internalRemovePhoto` via `removeFacesOfPhoto` (lib/faceCascade), in dezelfde transactie; de nieuwe beoordeling via `internal.faces.reassessUser` (gepland) | `tests/faces/cascade.test.ts` (P12), `tests/faces/results.test.ts` | ✅ |
+| P13 | (nieuw, 2026-12) | Plek zonder plaatsnaam | Plaatsnaam alsnog invullen als Geoapify bij de upload niet antwoordde | 3 (extern) | Herkansingen in `photos.labelLocation` (1 en 15 min), daarna de dagelijkse cron `photos.fillMissingPlaceNames`; alleen als de foto die plek nog heeft | `tests/location/placeNames.test.ts` | ✅ |
 
 ### Trigger: Album-photos (Publications)
 

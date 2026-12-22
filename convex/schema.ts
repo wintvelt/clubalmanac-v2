@@ -191,6 +191,8 @@ export default defineSchema({
     // (users.updateProfile accepteert alleen een beeld van de caller).
     .index("by_storage", ["storageId"])
     .index("by_takenAt", ["takenAt"])
+    // De foto's met een plek maar zonder plaatsnaam (photos.withoutPlaceName).
+    .index("by_label_and_latitude", ["locationLabel", "latitude"])
     .index("by_flagged", ["flaggedAt"])
     .index("by_flagged_delete", ["flaggedDeleteDate"]),
 
