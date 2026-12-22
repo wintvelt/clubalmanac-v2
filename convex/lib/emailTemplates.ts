@@ -460,10 +460,10 @@ export function monitorHeartbeatTemplate(opts: {
 
   const statusHtml = opts.driftPresent
     ? `<p><strong>Let op:</strong> er is openstaande drift die door dedup geen nieuwe alert-mail meer triggert. Raadpleeg het Convex dashboard-log voor de actuele drift-rijen.</p>`
-    : `<p>Geen nieuwe drift sinds de vorige melding.</p>`;
+    : `<p>Geen drift gevonden.</p>`;
   const statusText = opts.driftPresent
     ? `Let op: er is openstaande drift die door dedup geen nieuwe alert-mail meer triggert. Raadpleeg het Convex dashboard-log voor de actuele drift-rijen.`
-    : `Geen nieuwe drift sinds de vorige melding.`;
+    : `Geen drift gevonden.`;
 
   const htmlPart = `
 <p>Hi Admin,</p>
