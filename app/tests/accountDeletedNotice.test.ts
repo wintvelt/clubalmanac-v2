@@ -44,6 +44,7 @@ const leaf = vi.hoisted(() => {
     LinkButton: make("LinkButton"),
     Notice: make("Notice"),
     Screen: make("Screen"),
+    SmallButton: make("SmallButton"),
     Text: make("Text"),
     TextField: make("TextField"),
   };
@@ -80,6 +81,7 @@ vi.mock("../src/components/Gradient", () => ({ Gradient: leaf.Gradient }));
 vi.mock("../src/components/LinkButton", () => ({ LinkButton: leaf.LinkButton }));
 vi.mock("../src/components/Notice", () => ({ Notice: leaf.Notice }));
 vi.mock("../src/components/Screen", () => ({ Screen: leaf.Screen }));
+vi.mock("../src/components/SmallButton", () => ({ SmallButton: leaf.SmallButton }));
 vi.mock("../src/components/Text", () => ({ Text: leaf.Text }));
 vi.mock("../src/components/TextField", () => ({ TextField: leaf.TextField }));
 vi.mock("../src/theme", () => ({
