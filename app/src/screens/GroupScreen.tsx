@@ -238,7 +238,7 @@ function GroupFailed({ groupId, error, reset }: { groupId: Id<"groups">; error: 
 function Departing() {
   return (
     <Screen header={<CoverHeader />}>
-      <LoadingState label="Bezig…" />
+      <LoadingState label="Bezig…" keepSpinner />
     </Screen>
   );
 }

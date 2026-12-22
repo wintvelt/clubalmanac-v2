@@ -108,7 +108,7 @@ export function AlbumScreen() {
       fallback={(error, reset) => (
         <Screen header={<AlbumHeader groupId={gid} album={undefined} counts={undefined} />}>
           {departing ? (
-            <LoadingState label="Bezig…" />
+            <LoadingState label="Bezig…" keepSpinner />
           ) : (
             <AlbumReadFailed groupId={gid} what="album" error={error} reset={reset} />
           )}

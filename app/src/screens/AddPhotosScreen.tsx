@@ -1058,7 +1058,7 @@ export function AddPhotosScreen({ albumId }: { albumId?: string }) {
 
       {fetching ? (
         <View style={styles.section}>
-          <LoadingState label="Je keuze ophalen…" />
+          <LoadingState label="Je keuze ophalen…" keepSpinner />
           {view.elapsed !== null && (
             <Text variant="bodyStrong" style={local.timer} accessibilityLabel={`${view.elapsed} bezig`}>
               {view.elapsed}

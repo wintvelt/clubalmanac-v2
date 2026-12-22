@@ -124,7 +124,7 @@ function ReconnectingState() {
     <>
       {view.kind === "busy" ? (
         <>
-          <LoadingState label={view.title} />
+          <LoadingState label={view.title} keepSpinner />
           {retryButton}
         </>
       ) : (

@@ -50,6 +50,8 @@ const IONICONS = {
   // WP38 (feedback na besluit 27): de knoppen van de oprichter.
   lock: "lock-closed",
   calendar: "calendar",
+  // Geen internet (LoadingState).
+  offline: "cloud-offline",
 } as const;
 
 export type IconName = keyof typeof IONICONS;
