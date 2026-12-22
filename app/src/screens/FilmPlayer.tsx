@@ -117,7 +117,7 @@ export function FilmPlayer({ filmId, title }: { filmId: Id<"films">; title: stri
         />
         {state.phase === "loading" && (
           <View style={styles.overlay}>
-            <LoadingState label="Film laden…" />
+            <LoadingState label="Film laden…" keepSpinner />
           </View>
         )}
       </View>

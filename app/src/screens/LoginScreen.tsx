@@ -12,15 +12,18 @@ import { Gradient } from "../components/Gradient";
 import { LinkButton } from "../components/LinkButton";
 import { Notice } from "../components/Notice";
 import { Screen } from "../components/Screen";
+import { SmallButton } from "../components/SmallButton";
 import { Text } from "../components/Text";
 import { TextField } from "../components/TextField";
 import { setAccountDeleted, useAccountDeleted } from "../data/accountDeletion";
+import { DEV_LOGIN_EMAIL, DEV_TOOLS } from "../data/devTools";
 import { successTap } from "../data/haptics";
 import { wipeRetryShown } from "../lib/wipeRetry";
 import { size, space, useTheme } from "../theme";
 
 // Twee stappen: e-mailadres → code uit de mail. Geen wachtwoord (invariant 18)
-// en niets vooringevuld (invariant 15). Elke melding staat direct onder de
+// en niets vooringevuld (invariant 15); alleen op dev vult de DEV-knop het
+// testadres in, na een tik. Elke melding staat direct onder de
 // actie die hem opleverde.
 export function LoginScreen() {
   const login = useEmailCodeLogin();
@@ -47,6 +50,13 @@ export function LoginScreen() {
       {login.step.step === "email" ? (
         <>
           <Text color="muted">Log in met je e-mailadres. We sturen je een code.</Text>
+          {DEV_TOOLS && (
+            <SmallButton
+              title="DEV · vul testadres in"
+              onPress={() => setEmail(DEV_LOGIN_EMAIL)}
+              disabled={login.busy}
+            />
+          )}
           <TextField
             label="E-mailadres"
             value={email}

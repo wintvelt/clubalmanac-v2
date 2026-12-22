@@ -36,7 +36,7 @@ export function StatusScreen({
           {message && <Text>{message}</Text>}
         </>
       )}
-      {spinner && <LoadingState label={spinnerLabel} />}
+      {spinner && <LoadingState label={spinnerLabel} keepSpinner />}
       {children}
     </Screen>
   );

@@ -245,7 +245,7 @@ export function AddPhotosScreen({ albumId }: { albumId?: string }) {
         }}
       />
 
-      {reading ? <LoadingState label="Foto's lezen…" /> : null}
+      {reading ? <LoadingState label="Foto's lezen…" keepSpinner /> : null}
 
       {picked.length === 0 && !reading ? (
         <EmptyState icon="photos" title="Kies foto's" text="Kies een of meer foto's om aan een album toe te voegen." />

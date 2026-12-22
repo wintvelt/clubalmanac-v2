@@ -289,7 +289,7 @@ function EditFailed({
     <Screen underHeader>
       <Stack.Screen options={{ title: TEXTS[kind].title }} />
       {departing ? (
-        <LoadingState label="Bezig…" />
+        <LoadingState label="Bezig…" keepSpinner />
       ) : notMember ? (
         <>
           <Notice kind="error" message={refusalOf(new ConvexError({ code: "NOT_MEMBER" }), TEXTS[kind].edit).text} />

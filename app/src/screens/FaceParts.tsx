@@ -276,10 +276,13 @@ export function useFacesFor(photoId: string | undefined) {
 
 // --- "Op deze foto" (A-invariant 3) --------------------------------------------------------
 
+const NAME_ROW = 26;
+const NAME_SLOP = { top: (size.touchMin - NAME_ROW) / 2, bottom: (size.touchMin - NAME_ROW) / 2 };
+
 /**
- * In het infoblok, boven "In album". Elke naam is een eigen tikvlak van
- * minstens 44 pt en opent "Foto's met …"; met grote letters lopen de namen
- * door op de volgende regel. Geen namen: geen regel.
+ * In het infoblok, boven "In album". Elke naam is een eigen tikvlak en opent
+ * "Foto's met …"; de namen lopen door op de volgende regel. De regels staan
+ * dicht op elkaar (wens 2.0.5); het tikvlak loopt boven en onder door tot 44 pt. Geen namen: geen regel.
  */
 export function PeopleLine({
   me,
@@ -311,6 +314,7 @@ export function PeopleLine({
             accessibilityRole="link"
             accessibilityLabel={p.label}
             accessibilityHint={p.userId === me ? "Opent de foto's met jou" : "Opent de foto's met deze persoon"}
+            hitSlop={NAME_SLOP}
             onPress={() => onPerson(p.userId as Id<"users">, p.userId === me ? null : (names.get(p.userId) ?? null))}
             style={({ pressed }) => [styles.name, pressed && styles.pressed]}
           >
@@ -1825,7 +1829,7 @@ const styles = StyleSheet.create({
   inset: { paddingHorizontal: size.screenMargin },
   people: { gap: 0 },
   names: { flexDirection: "row", flexWrap: "wrap", columnGap: space.s },
-  name: { minHeight: size.touchMin, justifyContent: "center" },
+  name: { minHeight: NAME_ROW, justifyContent: "center" },
   header: {
     flexDirection: "row",
     alignItems: "center",
