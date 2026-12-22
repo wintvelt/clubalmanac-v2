@@ -91,6 +91,14 @@ export function VideoPage({
     };
   }, [player]);
 
+  // Op het web doet expo-video niets met play() of een sprong zolang de
+  // `<video>` er niet staat, en die komt pas met "playing". Daarom daar hier.
+  useEffect(() => {
+    if (Platform.OS !== "web" || phase !== "playing") return;
+    if (position.current > 0) player.currentTime = position.current;
+    player.play();
+  }, [phase, player]);
+
   const play = async () => {
     setPhase("loading");
     try {
@@ -157,7 +165,7 @@ export function VideoPage({
           )}
           {phase === "loading" && (
             <View style={[StyleSheet.absoluteFill, styles.center]}>
-              <LoadingState label="Filmpje laden…" />
+              <LoadingState label="Filmpje laden…" keepSpinner />
             </View>
           )}
         </Pressable>
