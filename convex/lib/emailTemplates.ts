@@ -469,7 +469,6 @@ export function monitorHeartbeatTemplate(opts: {
 <p>Hi Admin,</p>
 <p>De dagelijkse integriteits-check draait nog (stand ${escapeHtml(opts.timestamp)}).</p>
 ${statusHtml}
-<p>Deze maandelijkse heartbeat bevestigt dat de monitor actief is — afwezigheid van mail is dus géén bewijs van "geen drift".</p>
 ${SIGNATURE_HTML}
 `.trim();
 
@@ -478,8 +477,6 @@ ${SIGNATURE_HTML}
 De dagelijkse integriteits-check draait nog (stand ${opts.timestamp}).
 
 ${statusText}
-
-Deze maandelijkse heartbeat bevestigt dat de monitor actief is — afwezigheid van mail is dus geen bewijs van "geen drift".
 
 ${SIGNATURE_TEXT}`;
 
