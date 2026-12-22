@@ -198,6 +198,11 @@ export function previewOrientation(current: number | undefined, edit: RotationEd
 
 export const ORIGINAL_GOES_TOO = "Is het ingestuurd voor een filmproject, dan gaat het origineel ook weg.";
 
+/** De melding na het verwijderen van één foto of filmpje. */
+export function deletedTitle(isVideo: boolean): string {
+  return isVideo ? "Filmpje verwijderd" : "Foto verwijderd";
+}
+
 export function deleteMessage(input: { count: number; videos: number }): string {
   const { count, videos } = input;
   const base =
