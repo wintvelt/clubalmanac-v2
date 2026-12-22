@@ -61,7 +61,7 @@ beforeEach(() => {
   saved[STAGE] = process.env[STAGE];
   process.env[ENV] = `${PROD_ORIGIN},${DEV_ORIGIN}`;
   process.env[STAGE] = "dev";
-  // Geen echte Photon-aanroep vanuit de geplande extractMetadata.
+  // Geen echte Geoapify-aanroep vanuit de geplande extractMetadata.
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => Response.json({ type: "FeatureCollection", features: [] })),

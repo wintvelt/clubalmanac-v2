@@ -151,4 +151,13 @@ crons.daily(
   {},
 );
 
+// Dagelijks de ontbrekende plaatsnamen alsnog invullen, als de dienst bij de
+// upload niet antwoordde. 06:00 UTC, na alle controles.
+crons.daily(
+  "place names missing",
+  { hourUTC: 6, minuteUTC: 0 },
+  internal.photos.fillMissingPlaceNames,
+  {},
+);
+
 export default crons;

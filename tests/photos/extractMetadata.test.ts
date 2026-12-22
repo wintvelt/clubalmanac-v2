@@ -15,11 +15,11 @@ import { modules } from "../_helpers/modules";
 
 // ---------------------------------------------------------------------------
 // File upload werkpakket — Sessie A test-spec, KERN.
-// Cyclus 2: EXIF/geocoding hardening (audit-10) + MapQuest → Photon switch.
+// Cyclus 2: EXIF/geocoding hardening (audit-10) + de dienst voor plaatsnamen (nu Geoapify).
 //
 // Wat verandert t.o.v. cyclus 1:
-//   1. Geocoding-provider: MapQuest → Photon (Komoot, EU, OSM-data, no API key,
-//      fair-use). Plan-doc env-vars sectie + cascade matrix gewijzigd.
+//   1. Geocoding-provider: sinds december 2026 Geoapify (EU, OSM-data, sleutel in
+//      GEOAPIFY_API_KEY); daarvoor Geoapify.
 //   2. takenAt-mapping: DateTimeOriginal ?? CreateDate fallback (audit-10:
 //      iOS gebruikt "DateTimeOriginal" prominent, Android meer "CreateDate";
 //      voorheen alleen DateTimeOriginal → veel iPhone-foto's zonder takenAt).
@@ -33,9 +33,8 @@ import { modules } from "../_helpers/modules";
 //      arriveren als HEIC, exif-parser kan ze niet parsen — voorheen werd
 //      dit gewoon stil als "non-image bytes" weggetrapt).
 //
-// Photon API contract (geverifieerd tegen live endpoint, mei 2026):
-//   GET https://photon.komoot.io/reverse?lat=<lat>&lon=<lon>
-//   Headers: User-Agent: Clubalmanac/2.0 (Photon vraagt fair-use UA)
+// Geoapify API contract (apidocs.geoapify.com, december 2026):
+//   GET https://api.geoapify.com/v1/geocode/reverse?lat=<lat>&lon=<lon>&lang=en&apiKey=<sleutel>
 //   Response: GeoJSON FeatureCollection
 //     {
 //       "type": "FeatureCollection",
@@ -132,9 +131,9 @@ async function insertPhotoFixture(
   );
 }
 
-// Photon GeoJSON FeatureCollection helper. Lege fields filtert de action
+// Geoapify GeoJSON FeatureCollection helper. Lege fields filtert de action
 // uit het multi-deel label.
-function fakePhotonResponse(props: {
+function fakeGeoapifyResponse(props: {
   street?: string;
   city?: string;
   country?: string;
@@ -161,14 +160,16 @@ function fakePhotonResponse(props: {
   };
 }
 
-const PHOTON_HOST = "photon.komoot.io";
+const GEOAPIFY_HOST = "api.geoapify.com";
 
 beforeEach(() => {
   // Default: parse returnt lege tags — match het non-image graceful pad.
   exifMock = { kind: "ok", tags: {} };
+  vi.stubEnv("GEOAPIFY_API_KEY", "test-sleutel");
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -332,7 +333,7 @@ describe("photos.extractMetadata — EXIF parsing (mocked)", () => {
     };
 
     // Mock geocoding: geen GPS-resolve nodig om GPS-extractie te testen.
-    // Photon mock returnt empty zodat locationLabel undefined blijft.
+    // Geoapify mock returnt empty zodat locationLabel undefined blijft.
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
@@ -464,7 +465,7 @@ describe("photos.extractMetadata — granulaire foutpaden + logging", () => {
     expect(photo?.exifOrientation).toBeUndefined();
   });
 
-  it("Photon down (fetch throws) → log + photo behoudt lat/lon, locationLabel undefined", async () => {
+  it("Geoapify down (fetch throws) → log + photo behoudt lat/lon, locationLabel undefined", async () => {
     const t = convexTest(schema, modules);
     const aliceId = await registerUserWithInvite(t, "user_alice", "a@x.com");
     const storageId = await t.run(async (ctx) =>
@@ -576,11 +577,11 @@ describe("photos.extractMetadata — HEIC/HEIF unsupported brands", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Geocoding via Photon — graceful degradation
+// Geocoding via Geoapify — graceful degradation
 // ---------------------------------------------------------------------------
 
-describe("photos.extractMetadata — Photon geocoding (graceful)", () => {
-  it("geen GPS coords → action skipt geocoding (geen Photon-call)", async () => {
+describe("photos.extractMetadata — Geoapify geocoding (graceful)", () => {
+  it("geen GPS coords → action skipt geocoding (geen Geoapify-call)", async () => {
     const t = convexTest(schema, modules);
     const aliceId = await registerUserWithInvite(t, "user_alice", "a@x.com");
     const storageId = await t.run(async (ctx) =>
@@ -594,16 +595,16 @@ describe("photos.extractMetadata — Photon geocoding (graceful)", () => {
 
     await t.action(internal.photoMetadata.extractMetadata, { photoId });
 
-    const calledPhoton = fetchSpy.mock.calls.some((c) =>
-      String(c[0]).includes(PHOTON_HOST),
+    const calledGeoapify = fetchSpy.mock.calls.some((c) =>
+      String(c[0]).includes(GEOAPIFY_HOST),
     );
-    expect(calledPhoton).toBe(false);
+    expect(calledGeoapify).toBe(false);
 
     const photo = await t.run((ctx) => ctx.db.get(photoId));
     expect(photo?.locationLabel).toBeUndefined();
   });
 
-  it("Photon 200 OK → locationLabel multi-deel `${street}, ${city}, ${country}`", async () => {
+  it("Geoapify 200 OK → locationLabel multi-deel `${street}, ${city}, ${country}`", async () => {
     const t = convexTest(schema, modules);
     const aliceId = await registerUserWithInvite(t, "user_alice", "a@x.com");
     const storageId = await t.run(async (ctx) =>
@@ -617,7 +618,7 @@ describe("photos.extractMetadata — Photon geocoding (graceful)", () => {
     const fetchSpy = vi.fn().mockResolvedValue(
       new Response(
         JSON.stringify(
-          fakePhotonResponse({
+          fakeGeoapifyResponse({
             street: "Damrak",
             city: "Amsterdam",
             country: "Nederland",
@@ -630,27 +631,17 @@ describe("photos.extractMetadata — Photon geocoding (graceful)", () => {
 
     await t.action(internal.photoMetadata.extractMetadata, { photoId });
 
-    // URL gaat naar photon.komoot.io (niet mapquest).
-    const calledPhoton = fetchSpy.mock.calls.some((c) =>
-      String(c[0]).includes(PHOTON_HOST),
+    // URL gaat naar api.geoapify.com .
+    const calledGeoapify = fetchSpy.mock.calls.some((c) =>
+      String(c[0]).includes(GEOAPIFY_HOST),
     );
-    expect(calledPhoton).toBe(true);
-
-    // User-Agent header gezet (Photon fair-use).
-    const photonCall = fetchSpy.mock.calls.find((c) =>
-      String(c[0]).includes(PHOTON_HOST),
-    );
-    const init = photonCall?.[1] as RequestInit | undefined;
-    const headers = new Headers(init?.headers);
-    expect(headers.get("User-Agent") ?? headers.get("user-agent")).toMatch(
-      /Clubalmanac/i,
-    );
+    expect(calledGeoapify).toBe(true);
 
     const photo = await t.run((ctx) => ctx.db.get(photoId));
     expect(photo?.locationLabel).toBe("Damrak, Amsterdam, Nederland");
   });
 
-  it("Photon partial (geen street, wel name) → label valt terug op `${name}, ${city}, ${country}`", async () => {
+  it("Geoapify partial (geen street, wel name) → label valt terug op `${name}, ${city}, ${country}`", async () => {
     // OSM-data heeft soms `name` (POI: museum, kerk, gebouw) waar `street`
     // ontbreekt. Voor Clubalmanac context (foto's bij bezienswaardigheden)
     // is name een waardevolle fallback.
@@ -669,7 +660,7 @@ describe("photos.extractMetadata — Photon geocoding (graceful)", () => {
       vi.fn().mockResolvedValue(
         new Response(
           JSON.stringify(
-            fakePhotonResponse({
+            fakeGeoapifyResponse({
               name: "Rijksmuseum",
               city: "Amsterdam",
               country: "Nederland",
@@ -689,10 +680,10 @@ describe("photos.extractMetadata — Photon geocoding (graceful)", () => {
   // Audit-13 §1: nullish-coalescing `street ?? name` faalt op street: ""
   // (lege string is geen null/undefined → ?? geeft "" terug ipv name).
   // Comment in reverseGeocode claimt POI-fallback maar dekt 't niet voor
-  // lege strings. Photon levert in praktijk soms `street: ""` (OSM-tag
+  // lege strings. Geoapify levert in praktijk soms `street: ""` (OSM-tag
   // zonder waarde) — Rijksmuseum-pad faalt dan stilletjes naar "Amsterdam,
   // Nederland". RED tot B fixt het bias-gat.
-  it("Photon partial (street: '' lege string, wel name) → label valt terug op name (POI-fallback ook bij empty)", async () => {
+  it("Geoapify partial (street: '' lege string, wel name) → label valt terug op name (POI-fallback ook bij empty)", async () => {
     const t = convexTest(schema, modules);
     const aliceId = await registerUserWithInvite(t, "user_alice", "a@x.com");
     const storageId = await t.run(async (ctx) =>
@@ -708,7 +699,7 @@ describe("photos.extractMetadata — Photon geocoding (graceful)", () => {
       vi.fn().mockResolvedValue(
         new Response(
           JSON.stringify(
-            fakePhotonResponse({
+            fakeGeoapifyResponse({
               street: "",
               name: "Rijksmuseum",
               city: "Amsterdam",
@@ -726,7 +717,7 @@ describe("photos.extractMetadata — Photon geocoding (graceful)", () => {
     expect(photo?.locationLabel).toBe("Rijksmuseum, Amsterdam, Netherlands");
   });
 
-  it("Photon partial (geen street, geen name) → label valt terug op `${city}, ${country}`", async () => {
+  it("Geoapify partial (geen street, geen name) → label valt terug op `${city}, ${country}`", async () => {
     const t = convexTest(schema, modules);
     const aliceId = await registerUserWithInvite(t, "user_alice", "a@x.com");
     const storageId = await t.run(async (ctx) =>
@@ -742,7 +733,7 @@ describe("photos.extractMetadata — Photon geocoding (graceful)", () => {
       vi.fn().mockResolvedValue(
         new Response(
           JSON.stringify(
-            fakePhotonResponse({
+            fakeGeoapifyResponse({
               city: "Amsterdam",
               country: "Nederland",
             }),
@@ -758,7 +749,7 @@ describe("photos.extractMetadata — Photon geocoding (graceful)", () => {
     expect(photo?.locationLabel).toBe("Amsterdam, Nederland");
   });
 
-  it("Photon partial (alleen country) → label = country", async () => {
+  it("Geoapify partial (alleen country) → label = country", async () => {
     const t = convexTest(schema, modules);
     const aliceId = await registerUserWithInvite(t, "user_alice", "a@x.com");
     const storageId = await t.run(async (ctx) =>
@@ -773,7 +764,7 @@ describe("photos.extractMetadata — Photon geocoding (graceful)", () => {
       "fetch",
       vi.fn().mockResolvedValue(
         new Response(
-          JSON.stringify(fakePhotonResponse({ country: "Nederland" })),
+          JSON.stringify(fakeGeoapifyResponse({ country: "Nederland" })),
           { status: 200 },
         ),
       ),
@@ -785,7 +776,7 @@ describe("photos.extractMetadata — Photon geocoding (graceful)", () => {
     expect(photo?.locationLabel).toBe("Nederland");
   });
 
-  it("Photon empty features array → locationLabel undefined", async () => {
+  it("Geoapify empty features array → locationLabel undefined", async () => {
     const t = convexTest(schema, modules);
     const aliceId = await registerUserWithInvite(t, "user_alice", "a@x.com");
     const storageId = await t.run(async (ctx) =>
@@ -812,7 +803,7 @@ describe("photos.extractMetadata — Photon geocoding (graceful)", () => {
     expect(photo?.locationLabel).toBeUndefined();
   });
 
-  it("Photon timeout (AbortController) → graceful, lat/lon blijven, locationLabel undefined", async () => {
+  it("Geoapify timeout (AbortController) → graceful, lat/lon blijven, locationLabel undefined", async () => {
     const t = convexTest(schema, modules);
     const aliceId = await registerUserWithInvite(t, "user_alice", "a@x.com");
     const storageId = await t.run(async (ctx) =>
@@ -842,7 +833,7 @@ describe("photos.extractMetadata — Photon geocoding (graceful)", () => {
     expect(photo?.longitude).toBe(4.89);
   });
 
-  it("Photon 5xx → graceful, locationLabel undefined", async () => {
+  it("Geoapify 5xx → graceful, locationLabel undefined", async () => {
     const t = convexTest(schema, modules);
     const aliceId = await registerUserWithInvite(t, "user_alice", "a@x.com");
     const storageId = await t.run(async (ctx) =>
@@ -886,7 +877,7 @@ describe("photos.reverseGeocode (action helper)", () => {
       vi.fn().mockResolvedValue(
         new Response(
           JSON.stringify(
-            fakePhotonResponse({
+            fakeGeoapifyResponse({
               street: "Centrum",
               city: "Amsterdam",
               country: "Nederland",
@@ -904,7 +895,7 @@ describe("photos.reverseGeocode (action helper)", () => {
     expect(result).toBe("Centrum, Amsterdam, Nederland");
   });
 
-  it("URL host = photon.komoot.io + lang=en + User-Agent gezet", async () => {
+  it("URL host = api.geoapify.com + lang=en + sleutel gezet", async () => {
     // lang=en voor internationale leesbaarheid: voor reizen naar Georgië
     // (Georgisch schrift), Nepal (Devanagari), etc. krijgen we Latijns schrift
     // ipv onleesbare native script. NL-photos: minor cosmetisch verschil
@@ -912,7 +903,7 @@ describe("photos.reverseGeocode (action helper)", () => {
     const t = convexTest(schema, modules);
     const fetchSpy = vi.fn().mockResolvedValue(
       new Response(
-        JSON.stringify(fakePhotonResponse({ city: "Amsterdam" })),
+        JSON.stringify(fakeGeoapifyResponse({ city: "Amsterdam" })),
         { status: 200 },
       ),
     );
@@ -926,15 +917,11 @@ describe("photos.reverseGeocode (action helper)", () => {
     expect(fetchSpy).toHaveBeenCalled();
     const firstCall = fetchSpy.mock.calls[0] ?? [];
     const url = firstCall[0];
-    const init = firstCall[1];
-    expect(String(url)).toContain(PHOTON_HOST);
+    expect(String(url)).toContain(GEOAPIFY_HOST);
     expect(String(url)).toContain("lat=52.37");
     expect(String(url)).toContain("lon=4.89");
     expect(String(url)).toContain("lang=en");
-    const headers = new Headers((init as RequestInit | undefined)?.headers);
-    expect(headers.get("User-Agent") ?? headers.get("user-agent")).toMatch(
-      /Clubalmanac/i,
-    );
+    expect(new URL(String(url)).searchParams.get("apiKey")).toBe("test-sleutel");
   });
 
   it("empty features → null", async () => {

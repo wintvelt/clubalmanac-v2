@@ -24,7 +24,7 @@ Integration suite groeit per werkpakket. Elk werkpakket = aparte sub-folder.
 
 | WP | Service | Folder | Env-vars |
 |----|---------|--------|----------|
-| WP1 | Photon (Komoot) reverse geocoding | `photon/` | _(geen)_ |
+| WP1 | Geoapify reverse geocoding | `geoapify/` | `GEOAPIFY_API_KEY` |
 | WP2 | Convex storage roundtrip via `ConvexHttpClient` | `convex/` | `CONVEX_URL`, `INTEGRATION_TEST_SECRET` |
 | WP4 | Clerk JWT validation roundtrip via `whoami` httpAction | `clerk/` | `CLERK_SECRET_KEY`, `CLERK_TEST_USER_*_EMAIL`, `INTEGRATION_TEST_SECRET` |
 | WP11 | Mailjet Send-API contract (direct) | `mailjet/` | `MAILJET_API_KEY`, `MAILJET_API_SECRET`, `MAILJET_TEST_*_FROM` |

@@ -8,10 +8,10 @@ import { A, OWEN_SPOT, refusal, schema, world, type T } from "./_world";
 
 // WP17d A-invariant 3 en 4: `photos.setLocation({ photoId, location })`.
 // `location` is { latitude, longitude } of null (weghalen). De plaatsnaam
-// maakt de backend met Photon, na de mutation (scheduler). Een late plaatsnaam
+// maakt de backend met Geoapify, na de mutation (scheduler). Een late plaatsnaam
 // die hoort bij een plek die niet meer geldt, wordt niet bewaard.
 //
-// Photon is nagebootst: het label noemt de breedte uit de URL, zodat te zien
+// Geoapify is nagebootst: het label noemt de breedte uit de URL, zodat te zien
 // is bij welke plek een label hoort. Het verwachte label komt uit de bestaande
 // `internal.photos.reverseGeocode` met dezelfde nabootsing.
 
@@ -23,6 +23,7 @@ let fetchSpy: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   vi.useFakeTimers();
+  vi.stubEnv("GEOAPIFY_API_KEY", "test-sleutel");
   failFor = new Set();
   fetchSpy = vi.fn(async (input: unknown) => {
     const url = new URL(String(input));
@@ -42,6 +43,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 const run = (t: T) => t.finishAllScheduledFunctions(vi.runAllTimers);
@@ -61,7 +63,7 @@ describe("photos.setLocation — de eigenaar zet een plek (A-invariant 3)", () =
     expect(p?.locationLabel).toBeUndefined();
   });
 
-  it("daarna komt de plaatsnaam van Photon, voor de nieuwe plek", async () => {
+  it("daarna komt de plaatsnaam van Geoapify, voor de nieuwe plek", async () => {
     const t = convexTest(schema, modules);
     const w = await world(t);
     await withUser(t, "user_owen").mutation(A.photos.setLocation, { photoId: w.owenSpot, location: NEW_SPOT });
@@ -85,7 +87,7 @@ describe("photos.setLocation — de eigenaar zet een plek (A-invariant 3)", () =
     expect(p?.locationLabel).toBe(await labelFor(t, NEW_SPOT));
   });
 
-  it("Photon faalt: de plek blijft, zonder plaatsnaam, zonder fout", async () => {
+  it("Geoapify faalt: de plek blijft, zonder plaatsnaam, zonder fout", async () => {
     const t = convexTest(schema, modules);
     const w = await world(t);
     failFor.add(String(NEW_SPOT.latitude));
@@ -131,7 +133,7 @@ describe("photos.setLocation — weghalen (A-invariant 3)", () => {
 });
 
 describe("photos.setLocation — een late plaatsnaam voor een oude plek (A-invariant 3)", () => {
-  it("wijzigen en dan weghalen vóór Photon antwoordt: geen plaatsnaam, geen plek", async () => {
+  it("wijzigen en dan weghalen vóór Geoapify antwoordt: geen plaatsnaam, geen plek", async () => {
     const t = convexTest(schema, modules);
     const w = await world(t);
     const owen = withUser(t, "user_owen");
@@ -142,7 +144,7 @@ describe("photos.setLocation — een late plaatsnaam voor een oude plek (A-invar
     expect([p?.latitude, p?.longitude, p?.locationLabel]).toEqual([undefined, undefined, undefined]);
   });
 
-  it("twee keer wijzigen, de tweede Photon-vraag faalt: geen plaatsnaam van de eerste plek", async () => {
+  it("twee keer wijzigen, de tweede Geoapify-vraag faalt: geen plaatsnaam van de eerste plek", async () => {
     const t = convexTest(schema, modules);
     const w = await world(t);
     const owen = withUser(t, "user_owen");
@@ -165,7 +167,7 @@ describe("photos.setLocation — een late plaatsnaam voor een oude plek (A-invar
     expect((await doc(t, w.owenSpot))?.locationLabel).toBe(await labelFor(t, OTHER_SPOT));
   });
 
-  it("de foto is gewist voordat Photon antwoordt: geen fout, geen rij terug", async () => {
+  it("de foto is gewist voordat Geoapify antwoordt: geen fout, geen rij terug", async () => {
     const t = convexTest(schema, modules);
     const w = await world(t);
     const owen = withUser(t, "user_owen");

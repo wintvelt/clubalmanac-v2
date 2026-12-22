@@ -4,8 +4,7 @@ import { config } from "dotenv";
 // integration-tests. Geregistreerd via `setupFiles` in
 // vitest.integration.config.ts.
 //
-// `.env.integration` is optioneel: WP1 (Photon) heeft geen env-vars nodig,
-// dus dotenv gaat stilletjes door als de file ontbreekt. Tests die env-vars
-// wél nodig hebben (WP2+) checken zelf op aanwezigheid en throwen met
+// dotenv gaat stilletjes door als de file ontbreekt. Tests die env-vars
+// nodig hebben checken zelf op aanwezigheid en throwen met
 // duidelijke melding (zie convexClient.ts).
 config({ path: ".env.integration" });

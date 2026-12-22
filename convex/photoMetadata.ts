@@ -4,6 +4,7 @@ import { v } from "convex/values";
 import { internalAction } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
+import { PLACE_NAME_RETRY_DELAYS_MS } from "./lib/placeName";
 
 // Server-side EXIF + geocoding voor een net geüploade photo. Async gequeued
 // door createFromUploadInternal in `photos.ts`.
@@ -178,5 +179,16 @@ export const extractMetadata = internalAction({
       // nog heeft.
       seen: { latitude: photo.latitude, longitude: photo.longitude },
     });
+
+    // Geen plaatsnaam gekregen: nog eens proberen, met de herkansingen van
+    // `labelLocation`. Die bewaart hem alleen als de foto deze plek nog heeft.
+    if (!locationLabel && typeof finalLat === "number" && typeof finalLon === "number") {
+      await ctx.scheduler.runAfter(PLACE_NAME_RETRY_DELAYS_MS[0]!, internal.photos.labelLocation, {
+        photoId,
+        latitude: finalLat,
+        longitude: finalLon,
+        attempt: 1,
+      });
+    }
   },
 });

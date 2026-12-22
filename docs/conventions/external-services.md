@@ -1,11 +1,13 @@
 # Externe service keuzes
 
-## Geocoding: Photon (Komoot)
+## Geocoding: Geoapify
 
-Gekozen 2026-05. Geen API key nodig (publieke instance op `photon.komoot.io`). Fair-use voor 16-user volume. URL gebruikt `lang=en` voor internationale leesbaarheid (Georgië/Nepal scenario's). Vervangt MapQuest die wegens revoked keys + paid-only tier niet meer geschikt was.
+Gekozen 2026-12-22, in plaats van Photon. Photon (gratis, op vrijwilligers) gaf Convex op dev en prod geen verbinding meer; de beheerder blokkeert steeds meer en [raadt aan een alternatief te zoeken](https://github.com/komoot/photon/issues/1170). Geoapify is van KEPTAGO LTD (Cyprus), met servers in de EU. Alleen de coördinaten gaan erheen; Geoapify bewaart elke aanvraag.
 
-Endpoint: `https://photon.komoot.io/reverse?lat=<lat>&lon=<lon>&lang=en`
-Header: `User-Agent: Clubalmanac/2.0` (fair-use vereiste)
+- **Kosten**: gratis tot 3.000 aanvragen per dag en 5 per seconde, zonder creditcard. De app vermeldt "Powered by Geoapify"; de plaatsnamen mogen bewaard blijven.
+- **Env-var** `GEOAPIFY_API_KEY` op dev en prod, elk met een eigen sleutel. Ontbreekt hij: geen plaatsnamen, met een `console.error` die de env-var noemt. De sleutel staat in de URL van de aanvraag; de code logt die nooit.
+- **Endpoint**: `https://api.geoapify.com/v1/geocode/reverse?lat=<lat>&lon=<lon>&lang=en&apiKey=<sleutel>`. `lang=en` voor Latijns schrift (Georgië, Nepal). Code: `convex/lib/placeName.ts`.
+- **Geen antwoord**: opnieuw na 1 en na 15 minuten. Daarna vult de cron *place names missing* (dagelijks 06:00 UTC) ontbrekende namen aan, hoogstens 1.000 per dag.
 
 ## Email: Mailjet (Frankrijk)
 
@@ -516,7 +518,7 @@ Elke maand een volledige export van Convex-prod met bestanden naar bucket `cluba
 
 ## Productie-blind-spots
 
-JWT validation roundtrip, Mailjet bounce webhook, Photon connection: deze zijn unit-test alleen via mocks gevalideerd. Echte service-integratie loopt via de [integration-test laag](./integration-tests.md) (`npm run test:integration`, niet in CI), per werkpakket apart. Photon (WP1) is gepind; Convex/Clerk/Mailjet (WP2-4) staan op de planning.
+JWT validation roundtrip, Mailjet bounce webhook, Geoapify: deze zijn unit-test alleen via mocks gevalideerd. Echte service-integratie loopt via de [integration-test laag](./integration-tests.md) (`npm run test:integration`, niet in CI), per werkpakket apart. Geoapify (WP1) is gepind; Convex/Clerk/Mailjet (WP2-4) staan op de planning.
 
 ## Waarom deze keuzes
 

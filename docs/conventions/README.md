@@ -8,7 +8,7 @@ Files in deze folder:
 - [`work-package-specs.md`](./work-package-specs.md) — Per-WP spec-doc, rolverdeling + toegangs-tabel, subagent-configs
 - [`commit-discipline.md`](./commit-discipline.md) — Wie committed wanneer, push-hook gedrag
 - [`prompt-discipline.md`](./prompt-discipline.md) — Geen pseudo-code in B-prompts (bias-vermijding)
-- [`external-services.md`](./external-services.md) — Photon (geocoding) / Mailjet (email) / Clerk (auth) keuzes
+- [`external-services.md`](./external-services.md) — Geoapify (geocoding) / Mailjet (email) / Clerk (auth) keuzes
 - [`ci.md`](./ci.md) — Wat CI draait (altijd alles), de check `test` als poort, de aanpassing aan convex-test
 - [`integration-tests.md`](./integration-tests.md) — Aparte test-laag tegen echte externe services (productie-blind-spots)
 - [`convex-runtimes.md`](./convex-runtimes.md) — Isolate vs `"use node"` runtime keuze + splits-patroon bij Buffer-vereisende libs

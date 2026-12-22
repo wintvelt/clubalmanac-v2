@@ -22,7 +22,7 @@ import { getConvexSiteBase, requireEnv } from "../_helpers/convexSite";
 //     → internal.photos.createFromUploadInternal (atomic photo+reservation+schedule)
 //     → scheduler.runAfter(0, internal.photoMetadata.extractMetadata)
 //     → exif-parser (takenAt + GPS)
-//     → reverseGeocode via Photon (locationLabel)
+//     → reverseGeocode via Geoapify (locationLabel)
 //
 // Architectuur:
 //   - mintTokenForEmail levert echte Clerk JWT voor de regular-test-user
@@ -90,7 +90,7 @@ describe("WP7 — upload-pipeline empirische gate", () => {
   });
 
   it(
-    "POST /upload met JPEG+EXIF+GPS → 200 + extractMetadata vult takenAt + locationLabel via Photon",
+    "POST /upload met JPEG+EXIF+GPS → 200 + extractMetadata vult takenAt + locationLabel via Geoapify",
     async () => {
       const photoBuffer = await fs.readFile(photoFilePath);
       const blob = new Blob([new Uint8Array(photoBuffer)], { type: mimeType });
@@ -149,7 +149,7 @@ describe("WP7 — upload-pipeline empirische gate", () => {
       // WP23: GPS staat niet in de foto-vorm (whitelist).
       expect(photo!.latitude).toBeUndefined();
       expect(photo!.longitude).toBeUndefined();
-      // Photon reverse-geocode-roundtrip levert iets bruikbaars. Een label
+      // Geoapify reverse-geocode-roundtrip levert iets bruikbaars. Een label
       // kan alleen bestaan als extractMetadata GPS uit de EXIF las.
       expect(photo!.locationLabel).toBeDefined();
       expect(typeof photo!.locationLabel).toBe("string");
