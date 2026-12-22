@@ -93,6 +93,9 @@ describe("convex/crons.ts — cron registration", () => {
         "cleanup old upload idempotency",
         "expire pending invites",
         "integrity check",
+        // Dagelijks 06:15 UTC de ontbrekende plaatsnamen
+        // (tests/location/placeNames.test.ts pint schema en functie).
+        "place names missing",
         "film link check",
         "video storage check",
         "film originals complete",
@@ -115,9 +118,6 @@ describe("convex/crons.ts — cron registration", () => {
         // WP55 besluit B1: dagelijks vóór MON1 (04:30) de controle van de
         // verwijzingen in stappen (tests/monitoring/referencesCheck.test.ts).
         "references check",
-        // Dagelijks 06:00 UTC de ontbrekende plaatsnamen
-        // (tests/location/placeNames.test.ts pint schema en functie).
-        "place names missing",
       ].sort(),
     );
   });

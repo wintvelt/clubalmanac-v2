@@ -7,7 +7,7 @@ Gekozen 2026-12-22, in plaats van Photon. Photon (gratis, op vrijwilligers) gaf 
 - **Kosten**: gratis tot 3.000 aanvragen per dag en 5 per seconde, zonder creditcard. De app vermeldt "Powered by Geoapify"; de plaatsnamen mogen bewaard blijven.
 - **Env-var** `GEOAPIFY_API_KEY` op dev en prod, elk met een eigen sleutel. Ontbreekt hij: geen plaatsnamen, met een `console.error` die de env-var noemt. De sleutel staat in de URL van de aanvraag; de code logt die nooit.
 - **Endpoint**: `https://api.geoapify.com/v1/geocode/reverse?lat=<lat>&lon=<lon>&lang=en&apiKey=<sleutel>`. `lang=en` voor Latijns schrift (Georgië, Nepal). Code: `convex/lib/placeName.ts`.
-- **Geen antwoord**: opnieuw na 1 en na 15 minuten. Daarna vult de cron *place names missing* (dagelijks 06:00 UTC) ontbrekende namen aan, hoogstens 1.000 per dag.
+- **Geen antwoord**: opnieuw na 1 en na 15 minuten. Daarna vult de cron *place names missing* (dagelijks 06:15 UTC) ontbrekende namen aan, hoogstens 1.000 per dag.
 
 ## Email: Mailjet (Frankrijk)
 

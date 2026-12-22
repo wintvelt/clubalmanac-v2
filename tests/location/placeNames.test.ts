@@ -128,9 +128,9 @@ describe("de dagelijkse ronde (fillMissingPlaceNames)", () => {
     expect(fetchSpy).toHaveBeenCalledTimes(5);
   });
 
-  it("de cron draait dagelijks om 06:00 UTC", () => {
+  it("de cron draait dagelijks om 06:15 UTC", () => {
     const job = crons.crons["place names missing"];
-    expect(job?.schedule).toEqual({ type: "daily", hourUTC: 6, minuteUTC: 0 });
+    expect(job?.schedule).toEqual({ type: "daily", hourUTC: 6, minuteUTC: 15 });
     expect(job?.name).toBe(getFunctionName(internal.photos.fillMissingPlaceNames));
   });
 });
