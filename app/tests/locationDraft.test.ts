@@ -7,7 +7,7 @@ import { createHookRuntime } from "./support/hookRuntime";
 // WP17d besluit 4, A-invariant 11 (audit S3): "Opslaan" staat pas aan na een
 // tik of sleep als er geen opgeslagen plek is, ook direct na "Locatie
 // weghalen". Anders slaat een tik uit gewoonte midden-Nederland op, met een
-// Photon-plaatsnaam, en staat de foto weer op de kaart.
+// Geoapify-plaatsnaam, en staat de foto weer op de kaart.
 //
 // De speld en de knop komen uit één hook (aangenomen API, spec §Aangenomen
 // API):

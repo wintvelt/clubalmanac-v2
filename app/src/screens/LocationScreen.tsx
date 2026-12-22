@@ -25,7 +25,7 @@ import { size, space, useTheme } from "../theme";
 // WP17d besluit 3: "Locatie wijzigen" van een eigen foto. De foto staat als
 // speld op de kaart; slepen of op de kaart tikken verplaatst hem. "Opslaan"
 // stuurt de plek naar photos.setLocation; de plaatsnaam maakt de backend
-// (Photon). "Locatie weghalen" wist plek en plaatsnaam, na een bevestiging.
+// (Geoapify). "Locatie weghalen" wist plek en plaatsnaam, na een bevestiging.
 // Zonder plek staat de speld in midden-Nederland; Opslaan pas na een tik of
 // sleep (A-invariant 11, lib/locationDraft). Geen locatie van het toestel
 // (A-invariant 7). Hetzelfde scherm in een album en in Mijn foto's.
