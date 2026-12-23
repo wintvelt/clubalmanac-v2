@@ -138,25 +138,28 @@ function AlbumMap({
               key={ids.join(",")}
               coordinate={{ latitude: c.latitude, longitude: c.longitude }}
               onPress={() => open(ids)}
+              anchor={PIN_ANCHOR}
               tracksViewChanges
               accessibilityLabel={ids.length === 1 ? "1 foto" : `${ids.length} foto's`}
             >
-              <View style={[styles.thumb, { borderColor: colors.surface, backgroundColor: colors.line }]}>
-                <PhotoImage
-                  photoId={first.albumPhoto.photoId}
-                  format="klein"
-                  exifOrientation={first.photo.exifOrientation}
-                  hasFormats={first.photo.hasFormats}
-                  box={{ width: THUMB, height: THUMB }}
-                  radius={6}
-                />
-                {ids.length > 1 ? (
-                  <View style={[styles.badge, { backgroundColor: colors.cta }]}>
-                    <Text variant="albumMeta" color="onCta" maxFontSizeMultiplier={1.2}>
-                      {ids.length}
-                    </Text>
-                  </View>
-                ) : null}
+              <View style={styles.pin} collapsable={false}>
+                <View style={[styles.thumb, { borderColor: colors.surface, backgroundColor: colors.line }]}>
+                  <PhotoImage
+                    photoId={first.albumPhoto.photoId}
+                    format="klein"
+                    exifOrientation={first.photo.exifOrientation}
+                    hasFormats={first.photo.hasFormats}
+                    box={{ width: THUMB, height: THUMB }}
+                    radius={6}
+                  />
+                  {ids.length > 1 ? (
+                    <View style={[styles.badge, { backgroundColor: colors.cta }]}>
+                      <Text variant="albumMeta" color="onCta" maxFontSizeMultiplier={1.2}>
+                        {ids.length}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
               </View>
             </Marker>
           );
@@ -179,6 +182,13 @@ function AlbumMap({
 }
 
 const THUMB = 48;
+// Android tekent een speld als plaatje en snijdt af wat buiten het vak valt. Het
+// rondje steekt uit, dus krijgt de speld rondom ruimte. Links en rechts, boven
+// en onder gelijk: zo blijft het midden van de miniatuur op zijn plek (iOS). Op
+// Android wijst het anker naar de onderkant van de miniatuur, niet van de ruimte.
+const FRAME = THUMB + 6;
+const BADGE_ROOM = 8;
+const PIN_ANCHOR = { x: 0.5, y: (BADGE_ROOM + FRAME) / (FRAME + 2 * BADGE_ROOM) };
 const EDGE = { top: THUMB + 24, right: THUMB, bottom: THUMB, left: THUMB };
 
 const styles = StyleSheet.create({
@@ -191,7 +201,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: size.screenMargin,
     gap: space.m,
   },
-  thumb: { width: THUMB + 6, height: THUMB + 6, borderRadius: 9, borderWidth: 3 },
+  pin: { padding: BADGE_ROOM },
+  thumb: { width: FRAME, height: FRAME, borderRadius: 9, borderWidth: 3 },
   badge: {
     position: "absolute",
     top: -10,
