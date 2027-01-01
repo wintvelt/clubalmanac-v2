@@ -7,6 +7,7 @@ import {
   encodeLastGroup,
   groupErrorKind,
   memberSections,
+  sectionTitle,
   sortMyGroups,
   unreadBadge,
   yearOf,
@@ -186,19 +187,28 @@ function member(userId: string, role: "admin" | "member", name?: string, withUse
 const ids = (s: { members: Member[] }) => s.members.map((m) => m.membership.userId);
 
 describe("memberSections", () => {
-  it("eerst de admins, dan de leden", () => {
-    const sections = memberSections([member("u1", "member", "Anna"), member("u2", "admin", "Bert")], {
-      meId: "u1",
-      founderId: "u2",
-    });
-    expect(sections.map((s) => s.role)).toEqual(["admin", "member"]);
-    expect(ids(sections[0]!)).toEqual(["u2"]);
-    expect(ids(sections[1]!)).toEqual(["u1"]);
+  // WP60 besluit 2: de oprichter apart bovenaan, ook als hij admin is.
+  it("eerst de oprichter, dan de andere admins, dan de leden", () => {
+    const sections = memberSections(
+      [member("u1", "member", "Anna"), member("u2", "admin", "Bert"), member("u3", "admin", "Aart")],
+      { meId: "u1", founderId: "u2" },
+    );
+    expect(sections.map((s) => s.role)).toEqual(["founder", "admin", "member"]);
+    expect(sections.map(ids)).toEqual([["u2"], ["u3"], ["u1"]]);
+    expect(sections.map((s) => sectionTitle(s.role))).toEqual(["Oprichter", "Admins", "Leden"]);
+  });
+
+  it("de rol van de oprichter zelf verandert niet", () => {
+    const sections = memberSections([member("u2", "admin", "Bert")], { meId: "u1", founderId: "u2" });
+    expect(sections[0]!.members[0]!.membership.role).toBe("admin");
   });
 
   it("een lege sectie valt weg", () => {
-    const sections = memberSections([member("u1", "admin", "Anna")], { meId: "u1", founderId: "u1" });
-    expect(sections.map((s) => s.role)).toEqual(["admin"]);
+    const alone = memberSections([member("u1", "admin", "Anna")], { meId: "u1", founderId: "u1" });
+    expect(alone.map((s) => s.role)).toEqual(["founder"]);
+    // De oprichter is weg uit de groep: geen lege kop.
+    const gone = memberSections([member("u1", "admin", "Anna")], { meId: "u1", founderId: "x" });
+    expect(gone.map((s) => s.role)).toEqual(["admin"]);
   });
 
   it("binnen een sectie op naam: hoofdletters en accenten tellen niet", () => {

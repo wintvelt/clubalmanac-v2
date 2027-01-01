@@ -1,0 +1,185 @@
+import { describe, expect, it } from "vitest";
+import {
+  DEFAULT_TAP,
+  keepsWork,
+  OPEN_TAP_CONFIRMATION,
+  pushTargetPath,
+  TAP_KEEP_MS,
+  tapDecision,
+  tapFrom,
+  tapFromStore,
+  tapToStore,
+  type Tap,
+} from "../src/lib/pushTap";
+
+// WP60 §A6, invarianten 6 en 7: van een tik op een melding naar een scherm.
+
+const NOW = Date.UTC(2027, 0, 5, 19, 0);
+
+describe("pushTargetPath", () => {
+  it.each([
+    [{ kind: "film", groupId: "g1", id: "f1" }, "/groep/g1/film/f1"],
+    [{ kind: "album", groupId: "g1", id: "a1" }, "/groep/g1/album/a1"],
+    [{ kind: "event", groupId: "g1", id: "s1" }, "/groep/g1/geld/s1"],
+    [{ kind: "group", groupId: "g1", id: null }, "/groep/g1"],
+  ])("%o", (data, path) => {
+    expect(pushTargetPath(data)).toBe(path);
+  });
+
+  it("extra velden tellen niet, ook geen link (A1.9)", () => {
+    expect(
+      pushTargetPath({ kind: "film", groupId: "g1", id: "f1", url: "https://kwaad.example", path: "/x", _richContent: { image: "x" } }),
+    ).toBe("/groep/g1/film/f1");
+  });
+
+  it.each<[string, unknown]>([
+    ["niets", undefined],
+    ["null", null],
+    ["tekst", '{"kind":"group","groupId":"g1","id":null}'],
+    ["een lijst", ["film", "g1", "f1"]],
+    ["een onbekend soort", { kind: "person", groupId: "g1", id: "p1" }],
+    ["een soort uit Object", { kind: "constructor", groupId: "g1", id: "p1" }],
+    ["geen groep", { kind: "film", id: "f1" }],
+    ["geen id bij een film", { kind: "film", groupId: "g1", id: null }],
+    ["een leeg id", { kind: "album", groupId: "g1", id: "" }],
+    ["een pad als id", { kind: "album", groupId: "g1", id: "../../instellingen" }],
+    ["een pad als groep", { kind: "group", groupId: "g1/album/a1", id: null }],
+    ["een query als id", { kind: "film", groupId: "g1", id: "f1?x=1" }],
+    ["een regeleinde achter het id", { kind: "film", groupId: "g1", id: "f1\n" }],
+    ["een te lang id", { kind: "film", groupId: "g1", id: "a".repeat(65) }],
+    ["een getal als id", { kind: "film", groupId: "g1", id: 7 }],
+  ])("geen pad: %s", (_name, data) => {
+    expect(pushTargetPath(data)).toBeNull();
+  });
+});
+
+type Response = Parameters<typeof tapFrom>[0];
+const response = (change: { action?: string; identifier?: string; date?: number; data?: unknown } = {}): Response => ({
+  actionIdentifier: change.action ?? DEFAULT_TAP,
+  notification: {
+    date: change.date ?? NOW - 60_000,
+    request: {
+      identifier: change.identifier ?? "bericht1",
+      content: { data: "data" in change ? change.data : { kind: "film", groupId: "g1", id: "f1" } },
+    },
+  },
+});
+
+describe("tapFrom", () => {
+  it("dezelfde tik langs twee wegen heeft dezelfde sleutel", () => {
+    const first = tapFrom(response(), NOW)!;
+    const again = tapFrom(response(), NOW + 5_000)!;
+    expect(first).toMatchObject({ path: "/groep/g1/film/f1", at: NOW });
+    expect(again.key).toBe(first.key);
+  });
+
+  it("een ander bericht, of hetzelfde op een andere tijd, is een andere tik", () => {
+    const key = tapFrom(response(), NOW)!.key;
+    expect(tapFrom(response({ identifier: "bericht2" }), NOW)!.key).not.toBe(key);
+    expect(tapFrom(response({ date: NOW - 1_000 }), NOW)!.key).not.toBe(key);
+  });
+
+  it("geen tik: wegvegen, of data zonder pad", () => {
+    expect(tapFrom(response({ action: "expo.modules.notifications.actions.DISMISSED" }), NOW)).toBeNull();
+    expect(tapFrom(response({ data: undefined }), NOW)).toBeNull();
+    expect(tapFrom(response({ data: { kind: "film", groupId: "g1", id: "../x" } }), NOW)).toBeNull();
+  });
+});
+
+describe("tapDecision", () => {
+  const tap: Tap = { key: "k1", path: "/groep/g1/film/f1", at: NOW };
+  const base = { tap, gate: "ready" as const, pathname: "/", now: NOW + 1_000, handledKey: null };
+
+  it("klaar: openen", () => {
+    expect(tapDecision(base)).toEqual({ do: "open", path: tap.path });
+    expect(tapDecision({ ...base, pathname: "/groep/g1/album/a1", handledKey: "k0" })).toEqual({ do: "open", path: tap.path });
+  });
+
+  it.each(["loading", "signedOut", "reconnecting", "noUserRow", "convexAuthFailed", "startupFailed"] as const)(
+    "%s: wachten",
+    (gate) => {
+      expect(tapDecision({ ...base, gate, pathname: gate === "signedOut" ? "/inloggen" : "/" })).toEqual({ do: "wait" });
+    },
+  );
+
+  it("hooguit een uur, ook tijdens het wachten", () => {
+    expect(TAP_KEEP_MS).toBe(3_600_000);
+    expect(tapDecision({ ...base, now: NOW + TAP_KEEP_MS - 1 }).do).toBe("open");
+    expect(tapDecision({ ...base, now: NOW + TAP_KEEP_MS + 1 })).toEqual({ do: "drop" });
+    expect(tapDecision({ ...base, gate: "signedOut", now: NOW + TAP_KEEP_MS + 1 })).toEqual({ do: "drop" });
+  });
+
+  it("een tik die al open is geweest, of je bent er al: niets", () => {
+    expect(tapDecision({ ...base, handledKey: "k1" })).toEqual({ do: "drop" });
+    expect(tapDecision({ ...base, pathname: tap.path })).toEqual({ do: "drop" });
+    expect(tapDecision({ ...base, pathname: `${tap.path}/` })).toEqual({ do: "drop" });
+  });
+
+  it("bezig met iets: eerst vragen", () => {
+    expect(tapDecision({ ...base, pathname: "/toevoegen" })).toEqual({ do: "ask", path: tap.path });
+    expect(OPEN_TAP_CONFIRMATION).toEqual({
+      title: "Bericht openen?",
+      message: "Je bent hier nog bezig. Wat je niet hebt bewaard of verstuurd, gaat verloren.",
+      button: "Openen",
+      destructive: false,
+    });
+  });
+});
+
+describe("keepsWork", () => {
+  it.each([
+    "/toevoegen",
+    "/nieuwe-groep",
+    "/groep/g1/nieuw-album",
+    "/groep/g1/nieuwe-uitnodiging",
+    "/groep/g1/nieuwe-declaratie",
+    "/groep/g1/nieuw-filmproject",
+    "/groep/g1/bewerken",
+    "/groep/g1/album/a1/bewerken",
+    "/groep/g1/album/a1/draaien/p1",
+    "/groep/g1/album/a1/locatie/p1",
+    "/mijn-fotos/draaien/p1",
+    "/mijn-fotos/locatie/p1",
+    "/groep/g1/bericht",
+    "/groep/g1/bericht/doel",
+    "/groep/g1/bericht/doel/films",
+    "/profiel/verwijderen",
+    "/instellingen/ideeen",
+    "/instellingen/problemen",
+  ])("%s: ja", (path) => {
+    expect(keepsWork(path)).toBe(true);
+  });
+
+  it.each([
+    "/",
+    "/groep/g1",
+    "/groep/g1/berichten",
+    "/groep/g1/album/a1",
+    "/groep/g1/album/a1/foto/p1",
+    "/groep/g1/film/f1",
+    "/groep/g1/geld/s1",
+    "/mijn-fotos",
+    "/profiel",
+    "/instellingen",
+    "/instellingen/privacy",
+    // Een id dat op een pad lijkt, telt niet.
+    "/groep/bewerken",
+    "/groep/g1/album/bericht",
+  ])("%s: nee", (path) => {
+    expect(keepsWork(path)).toBe(false);
+  });
+});
+
+describe("bewaren over een herstart", () => {
+  it("heen en terug", () => {
+    const tap: Tap = { key: "k1", path: "/groep/g1/geld/s1", at: NOW };
+    expect(tapFromStore(tapToStore(tap))).toEqual(tap);
+  });
+
+  it.each([null, "", "kapot", "null", "[]", "{}", '{"key":"k1","path":7,"at":1}', '{"key":"k1","path":"/groep/g1"}'])(
+    "onleesbaar: %s",
+    (raw) => {
+      expect(tapFromStore(raw)).toBeNull();
+    },
+  );
+});
