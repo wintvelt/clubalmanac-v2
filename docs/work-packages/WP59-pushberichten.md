@@ -16,7 +16,13 @@ De oprichter van een groep stuurt een kort bericht naar de telefoons van de lede
 
 **Het doel van de tik**
 5. Het doel bestaat en hoort bij dezelfde groep, anders wordt het bericht geweigerd. De server maakt het doel uit een soort en een id. Hij neemt nooit een vrije link of een pad van de app aan.
-6. De melding bevat alleen titel, tekst en doel: geen namen, adressen, bedragen of ondertekende links die de server zelf toevoegt.
+6. De melding bevat alleen titel, tekst, doel en (als de oprichter dat aanzet) één foto. De server voegt zelf geen namen, adressen of bedragen toe.
+
+**De foto (voorstel, wacht op Wouter)**
+- De foto is de omslag van het gekozen doel: van de film, de trailer of het album. Geen losse foto uploaden. Een evenement of de groep zonder omslag: geen foto.
+- De telefoon haalt de foto op zonder in te loggen. De link geeft daarom alleen dat ene beeld, in klein formaat, en verloopt. A kiest hoe lang, en legt vast wat er gebeurt als de foto intussen uit het album is.
+- Lukt de foto niet, dan komt het bericht gewoon zonder foto aan.
+- iOS heeft er een extra onderdeel in de app voor nodig (Notification Service Extension); dat hoort bij WP60.
 
 **Versturen**
 7. Hooguit één keer: twee keer tikken, een herhaalde aanroep of een herstart geeft één bericht. Is onduidelijk of Expo een bericht heeft aangenomen, dan stuurt de server het niet opnieuw. Liever een gemiste melding dan een dubbele.
@@ -48,7 +54,7 @@ De oprichter van een groep stuurt een kort bericht naar de telefoons van de lede
   - Een groep die tijdens het versturen wordt verwijderd of van oprichter wisselt.
 - **Bewust niet:**
   - automatische meldingen (nieuwe foto's, een nieuw album);
-  - een bericht aan één lid of aan alle groepen tegelijk; later versturen; een plaatje in de melding;
+  - een bericht aan één lid of aan alle groepen tegelijk; later versturen; een eigen foto uploaden; een ondertitel, teller op het app-icoon of knoppen in de melding;
   - een postvak in de app voor leden, leesbevestiging, intrekken;
   - een agenda of een scherm voor een evenement dat nog moet komen (zo'n bericht opent de groep);
   - de webapp.
