@@ -1,6 +1,6 @@
 # WP59: Pushberichten van de oprichter (backend)
 
-> Draft van regie, 2027-01-01. Wens Wouter 2027-01-01. Alleen backend; de schermen en de app-kant komen in WP60, na de merge van dit WP. A vult onderaan aan.
+> Draft van regie, 2027-01-01. Wens Wouter 2027-01-01. Alleen backend; de schermen en de app-kant komen in WP60, na de merge van dit WP. Akkoord Wouter 2027-01-01, met de omslagfoto. A vult onderaan aan.
 
 ## Productdoel
 
@@ -18,9 +18,9 @@ De oprichter van een groep stuurt een kort bericht naar de telefoons van de lede
 5. Het doel bestaat en hoort bij dezelfde groep, anders wordt het bericht geweigerd. De server maakt het doel uit een soort en een id. Hij neemt nooit een vrije link of een pad van de app aan.
 6. De melding bevat alleen titel, tekst, doel en (als de oprichter dat aanzet) één foto. De server voegt zelf geen namen, adressen of bedragen toe.
 
-**De foto (voorstel, wacht op Wouter)**
+**De foto (besluit Wouter 2027-01-01)**
 - De foto is de omslag van het gekozen doel: van de film, de trailer of het album. Geen losse foto uploaden. Een evenement of de groep zonder omslag: geen foto.
-- De telefoon haalt de foto op zonder in te loggen. De link geeft daarom alleen dat ene beeld, in klein formaat, en verloopt. A kiest hoe lang, en legt vast wat er gebeurt als de foto intussen uit het album is.
+- De telefoon haalt de foto op zonder in te loggen, en Expo, Apple en Google zien de link. De link geeft daarom alleen dat ene beeld, in klein formaat, en verloopt. A kiest hoe lang, en legt vast wat er gebeurt als de foto intussen uit het album is.
 - Lukt de foto niet, dan komt het bericht gewoon zonder foto aan.
 - iOS heeft er een extra onderdeel in de app voor nodig (Notification Service Extension); dat hoort bij WP60.
 
@@ -41,7 +41,7 @@ De oprichter van een groep stuurt een kort bericht naar de telefoons van de lede
 
 - **In scope:**
   - een telefoon aanmelden en afmelden;
-  - een proef en een bericht sturen, met titel en tekst verplicht en begrensd in lengte;
+  - een proef en een bericht sturen, met titel en tekst verplicht en begrensd in lengte, en de omslag van het doel aan of uit;
   - het aantal bereikbare leden, en de lijst van eerdere berichten met hun uitkomst;
   - de keuzelijst van doelen: wat de bestaande reads (`films.list`, `albums.listByGroup`, `settlements.listByGroup`) al geven, hergebruiken;
   - de uitkomst ophalen bij Expo (ontvangstbewijzen, na ongeveer 15 minuten, weg na 24 uur).
@@ -83,7 +83,7 @@ De oprichter van een groep stuurt een kort bericht naar de telefoons van de lede
 ## Acceptance
 
 - Tests voor elke invariant, met Expo nagebootst: aangenomen, geweigerd, gedeeltelijk mislukt, time-out, 429, 5xx en een telefoon die niet meer bestaat.
-- Audit, daarna een red-team op invariant 2, 4, 5, 7 en 15. Wouter leest de zwaarste bevindingen letterlijk.
+- Audit, daarna een red-team op invariant 2, 4, 5, 7 en 15 en op de fotolink. Wouter leest de zwaarste bevindingen letterlijk.
 - Gate op dev, samen met WP60: een echt bericht op een iPhone en een Android-telefoon, met de app dicht, op de achtergrond en open. Eén telefoon met de app verwijderd: de uitkomst klopt en de telefoon verdwijnt.
 
 ---
