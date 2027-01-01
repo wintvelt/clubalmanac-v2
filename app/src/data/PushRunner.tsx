@@ -14,7 +14,8 @@ import { useDialogOpen } from "./screenBusy";
 import { useAppState } from "./useAppState";
 
 // WP60 §A4: ook zonder login. Meldt af wat nog openstaat: bij elke start en
-// zodra er weer internet is. En vertelt wie er is ingelogd.
+// zodra er weer internet is. En vertelt wie er is ingelogd, en bewaart bij
+// terugkomst in beeld welke tikken klaar zijn als dat eerder niet lukte.
 export function PushFlusher() {
   const register = useMutation(api.push.register);
   const unregister = useMutation(api.push.unregister);
@@ -29,6 +30,10 @@ export function PushFlusher() {
   useEffect(() => {
     if (PUSH_AVAILABLE && online) void pushDevice.flush();
   }, [online]);
+  const active = useAppState() === "active";
+  useEffect(() => {
+    if (PUSH_AVAILABLE && active) void pushTaps.loaded();
+  }, [active]);
   return null;
 }
 

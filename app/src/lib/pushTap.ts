@@ -13,6 +13,8 @@ export type Tap = { key: string; path: string; at: number; userId: string };
 export const DEFAULT_TAP = "expo.modules.notifications.actions.DEFAULT";
 /** Zo lang mag een tik wachten, bv. op een code uit de mail. */
 export const TAP_KEEP_MS = 3_600_000;
+/** De klok van een telefoon wordt soms een stukje teruggezet; zo ver mag een tik vooruitlopen. */
+export const TAP_CLOCK_MARGIN_MS = 300_000;
 
 export const OPEN_TAP_CONFIRMATION: Confirmation = {
   title: "Bericht openen?",
@@ -70,7 +72,7 @@ export function tapDecision(i: {
 }): { do: "wait" | "drop" } | { do: "open" | "ask"; path: string } {
   const { tap } = i;
   const age = i.now - tap.at;
-  if (age < 0 || age > TAP_KEEP_MS) return { do: "drop" };
+  if (age < -TAP_CLOCK_MARGIN_MS || age > TAP_KEEP_MS) return { do: "drop" };
   if (i.gate !== "ready") return { do: "wait" };
   if (tap.userId !== i.userId) return { do: "drop" };
   if (i.covered) return { do: "wait" };

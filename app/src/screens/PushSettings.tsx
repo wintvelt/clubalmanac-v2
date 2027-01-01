@@ -98,9 +98,11 @@ function OtherDevices({ busy, setBusy }: { busy: boolean; setBusy: (busy: boolea
     }
   }
 
-  const unfinished = busy || result?.kind === "partly" || result?.kind === "phonesLeft";
-  // Logde er daarna weer een telefoon in, dan klopt "uitgelogd" niet meer.
-  const notice = result && !(result.kind === "done" && hasOther) && stopResultNotice(result);
+  const kind = result?.kind;
+  const unfinished = busy || kind === "partly" || kind === "phonesLeft" || kind === "phonesFailed";
+  // Meldde zich daarna weer een telefoon aan, dan klopt "uitgelogd" of "gestopt" niet meer.
+  const outdated = hasOther === true && (kind === "done" || kind === "phonesStopped");
+  const notice = result && !outdated && stopResultNotice(result);
   return (
     <>
       {stopButtonShown({ ready, hasOther, unfinished }) && (

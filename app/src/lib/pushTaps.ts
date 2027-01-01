@@ -31,6 +31,7 @@ export type Taps = {
   finish(tap: Tap): Promise<void>;
   /** Uitloggen. */
   forget(): Promise<void>;
+  /** Bij de start en bij terugkomst in beeld: haalt ook in wat eerder niet te bewaren was. */
   loaded(): Promise<void>;
   current(): Tap | null;
   onChange(l: () => void): () => void;
@@ -48,6 +49,8 @@ export function createTaps(deps: {
   // Klaar, maar nog zonder plek in `done`: de opslag is nog niet gelezen.
   let pending: string[] = [];
   const unsaved = new Set<number>();
+  // Op het toestel klopt nog niet alles.
+  let owed = false;
   // De bewaarde tik telt alleen als er deze start nog geen andere kwam.
   let useStored = true;
   let outs = 0;
@@ -85,15 +88,22 @@ export function createTaps(deps: {
         .slice(-TAPS_KEPT);
       read = true;
       const stored = tapFromStore(raw ?? null);
-      if (!stored || isDone(stored.key) || stored.key === waiting?.key) return;
-      if (useStored) setWaiting(stored);
-      else remember(stored.key);
+      if (!stored || stored.key === waiting?.key) return;
+      if (useStored && !isDone(stored.key)) {
+        setWaiting(stored);
+      } else {
+        remember(stored.key);
+        owed = true;
+      }
     } catch {
       // Zie boven.
     }
   }
 
+  const allSaved = () => pending.length === 0 && unsaved.size === 0;
+
   async function save(): Promise<void> {
+    owed = true;
     if (read) {
       for (const key of pending) {
         const next = { n: (done.at(-1)?.n ?? -1) + 1, key };
@@ -111,7 +121,9 @@ export function createTaps(deps: {
       }
     }
     if (waiting) await store.setItem(PUSH_KEYS.tap, tapToStore(waiting));
-    else await store.deleteItem(PUSH_KEYS.tap);
+    // Staat "klaar" nog niet op het toestel, dan blijft de tik daar staan.
+    else if (allSaved()) await store.deleteItem(PUSH_KEYS.tap);
+    owed = !allSaved();
   }
 
   return {
@@ -151,7 +163,11 @@ export function createTaps(deps: {
         await save();
       });
     },
-    loaded: () => serial(load),
+    loaded: () =>
+      serial(async () => {
+        await load();
+        if (owed) await save();
+      }),
     current: () => waiting,
     onChange(l) {
       listeners.add(l);
@@ -174,8 +190,8 @@ export function createTapFlow(deps: {
 }): { check(i: Screen): void } {
   let screen: Screen | null = null;
   let asking = false;
-  // De tik waarvoor "Openen" is gekozen.
-  let agreed: string | null = null;
+  // De tik waarvoor "Openen" is gekozen, en het scherm waar dat was.
+  let agreed: { key: string; pathname: string } | null = null;
 
   async function ask(tap: Tap): Promise<void> {
     asking = true;
@@ -183,7 +199,7 @@ export function createTapFlow(deps: {
     asking = false;
     // Kwam er intussen een nieuwere, dan zegt dit antwoord niets over die tik.
     if (deps.taps.current()?.key === tap.key) {
-      if (yes) agreed = tap.key;
+      if (yes) agreed = screen && { key: tap.key, pathname: screen.pathname };
       else void deps.taps.finish(tap);
     }
     if (screen) check(screen);
@@ -191,11 +207,13 @@ export function createTapFlow(deps: {
 
   function check(i: Screen): void {
     screen = i;
+    // Op een ander scherm kan ander werk staan, ook als je daarna terugkomt.
+    if (agreed?.pathname !== i.pathname) agreed = null;
     const tap = deps.taps.current();
     if (!tap || asking) return;
     const decision = tapDecision({ tap, ...i, now: deps.now() });
     if (decision.do === "wait") return;
-    if (decision.do === "ask" && agreed !== tap.key) {
+    if (decision.do === "ask" && agreed?.key !== tap.key) {
       void ask(tap);
       return;
     }

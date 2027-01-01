@@ -6,7 +6,7 @@ import { TIMED_OUT, within, type FreshRegistration } from "./pushDevice";
 // Clerk verzwijgt een mislukte sessielijst (F3).
 
 export type StopResult =
-  | { kind: "done" | "nothing" | "cancelled" | "phonesLeft" }
+  | { kind: "done" | "nothing" | "cancelled" | "phonesLeft" | "phonesStopped" | "phonesFailed" }
   | { kind: "partly"; signedOut: number; left: number };
 
 export const STOP_CONFIRMATION: Confirmation = {
@@ -85,11 +85,13 @@ export async function stopOtherDevices(d: {
     }
   }
 
+  // Zonder andere sessie is er niemand uitgelogd; dat zegt de uitkomst dan ook niet.
+  const none = before.length === 0;
   try {
     await step(() => d.stopPhones(d.registrationId()));
-    return { kind: "done" };
+    return { kind: none ? "phonesStopped" : "done" };
   } catch {
-    return { kind: "phonesLeft" };
+    return { kind: none ? "phonesFailed" : "phonesLeft" };
   }
 }
 
@@ -113,6 +115,18 @@ export function stopResultNotice(r: StopResult): { kind: "success" | "error"; me
       return {
         kind: "error",
         message: "Je andere toestellen zijn uitgelogd, maar de meldingen stoppen lukte niet. Probeer het opnieuw.",
+      };
+    case "phonesStopped":
+      return {
+        kind: "success",
+        message:
+          "De meldingen op je andere telefoons zijn gestopt. Gebruik je zo'n telefoon niet meer, log daar dan zelf uit.",
+      };
+    case "phonesFailed":
+      return {
+        kind: "error",
+        message:
+          "De meldingen op je andere telefoons stoppen is niet gelukt. Controleer je verbinding en probeer het opnieuw.",
       };
     case "cancelled":
       return null;
