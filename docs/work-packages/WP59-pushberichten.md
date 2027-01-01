@@ -175,7 +175,7 @@ Altijd `accepted + failed + unknown ≤ total`; bij `done` zijn ze gelijk. Een t
 | `body` | 1 tot 200 tekens, regeleinden mogen | ongeveer vier regels; met foto en doel ruim onder 4096 bytes, ook met alleen emoji |
 | Berichten | 5 per groep per 24 uur (glijdend) | ruim voor een club, een rem op een vergissing |
 | Proeven | 20 per groep per 24 uur (glijdend), apart geteld | genoeg om een tekst bij te schaven |
-| Bewaren | 1 jaar na versturen | open vraag 2 |
+| Bewaren | 1 jaar na versturen | besluit Wouter 2 |
 
 Tekens zijn codepunten. Witruimte aan begin en eind gaat eraf, `\r\n` wordt `\n`, en elke regel volgt de tekenregel van namen (`hasForbiddenChar`), plus geldige Unicode. Elk bericht telt voor de daggrens, ook een mislukt bericht en een bericht van een vorige oprichter; een geweigerde of herhaalde aanroep niet.
 
@@ -286,7 +286,7 @@ De vijf verwijzingen naar tabellen staan in `MONITORED_FKS`. Het doel van een be
 6. **`unknown` is een eigen teller** en telt niet als aangenomen.
 7. **`[dev] ` in de titel** in plaats van een controle in de app: het systeem toont de melding voordat de app iets kan controleren.
 
-### Open vragen voor Wouter
+### Besluiten Wouter (2027-01-01)
 
-1. **Foto bij een groep of evenement?** De tekst noemt film, trailer en album; "een evenement of de groep zonder omslag: geen foto" kan ook betekenen dat ze met omslag wél een foto krijgen. *Advies*: nu niet; later toevoegen verandert niets aan wat er al staat. Zo gebouwd.
-2. **Hoe lang blijven eerdere berichten in de lijst?** *Advies*: een jaar. Zo gebouwd.
+1. **Foto alleen bij een film, trailer of album.** Niet bij een evenement of de groep, ook niet als die een omslag heeft.
+2. **Verstuurde berichten blijven een jaar** in de lijst van de oprichter.
