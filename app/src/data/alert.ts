@@ -1,5 +1,5 @@
 import { Alert, type AlertButton } from "react-native";
-import { whenInFront } from "./inFront";
+import { presentAlert } from "./presentAlert";
 import { dialogOpened } from "./screenBusy";
 
 /**
@@ -8,20 +8,25 @@ import { dialogOpened } from "./screenBusy";
  */
 export function showAlert(title: string, message: string, buttons: AlertButton[], onDismiss?: () => void): void {
   const closed = dialogOpened();
-  const counted = buttons.map((button) => ({
-    ...button,
-    onPress: () => {
-      closed();
-      button.onPress?.();
-    },
-  }));
-  whenInFront(() =>
-    Alert.alert(title, message, counted, {
-      cancelable: true,
-      onDismiss: () => {
-        closed();
-        onDismiss?.();
-      },
-    }),
-  );
+  let answered = false;
+  let stop = () => {};
+  const answer = (work?: () => void) => {
+    if (answered) return;
+    answered = true;
+    stop();
+    closed();
+    work?.();
+  };
+  let shown = 0;
+  stop = presentAlert(() => {
+    const mine = ++shown;
+    Alert.alert(
+      title,
+      message,
+      buttons.map((button) => ({ ...button, onPress: () => answer(() => button.onPress?.()) })),
+      // Een dialoog die door zichzelf is vervangen, is geen antwoord.
+      { cancelable: true, onDismiss: () => mine === shown && answer(onDismiss) },
+    );
+  });
+  if (answered) stop();
 }
