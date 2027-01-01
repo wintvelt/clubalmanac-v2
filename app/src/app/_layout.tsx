@@ -4,11 +4,14 @@ import { AuthGate } from "../AuthGate";
 import { useAuthState } from "../data/authStateContext";
 import { OriginalsRunner } from "../data/originalsRunner";
 import { PendingPickHandler } from "../data/PendingPickHandler";
+import { PUSH_AVAILABLE } from "../data/push";
+import { PushFlusher, PushSessionRunner, PushTapHandler } from "../data/PushRunner";
 import {
   CloseButton,
   useNavigationTheme,
   useStackScreenOptions,
 } from "../navigation/stackOptions";
+import { PushPopup } from "../screens/PushPopup";
 
 // Wortel van de router: providers (App.tsx), dan de auth-poort, dan één
 // stack met de tabs, de modaal en de uitgelogde tabs (Inloggen · Info). Routes
@@ -18,6 +21,7 @@ export default function RootLayout() {
   return (
     <App>
       <OriginalsRunner />
+      <PushFlusher />
       <AuthGate>
         <RootStack />
       </AuthGate>
@@ -57,6 +61,14 @@ function RootStack() {
           <Stack.Screen name="(uitgelogd)" />
         </Stack.Protected>
       </Stack>
+      {/* WP60: meldingen. Aanmelden, een tik openen en de eenmalige vraag. */}
+      {state === "ready" && PUSH_AVAILABLE && (
+        <>
+          <PushSessionRunner />
+          <PushTapHandler />
+          <PushPopup />
+        </>
+      )}
     </ThemeProvider>
   );
 }

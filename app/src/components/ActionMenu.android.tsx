@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { dialogOpened } from "../data/screenBusy";
 import { radius, size, space, useTheme } from "../theme";
 import { Text } from "./Text";
 import type { ActionMenuOptions } from "./ActionMenu";
@@ -18,9 +19,13 @@ export type { ActionMenuOptions } from "./ActionMenu";
 type Open = { options: ActionMenuOptions; onSelect: (index: number) => void };
 
 let current: Open | null = null;
+// WP60: zolang een menu open is, komt de vraag om meldingen niet.
+let closed: (() => void) | null = null;
 const listeners = new Set<() => void>();
 
 function set(next: Open | null) {
+  closed?.();
+  closed = next ? dialogOpened() : null;
   current = next;
   for (const l of listeners) l();
 }

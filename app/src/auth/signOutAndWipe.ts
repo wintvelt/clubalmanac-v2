@@ -3,6 +3,8 @@ import { clearLastAlbum } from "../data/lastAlbum";
 import { clearLastGroup } from "../data/lastGroup";
 import { forgetOriginalsOf } from "../data/originals";
 import { clearPickMark } from "../data/pendingPick";
+import { forgetTap, pushDevice } from "../data/push";
+import { forgetSendings } from "../data/pushSending";
 import { clearPickerCopies } from "../data/pickerCopies";
 import { clearOldShares } from "../data/shareFiles";
 import { wipeClerkStorage } from "./deviceClerkStorage";
@@ -28,6 +30,10 @@ export async function signOutAndWipe(
     await clearLastAlbum(deletedUserId);
     await forgetOriginalsOf(deletedUserId).catch(() => {});
   }
+  // WP60: eerst de meldingen van deze telefoon af, want daarna is er geen sessie
+  // meer. Hooguit 5 seconden en nooit een fout.
+  await pushDevice.signOut(deletedUserId ?? undefined);
+  await Promise.all([forgetTap(), forgetSendings()]);
   let failed = false;
   try {
     await signOut();

@@ -717,15 +717,14 @@ function MemberActionsHeaderContent({
  */
 export function SortFacesRow({ groupId }: { groupId: Id<"groups"> }) {
   const row = (value: string | null) => (
-    <ListSection>
-      <ListRow
-        title="Gezichten indelen"
-        icon="groups"
-        accessory={<FounderKey />}
-        value={value}
-        onPress={() => router.push(sortFacesPath(groupId))}
-      />
-    </ListSection>
+    <ListRow
+      title="Gezichten indelen"
+      icon="face"
+      hint="alleen de oprichter"
+      accessory={<FounderKey />}
+      value={value}
+      onPress={() => router.push(sortFacesPath(groupId))}
+    />
   );
   return (
     <QueryBoundary fallback={() => row(null)}>

@@ -9,7 +9,8 @@ import { createClerkStorage, type ClerkStorage, type SecureBackend } from "./cle
 
 const OPTIONS = { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK };
 
-const backend: SecureBackend = {
+// WP60: ook voor wat de app over meldingen onthoudt (data/push.ts).
+export const secureBackend: SecureBackend = {
   getItem: (key) => SecureStore.getItemAsync(key, OPTIONS),
   setItem: (key, value) => SecureStore.setItemAsync(key, value, OPTIONS),
   deleteItem: (key) => SecureStore.deleteItemAsync(key, OPTIONS),
@@ -18,7 +19,7 @@ const backend: SecureBackend = {
 let storage: ClerkStorage | null = null;
 
 export function deviceClerkStorage(publishableKey: string): ClerkStorage {
-  storage ??= createClerkStorage(backend, publishableKey);
+  storage ??= createClerkStorage(secureBackend, publishableKey);
   return storage;
 }
 

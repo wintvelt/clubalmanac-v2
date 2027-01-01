@@ -10,7 +10,8 @@ import { Icon } from "../components/Icon";
 import { LinkButton } from "../components/LinkButton";
 import { AnimatedPressable, FadeIn, PressShade, TileZoom, useArrivals, usePressMotion } from "../components/Motion";
 import { ProfileAvatar } from "../components/Photo";
-import { ListSection } from "../components/ListRow";
+import { FounderKey } from "../components/FounderButton";
+import { ListRow, ListSection } from "../components/ListRow";
 import { Notice } from "../components/Notice";
 import { QueryBoundary } from "../components/QueryBoundary";
 import { Screen } from "../components/Screen";
@@ -34,7 +35,7 @@ import { groupFaceView } from "../lib/faces";
 import { groupHasClaims, moneyChoice, moneyTabs, shownMoneyTab, type MoneyTabKey } from "../lib/claims";
 import { groupHasFilms } from "../lib/films";
 import { groupHasSettlements, groupTabs, type GroupTabKey } from "../lib/settlements";
-import { albumPath, editGroupPath, newAlbumPath, personPath } from "../lib/groupRoutes";
+import { albumPath, editGroupPath, newAlbumPath, personPath, sendMessagePath } from "../lib/groupRoutes";
 import {
   albumsByYear,
   displayYear,
@@ -399,7 +400,19 @@ function MembersTab({
 
   return (
     <View style={styles.years}>
-      {faces.sortFaces && <SortFacesRow groupId={groupId} />}
+      {/* WP60: de oprichter stuurt hier een bericht aan de leden. */}
+      {iAmFounder && (
+        <ListSection>
+          <ListRow
+            title="Bericht sturen"
+            icon="bell"
+            hint="alleen de oprichter"
+            accessory={<FounderKey />}
+            onPress={() => router.push(sendMessagePath(groupId))}
+          />
+          {faces.sortFaces && <SortFacesRow groupId={groupId} />}
+        </ListSection>
+      )}
       <Text variant="meta" color="muted">
         {members.length === 1 ? "1 lid" : `${members.length} leden`}
       </Text>
@@ -417,7 +430,7 @@ function MembersTab({
           <ListSection>
             {section.members.map((m) => {
               const name = memberName(m);
-              const meta = [m.isFounder && "Oprichter", m.isMe && "Jij", `Lid sinds ${yearOf(m.membership.joinedAt)}`]
+              const meta = [m.isMe && "Jij", `Lid sinds ${yearOf(m.membership.joinedAt)}`]
                 .filter(Boolean)
                 .join(" · ");
               const actions = viewer
@@ -434,6 +447,7 @@ function MembersTab({
                   <MemberRow
                     name={name}
                     meta={meta}
+                    founder={m.isFounder}
                     user={m.user}
                     hint={faces.memberPhotos ? "Opent de foto's met dit lid" : undefined}
                     onPress={onPress}
@@ -460,18 +474,20 @@ type MemberUser = FunctionReturnType<typeof api.groups.listMembers>[number]["use
 function MemberRow({
   name,
   meta,
+  founder,
   user,
   hint = "Opent de acties voor dit lid",
   onPress,
 }: {
   name: string | null;
   meta: string;
+  founder: boolean;
   user: MemberUser;
   hint?: string;
   onPress?: () => void;
 }) {
   const { colors } = useTheme();
-  const label = `${name ?? "Naam onbekend"}, ${meta}`;
+  const label = `${name ?? "Naam onbekend"}, ${founder ? "Oprichter, " : ""}${meta}`;
   const body = (
     <>
       <ProfileAvatar
@@ -488,6 +504,7 @@ function MemberRow({
           {meta}
         </Text>
       </View>
+      {founder && <FounderKey />}
       {onPress && <Icon name="chevron" size={20} color={colors.muted} />}
     </>
   );

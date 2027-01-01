@@ -33,6 +33,11 @@ export default function Layout() {
       <Stack.Screen name="groep/[groupId]/bewerken" options={{ title: "Bewerk groep" }} />
       {/* WP50: gezichtsherkenning. De titel van "Foto's met …" zet het scherm zelf. */}
       <Stack.Screen name="groep/[groupId]/gezichten" options={{ title: "Gezichten indelen" }} />
+      {/* WP60: berichten sturen, alleen de oprichter. "Alle …" zet zijn titel zelf. */}
+      <Stack.Screen name="groep/[groupId]/bericht/index" options={{ title: "Bericht sturen" }} />
+      <Stack.Screen name="groep/[groupId]/bericht/doel/index" options={{ title: "Tik opent" }} />
+      <Stack.Screen name="groep/[groupId]/bericht/doel/[lijst]" options={{ title: "Tik opent" }} />
+      <Stack.Screen name="groep/[groupId]/berichten" options={{ title: "Eerdere berichten" }} />
       <Stack.Screen name="groep/[groupId]/persoon/[userId]/index" options={{ title: "Foto's" }} />
       <Stack.Screen name="groep/[groupId]/persoon/[userId]/foto/[photoId]" options={photoDetailRouteOptions} />
       <Stack.Screen name="groep/[groupId]/album/[albumId]/bewerken" options={{ title: "Bewerk album" }} />

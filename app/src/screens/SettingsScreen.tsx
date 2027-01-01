@@ -4,8 +4,10 @@ import { ListRow, ListSection } from "../components/ListRow";
 import { Screen } from "../components/Screen";
 import { originalUploaderAvailable } from "../../modules/clubalmanac-video";
 import { DEV_TOOLS } from "../data/devTools";
+import { PUSH_AVAILABLE } from "../data/push";
 import { READ_ONLY } from "../data/readOnly";
 import { InfoList } from "./InfoList";
+import { PushSettings } from "./PushSettings";
 
 // Gegroepeerde lijst (design.md §9). WP15b A-punt 5: de Info-regels, precies
 // als uitgelogd, en Uitloggen. De instellingen van de oude app vervallen of
@@ -14,6 +16,8 @@ import { InfoList } from "./InfoList";
 export function SettingsScreen() {
   return (
     <Screen underHeader>
+      {/* WP60: in een build zonder Firebase en op het web niet. */}
+      {PUSH_AVAILABLE && <PushSettings />}
       <InfoList signedIn />
       {/* WP35 W5: ideeën en problemen melden zijn acties; op het web weg. */}
       {!READ_ONLY && (
