@@ -1,0 +1,17 @@
+<!-- WP60: geen rechten. Zonder auto-init vraagt Firebase pas een token als het
+     lid meldingen aanzet, en niet opnieuw na uitzetten of uitloggen. De service
+     gaat voor die van expo-notifications (prioriteit -1). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <meta-data
+      android:name="firebase_messaging_auto_init_enabled"
+      android:value="false" />
+    <service
+      android:name=".ClubalmanacMessagingService"
+      android:exported="false">
+      <intent-filter>
+        <action android:name="com.google.firebase.MESSAGING_EVENT" />
+      </intent-filter>
+    </service>
+  </application>
+</manifest>

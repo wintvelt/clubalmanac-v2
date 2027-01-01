@@ -4,6 +4,8 @@
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "types": ["node"],
+    // WP60: app.config.ts laadt zijn eigen plugin (plugins/*.ts) met de extensie erbij.
+    "allowImportingTsExtensions": true,
     // tsc -b schrijft ook voor dit noEmit-project een buildinfo; houd alle
     // typecheck-output in .tsbuild/.
     "tsBuildInfoFile": ".tsbuild/app.tsbuildinfo"

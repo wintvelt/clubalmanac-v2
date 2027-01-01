@@ -3,7 +3,7 @@
     "name": "Clubalmanac",
     "slug": "clubalmanac-app",
     "owner": "wintvelt",
-    "version": "2.0.5",
+    "version": "2.0.6",
     "scheme": "clubalmanac",
     "orientation": "default",
     "userInterfaceStyle": "automatic",
@@ -72,11 +72,31 @@
           "microphonePermission": false
         }
       ],
-      "expo-video"
+      "expo-video",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/icon/android-notification.png",
+          "color": "#0369A1",
+          "defaultChannel": "berichten"
+        }
+      ]
     ],
     "extra": {
       "eas": {
-        "projectId": "bd5c6c93-059d-409f-bca5-f658ec5722d5"
+        "projectId": "bd5c6c93-059d-409f-bca5-f658ec5722d5",
+        "build": {
+          "experimental": {
+            "ios": {
+              "appExtensions": [
+                {
+                  "targetName": "ClubalmanacMeldingen",
+                  "bundleIdentifier": "com.wintvelt.clubalmanac-app.meldingen"
+                }
+              ]
+            }
+          }
+        }
       }
     }
   }
