@@ -281,7 +281,7 @@ Een bericht zegt niet wie het stuurde (F4). De vier verwijzingen naar tabellen s
 
 - Aanmelden bij elke start en na elke login; het aanmeld-id bewaren. Aanmelden als er al een afmelding klaarstaat: eerst die afmelding, dan aanmelden.
 - Uitloggen: `unregister` vóór `signOut`; lukt dat niet, dan bewaren en later opnieuw. Ook `unregisterForNotificationsAsync` (werkt op het toestel zelf) en de meldingen in het berichtencentrum wissen. Een sessie die vanzelf afliep: niets afmelden.
-- *Andere telefoons stoppen*: de knop alleen tonen als `hasOtherPhones` waar is, met het bewaarde aanmeld-id of `null`. Beëindig eerst de andere sessies van deze gebruiker in Clerk en roep dan `stopOtherPhones` aan, anders meldt een telefoon die nog is ingelogd zich bij de volgende start weer aan. Besluit Wouter 2027-01-01: de andere toestellen worden zo ook uitgelogd, ook een iPad of de webapp. De knop zegt dat vooraf.
+- *Andere telefoons stoppen*: de knop alleen tonen als `hasOtherPhones` waar is, met het bewaarde aanmeld-id of `null`. Beëindig eerst de andere sessies van deze gebruiker in Clerk en roep dan `stopOtherPhones` aan, anders meldt een telefoon die nog is ingelogd zich bij de volgende start weer aan. Besluit Wouter 2027-01-01: de andere toestellen worden zo ook uitgelogd, ook een iPad of de webapp. De knop zegt dat vooraf. Meld deze telefoon vlak ervoor opnieuw aan en gebruik dat verse aanmeld-id; lukt dat niet, stop dan niets. Met een oud id stopt de knop ook deze telefoon.
 - `DAILY_LIMIT` kan ook de grens van de afzender over al zijn groepen zijn: de tekst noemt geen groep.
 - `done` met `total` 0: niemand was nog te bereiken. Niet tonen als gelukt.
 - `requestId`: een nieuw id zodra het bevestigscherm opengaat, hetzelfde id bij elke tik daarop en bij een herhaling.
@@ -324,3 +324,10 @@ Uit de audit en de red-team; verwerkt in de tekst hierboven.
 - **F8** Runbook (B): §A10.
 
 **Aanvaard:** wie drie berichten laat mislukken, verbruikt de mails van die dag. Een echt probleem staat dan alleen in het log en bij de oprichter van dat bericht.
+
+## Hercontrole (2027-01-01)
+
+Red-team op de fixes: alles opgelost, drie nieuwe lage bevindingen. Eén is een regel voor WP60 (§A11, vers aanmeld-id). Aanvaard:
+
+- Komt een bericht bij niemand aan en is één telefoon geweigerd, dan staat er `NOT_CONFIGURED`, ook als de sleutel werkt. Een proef wijst dat uit.
+- Een mail die Mailjet niet aannam, telt mee voor de 3 per dag.
