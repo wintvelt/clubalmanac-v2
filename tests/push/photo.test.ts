@@ -5,7 +5,7 @@
 // pixels linksboven, zodat te zien is of de stand in de pixels zit.
 
 import sharp from "sharp";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { api, internal } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { bytesOf, gpsAnywhere, isJpeg } from "../_helpers/jpeg";
@@ -20,6 +20,7 @@ import {
   Net,
   newT,
   P,
+  passTime,
   pushApi,
   register,
   rowsOf,
@@ -407,5 +408,50 @@ describe("geen wees in storage (§A7)", () => {
     await send(t, w, filmTarget(w));
     await runSending(t, net);
     expect(net.sentTo).toEqual([P.max]);
+  });
+});
+
+describe("een foto-stap die stopt of te laat is (fix-cyclus 1, F7)", () => {
+  it("de foto-stap komt nooit klaar: na een minuut gaat het bericht, één keer, zonder foto", async () => {
+    const { t, w, net } = await world();
+    net.s3Reply = "crash";
+    const before = await storageCount(t);
+    const id = await send(t, w, filmTarget(w));
+    await passTime(50_000);
+    expect(net.s3).toHaveLength(1);
+    expect(net.sends).toEqual([]);
+    await passTime(20_000);
+    expect(net.sentTo).toEqual([P.lea]);
+    expect(net.sends[0]).not.toHaveProperty("richContent");
+    await passTime(5 * MINUTE);
+    expect(net.sends).toHaveLength(1);
+    expect((await getMessage(t, id)).photo).toBe(false);
+    expect(await storageCount(t)).toBe(before);
+  });
+
+  it("de kopie komt pas klaar als het bericht al weg is: geen wees in storage, geen tweede bericht, geen foto", async () => {
+    const { t, w, net } = await world();
+    const before = await storageCount(t);
+    // De server hapert: S3 antwoordt na twee minuten, en de eigen tijdslimiet
+    // van 30 seconden loopt niet af. De kopie wordt dus gewoon gemaakt.
+    const realTimer = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number, ...rest: unknown[]) =>
+      ms === 30_000 ? 0 : realTimer(fn, ms, ...rest)) as typeof setTimeout);
+    net.beforeS3 = async () => await passTime(2 * MINUTE);
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    let stored = 0;
+    vi.spyOn(crypto.subtle, "digest").mockImplementation(async (algorithm, data) => {
+      // convex-test maakt een hash van elk bestand dat het opslaat.
+      if (isJpeg(ArrayBuffer.isView(data) ? new Uint8Array(data.buffer) : new Uint8Array(data))) stored++;
+      return await digest(algorithm, data);
+    });
+    const id = await send(t, w, filmTarget(w));
+    await runFor(t, 10 * MINUTE, net);
+    expect(stored, "er is geen kopie opgeslagen, dus deze test zegt niets").toBe(1);
+    expect(net.sentTo).toEqual([P.lea]);
+    expect(net.sends[0]).not.toHaveProperty("richContent");
+    expect((await getMessage(t, id)).photo).toBe(false);
+    expect(await storageCount(t)).toBe(before);
+    expect(await t.query(internal.migration.integrityReport, {})).toEqual([]);
   });
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
+import { seedMember } from "../_helpers/membership";
 import {
   as,
   codeOf,
@@ -21,6 +22,7 @@ import {
   seedWorld,
   send,
   sendArgs,
+  sweep,
   testArgs,
   TITLE,
   BODY,
@@ -305,6 +307,100 @@ describe("het aantal per dag (invariant 12)", () => {
     await seedPhones(t);
     for (let i = 0; i < 8; i++) await expectCode(send(t, w, { title: "" }), "TITLE_REQUIRED");
     for (let i = 0; i < 5; i++) await send(t, w);
+  });
+});
+
+describe("het aantal per afzender, over al zijn groepen (fix-cyclus 1, F3)", () => {
+  /** Een nieuwe groep van olga met lea als lid, langs de gewone weg gemaakt. */
+  async function ownGroup(t: T, w: World, name: string): Promise<Id<"groups">> {
+    const groupId = await as.olga(t).mutation(api.groups.create, { name });
+    await seedMember(t, { groupId, userId: w.users.lea });
+    return groupId;
+  }
+  const sendIn = (t: T, w: World, groupId: Id<"groups">) => as.olga(t).mutation(pushApi.send, sendArgs(w, { groupId }));
+  const testIn = (t: T, w: World, groupId: Id<"groups">) => as.olga(t).mutation(pushApi.sendTest, testArgs(w, { groupId }));
+
+  async function opened() {
+    const t = newT();
+    const w = await seedWorld(t);
+    await seedPhones(t);
+    return { t, w, net: new Net(), a: await ownGroup(t, w, "Een"), b: await ownGroup(t, w, "Twee") };
+  }
+
+  it("10 berichten in 24 uur, glijdend; in de derde groep is het op, ook na de opruimronde", async () => {
+    const { t, w, net, a, b } = await opened();
+    await sendIn(t, w, a);
+    await runFor(t, HOUR, net);
+    for (let i = 0; i < 4; i++) await sendIn(t, w, a);
+    for (let i = 0; i < 5; i++) await sendIn(t, w, b);
+    await expectCode(send(t, w), "DAILY_LIMIT");
+    await runFor(t, 23 * HOUR - MINUTE, net);
+    await sweep(t);
+    await expectCode(send(t, w), "DAILY_LIMIT");
+    await runFor(t, 2 * MINUTE, net);
+    await send(t, w); // het eerste telt niet meer
+    await expectCode(send(t, w), "DAILY_LIMIT");
+    expect(await as.olga(t).query(pushApi.list, { groupId: w.groups.club })).toHaveLength(1);
+  });
+
+  it("een groep steeds weggooien en opnieuw maken helpt niet, voor berichten en voor proeven", async () => {
+    const { t, w } = await opened();
+    for (let i = 0; i < 10; i++) {
+      const g = await ownGroup(t, w, `Wegwerp ${i}`);
+      await sendIn(t, w, g);
+      await testIn(t, w, g);
+      await testIn(t, w, g);
+      await as.olga(t).mutation(api.groups.remove, { groupId: g });
+    }
+    const last = await ownGroup(t, w, "Nog een");
+    await expectCode(sendIn(t, w, last), "DAILY_LIMIT");
+    await expectCode(testIn(t, w, last), "DAILY_LIMIT");
+  });
+
+  it("overdragen en vertrekken helpt niet; de opvolger begint met zijn eigen telling", async () => {
+    const { t, w, a, b } = await opened();
+    for (const g of [a, b]) {
+      for (let i = 0; i < 5; i++) await sendIn(t, w, g);
+      await as.olga(t).mutation(api.groups.transferFounder, { groupId: g, userId: w.users.lea });
+      await as.olga(t).mutation(api.groups.removeMember, { groupId: g, userId: w.users.olga });
+    }
+    await expectCode(send(t, w), "DAILY_LIMIT");
+    // De groep club heeft nog niets verstuurd, en adam ook niet.
+    await as.olga(t).mutation(api.groups.transferFounder, { groupId: w.groups.club, userId: w.users.adam });
+    await as.adam(t).mutation(pushApi.send, sendArgs(w));
+  });
+
+  it("20 proeven over al zijn groepen; ze kosten geen bericht, en andersom", async () => {
+    const { t, w, a, b } = await opened();
+    for (let i = 0; i < 10; i++) {
+      await testIn(t, w, a);
+      await testIn(t, w, b);
+    }
+    await expectCode(as.olga(t).mutation(pushApi.sendTest, testArgs(w)), "DAILY_LIMIT");
+    for (let i = 0; i < 5; i++) await sendIn(t, w, a);
+    for (let i = 0; i < 5; i++) await sendIn(t, w, b);
+    await expectCode(send(t, w), "DAILY_LIMIT");
+  });
+
+  it("tegelijk uit drie groepen: precies 10 gaan door", async () => {
+    const { t, w, a, b } = await opened();
+    const all = await Promise.allSettled([a, b, w.groups.club].flatMap((g) => Array.from({ length: 5 }, () => sendIn(t, w, g))));
+    expect(all.filter((r) => r.status === "fulfilled")).toHaveLength(10);
+  });
+
+  it("een bericht dat mislukt of waarvan iedereen afvalt telt; een geweigerde of herhaalde aanroep niet", async () => {
+    const { t, w, net, a, b } = await opened();
+    const again = sendArgs(w, { groupId: a });
+    await as.olga(t).mutation(pushApi.send, again);
+    await as.olga(t).mutation(api.groups.removeMember, { groupId: a, userId: w.users.lea });
+    await runFor(t, MINUTE, net);
+    for (let i = 0; i < 12; i++) await as.olga(t).mutation(pushApi.send, again);
+    for (let i = 0; i < 12; i++) await expectCode(send(t, w, { title: "" }), "TITLE_REQUIRED");
+    delete process.env.EXPO_ACCESS_TOKEN;
+    for (let i = 0; i < 5; i++) await sendIn(t, w, b);
+    await runFor(t, MINUTE, net);
+    for (let i = 0; i < 4; i++) await send(t, w);
+    await expectCode(send(t, w), "DAILY_LIMIT");
   });
 });
 

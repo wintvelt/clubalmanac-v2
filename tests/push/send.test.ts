@@ -309,3 +309,94 @@ describe("een proef (invariant 10)", () => {
     expect(strip(test.sends[0]!)).toEqual(strip(real.sends[0]!));
   });
 });
+
+describe("opnieuw inloggen terwijl een bericht loopt (fix-cyclus 1, F5)", () => {
+  it("zelfde telefoon en account, nieuwe sessie, vóór het verzoek: het bericht komt één keer aan", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    await register(t, "max", P.max);
+    const net = new Net();
+    const id = await send(t, w);
+    await register(t, "max", P.max, "sess_max_2");
+    await runToEnd(t, net);
+    expect(net.sentTo).toEqual([P.max]);
+    expect(counts(await getMessage(t, id))).toEqual({ total: 1, accepted: 1, failed: 0, unknown: 0 });
+  });
+
+  it("ook met de andere schrijfwijze van hetzelfde token", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    await register(t, "max", P.max);
+    const net = new Net();
+    await send(t, w);
+    const other = P.max.replace("ExponentPushToken", "ExpoPushToken");
+    await register(t, "max", other);
+    await runToEnd(t, net);
+    expect(net.sentTo).toEqual([other]);
+  });
+
+  it("een afmelding van de vorige login, die daarna pas binnenkomt, houdt het niet tegen", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    const old = await register(t, "max", P.max);
+    const net = new Net();
+    await send(t, w);
+    await register(t, "max", P.max, "sess_max_2");
+    await t.mutation(pushApi.unregister, { registrationId: old });
+    await runToEnd(t, net);
+    expect(net.sentTo).toEqual([P.max]);
+  });
+
+  for (const moment of ["tijdens het verzoek", "tijdens de wachttijd"] as const) {
+    it(`${moment} dat 429 gaf: de herhaling gaat naar de nieuwe aanmelding, één keer aangenomen`, async () => {
+      const t = newT();
+      const w = await seedWorld(t);
+      await register(t, "max", P.max);
+      const net = new Net();
+      net.on(P.max, { http: 429 }, "ok");
+      if (moment === "tijdens het verzoek") {
+        net.beforeSend = async () => {
+          net.beforeSend = null;
+          await register(t, "max", P.max, "sess_max_2");
+        };
+      }
+      const id = await send(t, w);
+      await runFor(t, 1, net);
+      if (moment === "tijdens de wachttijd") await register(t, "max", P.max, "sess_max_2");
+      await runToEnd(t, net);
+      expect(net.sends).toHaveLength(2);
+      expect(counts(await getMessage(t, id))).toEqual({ total: 1, accepted: 1, failed: 0, unknown: 0 });
+    });
+  }
+
+  it("na het verzoek: niet nog een keer, en een bewijs 'bestaat niet meer' raakt de nieuwe aanmelding niet", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    await register(t, "max", P.max);
+    const net = new Net();
+    net.receipt(P.max, { error: "DeviceNotRegistered" });
+    const id = await send(t, w);
+    await runSending(t, net);
+    await register(t, "max", P.max, "sess_max_2");
+    await runToEnd(t, net);
+    expect(net.sends).toHaveLength(1);
+    expect(counts(await getMessage(t, id))).toEqual({ total: 1, accepted: 0, failed: 1, unknown: 0 });
+    expect(await rowsOf(t, "pushDevices")).toHaveLength(1);
+  });
+
+  it("een ander account ertussen, of eerst afgemeld: hij valt af, ook als hij daarna terugkomt", async () => {
+    for (const between of ["ander account", "afgemeld"]) {
+      const t = newT();
+      const w = await seedWorld(t);
+      const reg = await seedPhones(t);
+      const net = new Net();
+      const id = await send(t, w);
+      if (between === "afgemeld") await t.mutation(pushApi.unregister, { registrationId: reg.max });
+      else await register(t, "carol", P.max);
+      await register(t, "max", P.max, "sess_max_2");
+      await runToEnd(t, net);
+      expect(net.sentTo, between).toEqual([P.adam, P.lea, P.lea2].sort());
+      expect((await getMessage(t, id)).total, between).toBe(3);
+    }
+  });
+});

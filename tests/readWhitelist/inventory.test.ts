@@ -100,8 +100,10 @@ const EXPECTED_PUBLIC_QUERIES = [
   // WP41 §A6, §A7: de afrekeningen van een groep (tijdlijn) en één
   // afrekening; leden, anders NOT_MEMBER (tests/settlements/reads.test.ts).
   // WP59 §A2, §A8: bereik, lijst en één bericht; alleen de oprichter, anders
-  // NOT_MEMBER of NOT_ALLOWED (tests/push/access.test.ts).
+  // NOT_MEMBER of NOT_ALLOWED (tests/push/access.test.ts). hasOtherPhones gaat
+  // alleen over de eigen aanmeldingen (tests/push/devices.test.ts).
   "push:get",
+  "push:hasOtherPhones",
   "push:list",
   "push:reach",
   "settlements:get",

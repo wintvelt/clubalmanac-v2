@@ -6,6 +6,7 @@ import {
   DAY,
   HOUR,
   expectCode,
+  getMessage,
   MINUTE,
   Net,
   newT,
@@ -16,6 +17,7 @@ import {
   rowsOf,
   runFor,
   runSending,
+  runToEnd,
   seedPhones,
   seedWorld,
   send,
@@ -278,5 +280,100 @@ describe("lang niet gebruikt", () => {
     await runFor(t, 170 * DAY);
     await sweep(t);
     expect(await reached(t, w)).toEqual([P.lea]);
+  });
+});
+
+describe("andere telefoons stoppen (fix-cyclus 1, F1)", () => {
+  const has = (t: T, who: "lea" | "max" | "nora", registrationId: string | null) =>
+    as[who](t).query(pushApi.hasOtherPhones, { registrationId });
+  const stop = (t: T, who: "lea" | "max" | "nora", registrationId: string | null) =>
+    as[who](t).mutation(pushApi.stopOtherPhones, { registrationId });
+
+  it("alleen deze telefoon blijft; die van anderen ook", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    const reg = await seedPhones(t);
+    await register(t, "lea", phone("leadrie"), "sess_lea_3");
+    expect(await has(t, "lea", reg.lea)).toBe(true);
+    expect(await stop(t, "lea", reg.lea)).toBeNull();
+    expect(await has(t, "lea", reg.lea)).toBe(false);
+    expect(await reached(t, w)).toEqual([P.adam, P.lea, P.max].sort());
+  });
+
+  it("meldingen staan hier uit (null): al zijn telefoons stoppen", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    const reg = await seedPhones(t);
+    await as.lea(t).mutation(pushApi.unregister, { registrationId: reg.lea });
+    expect(await has(t, "lea", null)).toBe(true);
+    expect(await stop(t, "lea", null)).toBeNull();
+    expect(await has(t, "lea", null)).toBe(false);
+    expect(await reached(t, w)).toEqual([P.adam, P.max].sort());
+  });
+
+  it("alleen deze telefoon, of geen enkele: er is niets te stoppen, en stoppen doet niets", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    const reg = await seedPhones(t);
+    expect(await has(t, "max", reg.max)).toBe(false);
+    expect(await has(t, "nora", null)).toBe(false);
+    expect(await stop(t, "max", reg.max)).toBeNull();
+    expect(await stop(t, "nora", null)).toBeNull();
+    expect(await reached(t, w)).toEqual([P.adam, P.lea, P.lea2, P.max].sort());
+  });
+
+  it("het id van een ander, een onbekend of een kapot id telt als null, zonder verschil in antwoord", async () => {
+    const outcomes = [];
+    for (const pick of ["max", "weg", "kapot", "groep", null] as const) {
+      const t = newT();
+      const w = await seedWorld(t);
+      const reg = await seedPhones(t);
+      const gone = await register(t, "nora", phone("nora"));
+      await t.mutation(pushApi.unregister, { registrationId: gone });
+      const id = pick === "max" ? reg.max : pick === "weg" ? gone : pick === "kapot" ? "a".repeat(5000) : pick === "groep" ? w.groups.club : null;
+      outcomes.push([
+        // nora heeft niets: ook dan verraadt een id van max niets.
+        await has(t, "nora", id),
+        await has(t, "lea", id),
+        await stop(t, "lea", id),
+        await has(t, "lea", id),
+        await reached(t, w),
+      ]);
+    }
+    for (const o of outcomes) expect(o).toEqual([false, true, null, false, [P.adam, P.max].sort()]);
+  });
+
+  it("een telefoon waarvan de sessie vanzelf afliep is te stoppen; een van meer dan 180 dagen telt niet meer", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    await register(t, "lea", P.lea2, "sess_lea_2");
+    await runFor(t, 30 * DAY);
+    const here = await register(t, "lea", P.lea);
+    expect(await has(t, "lea", here)).toBe(true);
+    await runFor(t, 151 * DAY);
+    await register(t, "lea", P.lea);
+    expect(await has(t, "lea", here)).toBe(false);
+    expect(await reached(t, w)).toEqual([P.lea]);
+  });
+
+  it("een bericht dat nog wacht gaat niet meer naar de gestopte telefoon", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    const reg = await seedPhones(t);
+    const net = new Net();
+    const id = await send(t, w);
+    await stop(t, "lea", reg.lea);
+    await runToEnd(t, net);
+    expect(net.sentTo).toEqual([P.adam, P.lea, P.max].sort());
+    expect(await getMessage(t, id)).toMatchObject({ total: 3, accepted: 3, failed: 0 });
+  });
+
+  it("zonder login: een fout op allebei, niets verandert", async () => {
+    const t = newT();
+    await seedWorld(t);
+    const reg = await seedPhones(t);
+    await expect(t.query(pushApi.hasOtherPhones, { registrationId: reg.lea })).rejects.toThrow(/ingelogd/i);
+    await expect(t.mutation(pushApi.stopOtherPhones, { registrationId: null })).rejects.toThrow(/ingelogd/i);
+    expect(await rowsOf(t, "pushDevices")).toHaveLength(5);
   });
 });

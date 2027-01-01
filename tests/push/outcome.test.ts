@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { api } from "../../convex/_generated/api";
+import { withUser } from "../_helpers/auth";
 import {
   as,
   BODY,
@@ -21,6 +23,7 @@ import {
   seedPhones,
   seedWorld,
   send,
+  sendArgs,
   sweep,
   testArgs,
   TITLE,
@@ -431,4 +434,189 @@ describe("het vangnet: niets blijft hangen en niets gaat dubbel (§A6, PB1)", ()
     expect(await getMessage(t, id)).toMatchObject({ status: "done", accepted: 4 });
     expect(net.sends).toHaveLength(4);
   });
+});
+
+describe("sleutelprobleem alleen als het er een is (fix-cyclus 1, F2)", () => {
+  const refused: SendBehaviour = { http: 401, code: "UNAUTHORIZED" };
+
+  it("één weigering tussen geslaagde telefoons: één mislukt, nooit een problem, geen mail", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    await seedPhones(t);
+    const net = new Net();
+    net.on(P.lea, refused);
+    const id = await send(t, w);
+    await runSending(t, net);
+    expect(await getMessage(t, id)).toMatchObject({ status: "checking", failed: 1, problem: null });
+    await runToEnd(t, net);
+    expect(await getMessage(t, id)).toMatchObject({ status: "done", total: 4, accepted: 3, failed: 1, problem: null });
+    expect(net.mails).toEqual([]);
+  });
+
+  it("één weigering en de rest daarna niet aangenomen: toch NOT_CONFIGURED, met één mail", async () => {
+    const { net, message } = await full((n) => {
+      n.on(P.lea, refused);
+      for (const p of [P.adam, P.lea2, P.max]) n.receipt(p, { error: "MessageRateExceeded" });
+    });
+    expect(message).toMatchObject({ status: "done", failed: 4, problem: "NOT_CONFIGURED" });
+    expect(net.mails).toHaveLength(1);
+  });
+
+  for (const how of ["geweigerd", "weg"] as const) {
+    const breakKey = (net: Net) => {
+      if (how === "weg") delete process.env.EXPO_ACCESS_TOKEN;
+      else net.receiptsHttp = Array<number>(50).fill(401);
+    };
+    const fixKey = (net: Net) => {
+      process.env.EXPO_ACCESS_TOKEN = "expo-nieuw-niet-echt";
+      net.receiptsHttp = [];
+    };
+
+    it(`de sleutel is ${how} bij de ontvangstbewijzen: binnen een half uur te zien, en na herstel weer weg`, async () => {
+      const t = newT();
+      const w = await seedWorld(t);
+      await seedPhones(t);
+      const net = new Net();
+      const id = await send(t, w);
+      await runSending(t, net);
+      breakKey(net);
+      await runFor(t, 29 * MINUTE, net);
+      expect(await getMessage(t, id)).toMatchObject({ status: "checking", problem: "NOT_CONFIGURED", failed: 0, unknown: 0 });
+      expect((await as.olga(t).query(pushApi.list, { groupId: w.groups.club }))[0]!.problem).toBe("NOT_CONFIGURED");
+      fixKey(net);
+      await runToEnd(t, net);
+      expect(await getMessage(t, id)).toMatchObject({ status: "done", accepted: 4, unknown: 0, problem: null });
+      expect(net.mails).toEqual([]);
+      expect(net.sends).toHaveLength(4);
+    });
+
+    it(`de sleutel blijft ${how}: na een dag onbekend, NOT_CONFIGURED, één mail`, async () => {
+      const t = newT();
+      const w = await seedWorld(t);
+      await seedPhones(t);
+      const net = new Net();
+      const id = await send(t, w);
+      await runSending(t, net);
+      breakKey(net);
+      await runToEnd(t, net);
+      expect(await getMessage(t, id)).toMatchObject({ status: "done", unknown: 4, problem: "NOT_CONFIGURED" });
+      expect(net.mails).toHaveLength(1);
+      expect(net.sends).toHaveLength(4);
+    });
+
+    it(`er is al een telefoon aangenomen en dan is de sleutel ${how}: geen problem, geen mail`, async () => {
+      const t = newT();
+      const w = await seedWorld(t);
+      await seedPhones(t);
+      const net = new Net();
+      net.receipt(P.lea, "missing");
+      const id = await send(t, w);
+      await runFor(t, 25 * MINUTE, net);
+      expect(await getMessage(t, id)).toMatchObject({ accepted: 3 });
+      breakKey(net);
+      await runFor(t, 2 * HOUR, net);
+      expect(await getMessage(t, id)).toMatchObject({ status: "checking", problem: null });
+      await runToEnd(t, net);
+      expect(await getMessage(t, id)).toMatchObject({ status: "done", accepted: 3, unknown: 1, problem: null });
+      expect(net.mails).toEqual([]);
+    });
+  }
+});
+
+describe("de mails (fix-cyclus 1, F3)", () => {
+  it("elke telefoon viel af (total 0): done zonder problem en zonder mail", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    const reg = await seedPhones(t);
+    const net = new Net();
+    const id = await send(t, w);
+    for (const r of [reg.adam, reg.lea, reg.lea2, reg.max]) await t.mutation(pushApi.unregister, { registrationId: r });
+    await runToEnd(t, net);
+    expect(await getMessage(t, id)).toMatchObject({ status: "done", total: 0, failed: 0, unknown: 0, problem: null });
+    expect(net.sends).toEqual([]);
+    expect(net.mails).toEqual([]);
+  });
+
+  it("hooguit 3 in 24 uur; de rest staat in het log; een andere groep en een verwijderde groep veranderen dat niet", async () => {
+    const logged: string[] = [];
+    for (const level of ["log", "info", "warn", "error"] as const) {
+      vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void logged.push(args.map(String).join(" ")));
+    }
+    const t = newT();
+    const w = await seedWorld(t);
+    await seedPhones(t);
+    delete process.env.EXPO_ACCESS_TOKEN;
+    const net = new Net();
+    const ids: MessageId[] = [];
+    for (let i = 0; i < 5; i++) ids.push(await send(t, w)); // tegelijk klaar
+    await runFor(t, HOUR, net);
+    expect(net.mails).toHaveLength(3);
+    for (const id of ids) {
+      expect(logged.join("\n") + JSON.stringify(net.mails), `bericht ${id} staat nergens`).toContain(id);
+    }
+    const inLog = ids.filter((id) => !JSON.stringify(net.mails).includes(id));
+    expect(inLog).toHaveLength(2);
+    for (const id of inLog) expect(logged.join("\n")).toContain(id);
+    expect(logged.join("\n")).not.toContain(TITLE);
+
+    await as.olga(t).mutation(api.groups.remove, { groupId: w.groups.club });
+    await sweep(t);
+    await as.piet(t).mutation(pushApi.send, sendArgs(w, { groupId: w.groups.other }));
+    await runFor(t, HOUR, net);
+    expect(net.mails).toHaveLength(3);
+
+    await runFor(t, 23 * HOUR, net); // de eerste drie tellen niet meer
+    await sweep(t);
+    await as.piet(t).mutation(pushApi.send, sendArgs(w, { groupId: w.groups.other }));
+    await runFor(t, HOUR, net);
+    expect(net.mails).toHaveLength(4);
+  });
+});
+
+describe("het vangnet met veel open berichten (fix-cyclus 1, F6)", () => {
+  it("berichten die nog gewoon wachten houden een later bericht dat hangt niet tegen, en alles komt klaar", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    await register(t, "lea", P.lea);
+    const net = new Net();
+    net.receipt(P.lea, "missing");
+    const now = Date.now();
+    // 42 groepen met 5 berichten: meer dan één ronde, en ruim boven de grens van één transactie per stuk.
+    const groups = await t.run(async (ctx) => {
+      const out = [];
+      for (let i = 0; i < 42; i++) {
+        const founder = await ctx.db.insert("users", {
+          subject: `user_o${i}`, email: `o${i}@x.com`, name: `Oprichter ${i}`, photoCount: 0, photoLimit: 100, createdAt: now,
+        });
+        const groupId = await ctx.db.insert("groups", { name: `Groep ${i}`, createdBy: founder, createdAt: now });
+        await ctx.db.insert("memberships", { userId: founder, groupId, role: "admin", joinedAt: now });
+        await ctx.db.insert("memberships", { userId: w.users.lea, groupId, role: "member", joinedAt: now });
+        out.push({ groupId, founder: `user_o${i}` });
+      }
+      return out;
+    });
+    for (const g of groups) {
+      for (let i = 0; i < 5; i++) await withUser(t, g.founder).mutation(pushApi.send, sendArgs(w, { groupId: g.groupId }));
+    }
+    await runSending(t, net);
+    expect(net.sends).toHaveLength(210);
+    const late = await send(t, w);
+    await loseScheduled(t); // ook de rondes voor de ontvangstbewijzen
+    await runFor(t, 2 * HOUR, net);
+    await sweep(t);
+    await runFor(t, MINUTE, net);
+    expect(await getMessage(t, late)).toMatchObject({ status: "done", failed: 1 });
+
+    await runFor(t, 23 * HOUR, net);
+    await sweep(t);
+    await runFor(t, MINUTE, net);
+    let open = 0;
+    for (const g of groups) {
+      const list = await withUser(t, g.founder).query(pushApi.list, { groupId: g.groupId });
+      open += list.filter((m) => m.status !== "done").length;
+    }
+    expect(open).toBe(0);
+    expect(net.sends).toHaveLength(210);
+    expect(net.mails.length).toBeLessThanOrEqual(3);
+  }, 60_000);
 });

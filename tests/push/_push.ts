@@ -113,6 +113,8 @@ export const pushApi = (
     push: {
       register: FunctionReference<"mutation", "public", { pushToken: string; sessionId: string }, string>;
       unregister: FunctionReference<"mutation", "public", { registrationId: string }, null>;
+      hasOtherPhones: FunctionReference<"query", "public", { registrationId: string | null }, boolean>;
+      stopOtherPhones: FunctionReference<"mutation", "public", { registrationId: string | null }, null>;
       reach: FunctionReference<"query", "public", { groupId: Id<"groups"> }, { members: number; reachable: number }>;
       send: FunctionReference<"mutation", "public", SendArgs, MessageId>;
       sendTest: FunctionReference<"mutation", "public", TestArgs, MessageId>;
@@ -328,7 +330,7 @@ export class Net {
   beforeSend: ((m: PushMessage) => Promise<void>) | null = null;
 
   /** De omslag in S3. */
-  s3Reply: "hang" | { status: number; bytes?: Uint8Array } = { status: 404 };
+  s3Reply: "hang" | "crash" | { status: number; bytes?: Uint8Array } = { status: 404 };
   beforeS3: (() => Promise<void>) | null = null;
 
   private tickets = new Map<string, string>();
@@ -369,6 +371,7 @@ export class Net {
         this.hanging++;
         return await untilAborted(init?.signal).finally(() => this.hanging--);
       }
+      if (this.s3Reply === "crash") return await new Promise<never>(() => {});
       const { status, bytes } = this.s3Reply;
       return new Response((bytes ?? new Uint8Array()) as BodyInit, { status });
     }
@@ -520,6 +523,16 @@ export async function runToEndAfterCrash(t: T, net: Net): Promise<void> {
     await sweep(t);
   }
   for (let i = 0; i < 20; i++) await tick();
+}
+
+/** Laat `ms` voorbijgaan zonder te wachten op een functie die nooit meer verder komt. */
+export async function passTime(ms: number): Promise<void> {
+  const step = 5000;
+  for (let left = ms; left > 0; left -= step) {
+    for (let i = 0; i < 10; i++) await tick();
+    vi.advanceTimersByTime(Math.min(step, left));
+  }
+  for (let i = 0; i < 50; i++) await tick();
 }
 
 /** De server valt uit: alles wat gepland staat, loopt nooit meer. */

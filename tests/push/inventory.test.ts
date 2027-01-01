@@ -45,11 +45,13 @@ const argsOf = (name: string) =>
 
 const EXPECTED: Record<string, { kind: string; args: string[] }> = {
   "push:get": { kind: "query", args: ["messageId"] },
+  "push:hasOtherPhones": { kind: "query", args: ["registrationId"] },
   "push:list": { kind: "query", args: ["groupId"] },
   "push:reach": { kind: "query", args: ["groupId"] },
   "push:register": { kind: "mutation", args: ["pushToken", "sessionId"] },
   "push:send": { kind: "mutation", args: ["body", "groupId", "requestId", "target", "title", "withPhoto"] },
   "push:sendTest": { kind: "mutation", args: ["body", "groupId", "target", "title", "withPhoto"] },
+  "push:stopOtherPhones": { kind: "mutation", args: ["registrationId"] },
   "push:unregister": { kind: "mutation", args: ["registrationId"] },
 };
 
@@ -65,6 +67,12 @@ describe("de publieke functies (§A2)", () => {
       ),
     ).toEqual(EXPECTED);
     for (const [name] of mine) for (const [arg, f] of Object.entries(argsOf(name))) expect(f.optional, `${name}.${arg}`).toBe(false);
+  });
+
+  it("hasOtherPhones zegt alleen ja of nee, stopOtherPhones niets (F1)", () => {
+    const returns = (name: string) => JSON.parse(publicFunctions().get(name)?.exportReturns?.() ?? "null") as unknown;
+    expect(returns("push:hasOtherPhones")).toEqual({ type: "boolean" });
+    expect(returns("push:stopOtherPhones")).toEqual({ type: "null" });
   });
 
   it("elke functie declareert wat hij teruggeeft, zonder any of record", () => {
@@ -121,7 +129,6 @@ describe("route, cron en schema", () => {
       "pushDevices → users",
       "pushMessages → _storage",
       "pushMessages → groups",
-      "pushMessages → users",
     ]);
   });
 });

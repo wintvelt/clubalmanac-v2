@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { api, internal } from "../../convex/_generated/api";
+import type { TableNames } from "../../convex/_generated/dataModel";
 import { MONITORED_FKS } from "../../convex/monitoring";
+import schema from "../../convex/schema";
 import { deleteAccount } from "../_helpers/deleteAccount";
 import {
   as,
@@ -92,7 +94,6 @@ describe("U21: account weg", () => {
     await deleteAccount(t, as.olga(t));
     const [row] = await rowsOf(t, "pushMessages");
     expect(row!._id).toBe(messageId);
-    expect(row!.sentBy).toBeUndefined();
     expect(JSON.stringify(row)).not.toContain(w.users.olga);
     expect(await as.adam(t).query(pushApi.list, { groupId: w.groups.club })).toHaveLength(1);
     expect(await report(t)).toEqual([]);
@@ -113,6 +114,63 @@ describe("U21: account weg", () => {
     expect(await report(t)).toEqual([]);
     await runToEnd(t, net);
     expect(await getMessage(t, messageId)).toMatchObject({ status: "done", total: 4, accepted: 4 });
+  });
+});
+
+describe("F4: een bericht zegt niet wie het stuurde", () => {
+  it("vanaf de tik, en ook als de oprichter overdraagt en vertrekt zonder zijn account te verwijderen", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    await register(t, "lea", P.lea);
+    const net = new Net();
+    const messageId = await send(t, w);
+    const text = async () => JSON.stringify([await rowsOf(t, "pushMessages"), await rowsOf(t, "pushDeliveries")]);
+    expect(await text()).toContain(messageId);
+    expect(await text()).not.toContain(w.users.olga);
+    await as.olga(t).mutation(api.groups.transferFounder, { groupId: w.groups.club, userId: w.users.adam });
+    await as.olga(t).mutation(api.groups.removeMember, { groupId: w.groups.club, userId: w.users.olga });
+    await runToEnd(t, net);
+    expect(await text()).not.toContain(w.users.olga);
+    expect((await as.adam(t).query(pushApi.get, { messageId })).status).toBe("done");
+  });
+});
+
+describe("F3: de telling per afzender blijft niet hangen", () => {
+  /** De push-tabellen, ook die B zelf kiest, waar het id van deze gebruiker in staat. */
+  async function pushTraces(t: T, userId: string): Promise<string[]> {
+    const found: string[] = [];
+    for (const table of Object.keys(schema.tables) as TableNames[]) {
+      if (!/push/i.test(table)) continue;
+      const rows = await t.run(async (ctx) => await ctx.db.query(table).collect());
+      if (JSON.stringify(rows).includes(userId)) found.push(table);
+    }
+    return found;
+  }
+
+  it("zijn account verwijderen wist hem meteen", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    await seedPhones(t);
+    new Net();
+    await send(t, w);
+    await as.olga(t).mutation(pushApi.sendTest, testArgs(w));
+    await deleteAccount(t, as.olga(t));
+    expect(await pushTraces(t, w.users.olga)).toEqual([]);
+    expect(await report(t)).toEqual([]);
+  });
+
+  it("na twee dagen haalt de opruimronde hem weg, ook van een oprichter die vertrok", async () => {
+    const t = newT();
+    const w = await seedWorld(t);
+    await register(t, "lea", P.lea);
+    const net = new Net();
+    await send(t, w);
+    await as.olga(t).mutation(api.groups.transferFounder, { groupId: w.groups.club, userId: w.users.adam });
+    await as.olga(t).mutation(api.groups.removeMember, { groupId: w.groups.club, userId: w.users.olga });
+    await runFor(t, 2 * DAY, net);
+    await sweep(t);
+    await runFor(t, HOUR, net);
+    expect(await pushTraces(t, w.users.olga)).toEqual([]);
   });
 });
 
@@ -186,7 +244,6 @@ describe("MON1 en de migratie-tooling (§A9)", () => {
         "pushDeliveries.messageId",
         "pushDevices.userId",
         "pushMessages.groupId",
-        "pushMessages.sentBy?",
       ].sort(),
     );
   });
