@@ -74,3 +74,5 @@ aws s3api get-object --bucket clubalmanac-convex-backup --key convex-prod/snapsh
 ```
 
 De rol van de workflow mag alleen schrijven, niet lezen of wissen; dit doe je met je eigen AWS-login.
+
+**Zet je een back-up terug op prod (of dev)**: maak meteen daarna de tabel `pushDevices` leeg (dashboard → Data → `pushDevices` → *Clear Table*). Anders kunnen pushberichten naar een telefoon gaan waarop intussen iemand uitlogde. Elke telefoon meldt zich bij de volgende start van de app opnieuw aan ([`external-services.md`](../docs/conventions/external-services.md#expo-push-wp59)).

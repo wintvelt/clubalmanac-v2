@@ -512,7 +512,7 @@ De oprichter van een groep stuurt een bericht naar de telefoons van de leden. Co
 
 | Env-var | Waarde | Bij ontbreken of fout |
 |---|---|---|
-| `EXPO_ACCESS_TOKEN` | een access token van Expo ([expo.dev → Access tokens](https://expo.dev/settings/access-tokens)), per deployment een eigen | er gaat geen verzoek naar Expo. Het bericht is meteen klaar: alles mislukt, `NOT_CONFIGURED`, en één mail. Geen terugval en niet alsnog verstuurd |
+| `EXPO_ACCESS_TOKEN` | een access token van Expo ([expo.dev → Access tokens](https://expo.dev/settings/access-tokens)), per deployment een eigen | er gaat geen verzoek naar Expo. Het bericht is meteen klaar: alles mislukt, `NOT_CONFIGURED`, en één mail (binnen de grens hieronder). Geen terugval en niet alsnog verstuurd. Gaat de sleutel pas stuk ná het versturen: zie *Sleutel wisselen* |
 
 Ook nodig, al gezet voor andere onderdelen: `CLUBALMANAC_STAGE` (alles behalve `prod` zet `[dev] ` voor de titel), `WEBMASTER_EMAILS`, de Mailjet-vars, en `FILMS_S3_*` voor de omslag van een film (ontbreken ze, dan gaat het bericht zonder foto).
 
@@ -523,27 +523,33 @@ Ook nodig, al gezet voor andere onderdelen: `CLUBALMANAC_STAGE` (alles behalve `
 3. Zet in Clerk (dev en prod) de webhook-events `session.removed` en `session.revoked` aan (§Auth: Clerk).
 4. Firebase en de sleutels van Apple en Google: WP60.
 
-**Sleutel wisselen:** maak een nieuw token, zet het op de deployment, stuur een proef, en trek dan pas het oude in. Convex leest de env-var per verzoek. Is het oude te vroeg ingetrokken, dan eindigen berichten die nog op een ontvangstbewijs wachten na 24 uur als *onbekend*, met `NOT_CONFIGURED`.
+**Sleutel wisselen:** maak een nieuw token, zet het op de deployment, stuur een proef, en trek dan pas het oude in. Convex leest de env-var per verzoek. Is het oude te vroeg ingetrokken, dan krijgt een bericht dat nog op zijn ontvangstbewijzen wacht `NOT_CONFIGURED`, tenzij er al een telefoon is aangenomen. Zet je binnen 23 uur na het versturen een goede sleutel, dan komt de uitkomst bij de volgende ronde (tot 5 uur later) alsnog en verdwijnt de melding. Anders worden die telefoons *onbekend*.
 
 ### Wat een mail betekent
 
-Hooguit één mail per bericht, pas als het bericht klaar is; een proef geeft geen mail. Een bericht gaat nooit vanzelf opnieuw weg. Na herstel stuurt de oprichter zo nodig een nieuw bericht.
+Hooguit één mail per bericht, pas als het bericht klaar is. Geen mail bij een proef, en ook niet als elke ontvanger tijdens het versturen afviel (`total` 0: vertrokken of afgemeld). Een bericht gaat nooit vanzelf opnieuw weg. Na herstel stuurt de oprichter zo nodig een nieuw bericht.
+
+**Hooguit 3 mails per 24 uur**, over alle groepen samen. Wat in een volgende mail zou staan, staat in het log: dashboard → Logs, zoek op `[push] bericht`. Het dashboard bewaart alleen de laatste logs; kijk dus snel na de derde mail. De oprichter ziet de uitkomst altijd bij zijn bericht.
 
 | In de mail | Betekenis | Wat te doen |
 |---|---|---|
-| "de sleutel van Expo ontbreekt of wordt geweigerd", `GEEN_SLEUTEL`, `UNAUTHORIZED`, `FORBIDDEN`, `HTTP_401`, `HTTP_403` | `EXPO_ACCESS_TOKEN` ontbreekt of is ingetrokken | nieuwe sleutel zetten, dan een proef |
+| "de sleutel van Expo ontbreekt of wordt geweigerd" (met `GEEN_SLEUTEL`, `UNAUTHORIZED`, `FORBIDDEN`, `HTTP_401` of `HTTP_403`) | `EXPO_ACCESS_TOKEN` ontbreekt of is ingetrokken; geen enkele telefoon kwam erdoor | een proef sturen. Lukt die niet: nieuwe sleutel zetten, dan nog een proef |
+| zo'n code bij een paar telefoons, in een mail met een andere kop | Expo weigerde alleen die telefoons, bv. een vreemd token; de sleutel werkt | niets |
 | `InvalidCredentials`, `MismatchSenderId` | de sleutels van Apple of Google bij Expo kloppen niet; alle telefoons van die soort missen elk bericht | in Expo onder Credentials herstellen (WP60) |
 | "geen enkele telefoon aangenomen" met `DeviceNotRegistered` | de app is van die telefoons verwijderd of meldingen staan uit | niets; ze zijn afgemeld |
 | idem met `TIMEOUT`, `NETWERKFOUT`, `HTTP_5xx`, `ONLEESBAAR_ANTWOORD` of `GEEN_ONTVANGSTBEWIJS` | storing bij Expo; het bericht kan toch aangekomen zijn | [status.expo.dev](https://status.expo.dev) bekijken, en navragen vóór een nieuw bericht |
 | idem met `TOO_MANY_REQUESTS` | Expo nam het een tijd lang niet aan | later een nieuw bericht |
 | idem met `TE_LAAT` of `SERVER_GESTOPT` | Convex viel uit tijdens het versturen | Logs in het dashboard bekijken (`push:deliver`) |
-| idem zonder codes | elke ontvanger viel tijdens het versturen af (vertrokken of afgemeld) | niets |
 
 De fouttekst van Expo bevat het token van de telefoon; de code leest hem daarom niet en logt alleen de code. `ONBEKENDE_CODE`: Expo gaf een code die niet in `convex/lib/expoPush.ts` staat.
 
 ### Goed om te weten
 
-- **Opruimen:** cron `push sweep`, elk uur op minuut 50. Hij sluit berichten af die bleven hangen (binnen 26 uur) en haalt telefoons na 180 dagen, foto's na 24 uur, proeven na 2 dagen en berichten na een jaar weg.
+- **Opruimen:** cron `push sweep`, elk uur op minuut 50. Hij sluit alle berichten af die bleven hangen (binnen 26 uur) en haalt telefoons na 180 dagen, foto's en tellingen na 24 uur, proeven na 2 dagen en berichten na een jaar weg.
+- **Grenzen per 24 uur:** 5 berichten en 20 proeven per groep, en 10 berichten en 20 proeven per afzender over al zijn groepen. De tellingen per afzender en van de mails staan in `pushCounts`; een groep verwijderen zet ze niet terug.
+- **Een telefoon die uit stond** kan een bericht tot 3 dagen later krijgen (`ttl`), na 24 uur zonder foto. Een Android-telefoon die lang uit stond krijgt mogelijk niet elk bericht: Google bewaart er [hooguit vier per telefoon](https://firebase.google.com/docs/cloud-messaging/customize-messages/collapsible-message-types), en welke is niet te voorspellen. Bij ons telt zo'n bericht als aangenomen.
+- **Een kopie van een foto die achterblijft.** Valt Convex uit precies tussen het opslaan van de kopie en het vastleggen ervan, dan verwijst er niets naar. MON1 meldt hem de volgende ochtend als `_storage/<id>: orphan blob`. Het is een kleine foto zonder link. Opruimen: `prune-storage` ([runbook](../runbooks/wp12-data-migratie.md#storage-orphans)) op een deployment met precies de geïmporteerde data. Op een deployment in gebruik weigert dat commando, omdat de aantallen niet meer gelijk zijn aan de import; verwijder het bestand dan in het dashboard → Files, op het id uit de mail.
+- **Na het terugzetten van een back-up:** maak meteen de tabel `pushDevices` leeg (dashboard → Data → `pushDevices` → *Clear Table*). De oude aanmeldingen kunnen van iemand zijn die intussen uitlogde of van telefoon wisselde. Elke telefoon meldt zich bij de volgende start van de app opnieuw aan.
 - **Filmlijst opnieuw gevuld** (`films:replaceAll`): elke film krijgt een nieuw id. Een eerder bericht over een film opent daarna "is er niet", en de foto erbij stopt.
 - **Na een migratie-reset** zijn alle aanmeldingen weg; elke telefoon meldt zich bij de volgende start van de app opnieuw aan.
 
