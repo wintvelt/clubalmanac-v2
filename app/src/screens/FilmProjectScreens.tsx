@@ -696,7 +696,7 @@ function DownloadRow({
             ))}
           </View>
           <View style={styles.downloadAction}>
-            <Text variant="albumMeta" color="muted">
+            <Text variant="albumMeta" color="muted" style={styles.downloadSize}>
               {canDownload ? formatBytes(original.bytes) : `Onderweg, ${formatBytes(original.bytes)}`}
             </Text>
             {canDownload && (
@@ -902,8 +902,10 @@ const styles = StyleSheet.create({
   },
   downloadFacts: { flexGrow: 1, flexBasis: 230 },
   fact: { flexDirection: "row", gap: space.s },
-  factLabel: { width: 84 },
+  factLabel: { width: 92 },
   factValue: { flex: 1 },
+  // Vaste breedte, zodat de knoppen onder elkaar staan.
+  downloadSize: { minWidth: 56 },
   downloadAction: { flexDirection: "row", alignItems: "center", gap: space.m },
   grow: { flex: 1, gap: 2 },
   pillRow: { flexDirection: "row", alignItems: "center", gap: space.s, flexWrap: "wrap" },
