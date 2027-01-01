@@ -409,3 +409,10 @@ pushStorage: SecureBackend
   - Bekende rand: stopt de app voordat de opslag weer werkt, dan opent de tik na de herstart nog één keer, binnen zijn uur en alleen bij hetzelfde account.
   - Controle B: de app roept `loaded` aan bij terugkomst in beeld.
 - **FC19. Vijf minuten marge.** Een tik vervalt pas als zijn tijd meer dan 5 minuten in de toekomst ligt. Het uur erna verandert niet.
+
+## Uitkomst van audit en red-team
+
+- **Ronde 1** (op 9101dc2): niets blokkerends. Audit twee "moet" en vijf "mag", red-team zes middel en negen laag. Alles in fix-cyclus 1, behalve de telefoon die zich na uitloggen op afstand nog even kan aanmelden (akkoord Wouter).
+- **Hercontrole** (op 2c7b17b): audit akkoord; 19 mutatie-checks, alle gevangen door de tests. FC7 (Kotlin) en de bedrading van de schermen zijn alleen gelezen. Red-team niets hoogs; één nieuw punt op de grens van laag en middel (FC16, kwam door FC6) en vier lage. Vier punten in fix-cyclus 2, de rest staat bij "Bewust niet".
+- **Fix-cyclus 2** is door regie nagelezen, zonder nieuwe ronde: vijf kleine bestanden, regels vast in tests.
+- Alleen op een toestel vast te stellen: aflevering via Apple en Google, de foto op iOS, en de dunne laag rond vensters en dialogen (`data/alert.ts`, `components/Modal.tsx`).
