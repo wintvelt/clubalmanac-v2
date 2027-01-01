@@ -494,10 +494,19 @@ export function downloadAllIds(originals: readonly ProjectOriginal[]): string[] 
     .map((o) => o.originalId);
 }
 
-/** Per rij van de downloadpagina: "weg op …", of onderweg "Onderweg · weg op …" (fix-cyclus 1, punt 2). */
-export function downloadStatusText(original: ProjectOriginal): string {
-  const gone = goneText(original.goneAt);
-  return original.status === "binnen" ? gone : `Onderweg · ${gone}`;
+/**
+ * Per rij van de downloadpagina: de feiten onder elkaar, elk met een eigen
+ * label. Zonder opnamedatum staat er wanneer het filmpje is ingestuurd; met
+ * opnamedatum niet, want dat is een jaar vóór "Weg op".
+ */
+export function downloadFacts(original: ProjectOriginal, now: number): { label: string; value: string }[] {
+  const taken = takenText(original.takenAt, now);
+  return [
+    taken
+      ? { label: "Opgenomen", value: taken }
+      : { label: "Ingestuurd", value: submittedDayText(original.submittedAt, now) },
+    { label: "Weg op", value: fullDay(dutchDayOf(original.goneAt)) },
+  ];
 }
 
 /**
@@ -529,8 +538,11 @@ export async function downloadAll(
  * na binnenkomst weg, dus zonder jaar lijkt het alsof het al weg had moeten zijn.
  */
 export function goneText(goneAt: number): string {
-  const day = dutchDayOf(goneAt);
-  return `weg op ${day.day} ${MONTHS[day.month - 1]} ${day.year}`;
+  return `weg op ${fullDay(dutchDayOf(goneAt))}`;
+}
+
+function fullDay(day: Day): string {
+  return `${day.day} ${MONTHS[day.month - 1]} ${day.year}`;
 }
 
 /**
@@ -546,7 +558,7 @@ function goneRangeText(goneAts: readonly number[]): string {
   const to = dutchDayOf(last);
   if (from.year === to.year && from.month === to.month && from.day === to.day) return `${noun} ${goneText(first)}`;
   const fromText = `${from.day} ${MONTHS[from.month - 1]}${from.year === to.year ? "" : ` ${from.year}`}`;
-  return `${noun} weg tussen ${fromText} en ${to.day} ${MONTHS[to.month - 1]} ${to.year}`;
+  return `${noun} weg tussen ${fromText} en ${fullDay(to)}`;
 }
 
 /** De kop van de downloadpagina (mockup 5). Aantal, grootte en "weg op" tellen alleen wat binnen is. */

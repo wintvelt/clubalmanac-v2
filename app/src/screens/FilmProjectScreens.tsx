@@ -30,9 +30,9 @@ import {
   closeConfirmation,
   downloadAll,
   downloadAllIds,
+  downloadFacts,
   downloadHeaderText,
   downloadRows,
-  downloadStatusText,
   dutchDayOf,
   endDayRange,
   endOfDutchDay,
@@ -46,9 +46,7 @@ import {
   projectTitle,
   removeAllConfirmation,
   standText,
-  submittedDayText,
   submittedText,
-  takenText,
   type FilmAction,
   type MineRow,
   type MineStand,
@@ -679,34 +677,38 @@ function DownloadRow({
   error: string | null;
   onDownload: () => void;
 }) {
-  const taken = takenText(original.takenAt, now);
-  const meta = [
-    taken ? `Opgenomen ${taken}` : null,
-    `Ingestuurd ${submittedDayText(original.submittedAt, now)}`,
-    formatDuration(original.durationMs),
-    formatBytes(original.bytes),
-    downloadStatusText(original),
-  ]
-    .filter(Boolean)
-    .join(" · ");
   return (
     <View style={styles.downloadRow}>
       <View style={styles.row}>
-        <OriginalPoster originalId={original.originalId} durationMs={null} side={44} />
-        <View style={styles.grow}>
-          <Text variant="albumName">{original.ownerName}</Text>
-          <Text variant="albumMeta" color="muted">
-            {meta}
-          </Text>
+        <OriginalPoster originalId={original.originalId} durationMs={original.durationMs} />
+        <View style={styles.downloadBody}>
+          <View style={styles.downloadFacts}>
+            <Text variant="albumName">{original.ownerName}</Text>
+            {downloadFacts(original, now).map((fact) => (
+              <View key={fact.label} style={styles.fact}>
+                <Text variant="albumMeta" color="muted" style={styles.factLabel}>
+                  {fact.label}
+                </Text>
+                <Text variant="albumMeta" style={styles.factValue}>
+                  {fact.value}
+                </Text>
+              </View>
+            ))}
+          </View>
+          <View style={styles.downloadAction}>
+            <Text variant="albumMeta" color="muted">
+              {canDownload ? formatBytes(original.bytes) : `Onderweg, ${formatBytes(original.bytes)}`}
+            </Text>
+            {canDownload && (
+              <FounderButton
+                button={FOUNDER_BUTTONS.download}
+                labelSuffix={original.ownerName}
+                disabled={busy}
+                onPress={onDownload}
+              />
+            )}
+          </View>
         </View>
-        {canDownload && (
-          <FounderButton
-            button={FOUNDER_BUTTONS.download}
-            labelSuffix={original.ownerName}
-            disabled={busy}
-            onPress={onDownload}
-          />
-        )}
       </View>
       {error && <Notice kind="error" message={error} />}
     </View>
@@ -888,7 +890,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.l,
     paddingVertical: space.s,
   },
-  downloadRow: { gap: space.xs, paddingBottom: space.xs },
+  downloadRow: { gap: space.xs },
+  // Past de knop niet naast de feiten (telefoon), dan staat hij eronder.
+  downloadBody: {
+    flex: 1,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    columnGap: space.m,
+    rowGap: space.s,
+  },
+  downloadFacts: { flexGrow: 1, flexBasis: 230 },
+  fact: { flexDirection: "row", gap: space.s },
+  factLabel: { width: 84 },
+  factValue: { flex: 1 },
+  downloadAction: { flexDirection: "row", alignItems: "center", gap: space.m },
   grow: { flex: 1, gap: 2 },
   pillRow: { flexDirection: "row", alignItems: "center", gap: space.s, flexWrap: "wrap" },
   pill: { alignSelf: "flex-start", paddingHorizontal: space.s, paddingVertical: 2, borderRadius: radius.pill },

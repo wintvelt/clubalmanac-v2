@@ -11,7 +11,7 @@ import {
   downloadAllIds,
   downloadHeaderText,
   downloadRows,
-  downloadStatusText,
+  downloadFacts,
   dutchDayOf,
   endDayRange,
   endOfDutchDay,
@@ -785,12 +785,23 @@ describe("de kleur van de sleutel (feedback na besluit 27, punt 1)", () => {
   });
 });
 
-describe("downloadStatusText: per rij (fix-cyclus 1, punt 2)", () => {
-  it("binnen: 'weg op …'; onderweg: 'Onderweg · weg op …'", () => {
-    const binnen = orig("a", { goneAt: endOfDutchDay({ year: 2027, month: 11, day: 30 }) });
-    const onderweg = orig("b", { status: "onderweg", goneAt: endOfDutchDay({ year: 2026, month: 12, day: 14 }) });
-    expect(downloadStatusText(binnen)).toBe("weg op 30 november 2027");
-    expect(downloadStatusText(onderweg)).toBe("Onderweg · weg op 14 december 2026");
+describe("downloadFacts: per rij de feiten met een eigen label", () => {
+  const goneAt = endOfDutchDay({ year: 2027, month: 12, day: 5 });
+
+  it("opgenomen (kloktijd van de camera) en weg op, altijd met het jaar", () => {
+    const o = orig("a", { takenAt: Date.UTC(2026, 10, 7, 4, 36), goneAt });
+    expect(downloadFacts(o, Date.UTC(2027, 0, 1, 12, 0))).toEqual([
+      { label: "Opgenomen", value: "7 nov 2026 04:36" },
+      { label: "Weg op", value: "5 december 2027" },
+    ]);
+  });
+
+  it("zonder opnamedatum: wanneer het is ingestuurd", () => {
+    const o = orig("a", { takenAt: null, submittedAt: Date.UTC(2026, 11, 5, 12, 0), goneAt });
+    expect(downloadFacts(o, Date.UTC(2027, 0, 1, 12, 0))).toEqual([
+      { label: "Ingestuurd", value: "5 dec 2026" },
+      { label: "Weg op", value: "5 december 2027" },
+    ]);
   });
 });
 

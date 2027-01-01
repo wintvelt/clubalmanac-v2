@@ -1352,7 +1352,7 @@ Aanvaard: gate 38c-4 geldt per filmpje; het tweede filmpje van een reeks komt pa
 | Punt | Gepind in | Hoe |
 |---|---|---|
 | 1 | `filmProject.test.ts` (`roundTargets`) | de doelen van de ronde: albums zoals `addTargets` met de filmpjes die meegaan, en `videoResult` zodra er een filmpje in de keuze zit, ook als het te lang is. Alleen te lange filmpjes; foto's met een te lang filmpje; een te lang naast een goed filmpje met een open project; zonder project; open projecten die nog laden |
-| 2 | `filmProject.test.ts` (`downloadStatusText`) | binnen "weg op …", onderweg "Onderweg · weg op …" |
+| 2 | `filmProject.test.ts` (`downloadFacts`) | per rij "Opgenomen" (of "Ingestuurd" zonder opnamedatum) en "Weg op", elk met een eigen label |
 | 3 | `filmProject.test.ts` (`downloadAll`) | na elkaar met een pauze ertussen; elke mislukte rij haar eigen tekst; een downloader die gooit, is een fout bij die rij (algemene tekst, geen fouttekst) en de rest gaat door |
 | 4 | `filmProjectRoutes.test.ts` (`deleteMessage` in `photoActions.ts`, bronscan `FlagScreens.tsx`) | één filmpje "Het filmpje verdwijnt…" met de zin over het origineel; een foto zoals nu; meerdere alleen met de zin als er een filmpje bij is; alleen filmpjes "De 3 filmpjes verdwijnen…". In `FlagScreens.tsx` een titel voor een filmpje, en de tekst via `deleteMessage` of letterlijk |
 | 5 | `filmProjectRoutes.test.ts` (bronscan) | in de body van `AddPhotosScreen` zelf geen `useMyGroups` of `useLiveQuery` (wel in een deel onder een `QueryBoundary`, of `useKnownMyGroups`) |
@@ -1366,7 +1366,7 @@ export type RoundTargets =
       videoResult: boolean; tooLong: number };
 export function roundTargets(input: { photos: number; videos: number; tooLong: number; album: ChosenAlbumRef | null;
   openProjects: readonly OpenFilmProject[] | undefined; originals: boolean }): RoundTargets;   // videos: die meegaan
-export function downloadStatusText(original: ProjectOriginal): string;
+export function downloadFacts(original: ProjectOriginal, now: number): { label: string; value: string }[];
 export function downloadAll(ids: readonly string[], download: (id: string) => Promise<string | null>,
   pause: () => Promise<void>): Promise<Map<string, string>>;   // download: null = gelukt, anders de tekst
 export function deleteMessage(input: { count: number; videos: number }): string;              // photoActions.ts
