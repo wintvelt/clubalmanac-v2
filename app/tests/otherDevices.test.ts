@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { stopButtonShown, stopOtherDevices, stopResultNotice } from "../src/lib/otherDevices";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { STEP_WAIT_MS, stopButtonShown, stopOtherDevices, stopResultNotice } from "../src/lib/otherDevices";
 
 // WP60 §A8, invariant 11: de andere toestellen uitloggen. Nooit deze telefoon,
 // en geen half werk zonder dat je het ziet.
@@ -12,6 +12,11 @@ function world(others: string[]) {
     open: new Set([OWN, ...others]),
     calls: [] as string[],
     fresh: { ok: true, registrationId: "reg1" } as { ok: true; registrationId: string | null } | { ok: false },
+    // Het aanmeld-id van deze telefoon op dit moment.
+    now: "reg1" as string | null,
+    // Hier blijft de stap hangen, tot `release`.
+    hang: null as string | null,
+    release: (_late: "ok" | "error") => {},
     verified: true,
     code: true as boolean,
     // Per sessie wat er misgaat: een fout, een antwoord zonder gevolg, of een
@@ -20,21 +25,30 @@ function world(others: string[]) {
     lists: [] as ("ok" | "empty" | "error")[],
     phonesFail: false,
   };
+  const wait = (step: string) =>
+    w.hang === step
+      ? new Promise<void>((resolve, reject) => {
+          w.release = (late) => (late === "ok" ? resolve() : reject(new Error("te laat")));
+        })
+      : Promise.resolve();
   const run = () =>
     stopOtherDevices({
       ownSessionId: OWN,
       async fresh() {
         w.calls.push("fresh");
+        await wait("fresh");
         return w.fresh;
       },
       async sessions() {
         w.calls.push("sessions");
+        await wait("sessions");
         const trouble = w.lists.shift();
         if (trouble === "error") throw new Error("geen verbinding");
         return trouble === "empty" ? [] : [...w.open].map((id) => ({ id }));
       },
       async revoke(id: string) {
         w.calls.push(`revoke ${id}`);
+        await wait(`revoke ${id}`);
         if (!w.verified) throw needsCode();
         const trouble = w.trouble.get(id);
         if (trouble === "gone") w.open.delete(id);
@@ -43,11 +57,14 @@ function world(others: string[]) {
       },
       async verify() {
         w.calls.push("verify");
+        await wait("verify");
         w.verified = w.code;
         return w.code;
       },
+      registrationId: () => w.now,
       async stopPhones(id: string | null) {
         w.calls.push(`stopPhones ${id}`);
+        await wait("stopPhones");
         if (w.phonesFail) throw new Error("geen verbinding");
       },
     });
@@ -81,6 +98,7 @@ describe("stopOtherDevices", () => {
   it("meldingen hier uit: null, zodat alle aanmeldingen stoppen", async () => {
     const { w, run } = world(["s1"]);
     w.fresh = { ok: true, registrationId: null };
+    w.now = null;
     expect(await run()).toEqual({ kind: "done" });
     expect(w.calls.at(-1)).toBe("stopPhones null");
   });
@@ -145,6 +163,79 @@ describe("stopOtherDevices", () => {
     const { w, run } = world(["s1"]);
     w.phonesFail = true;
     expect(await run()).toEqual({ kind: "phonesLeft" });
+  });
+});
+
+// Fix-cyclus 1, punt 9: tijdens de codestap kan de telefoon een nieuw id krijgen.
+it("leest het aanmeld-id vlak vóór de laatste stap opnieuw", async () => {
+  const { w, run } = world(["s1"]);
+  w.verified = false;
+  w.hang = "verify";
+  const result = run();
+  await vi.waitFor(() => expect(w.calls).toContain("verify"));
+  w.now = "reg2";
+  w.release("ok");
+  expect(await result).toEqual({ kind: "done" });
+  expect(made(w.calls, "stopPhones")).toEqual(["stopPhones reg2"]);
+});
+
+// Fix-cyclus 1, punt 8.
+describe("een stap die te lang duurt, is mislukt", () => {
+  afterEach(() => vi.useRealTimers());
+
+  async function late(others: string[], hang: string, then: "ok" | "error") {
+    vi.useFakeTimers();
+    const { w, run } = world(others);
+    w.hang = hang;
+    const outcome = vi.fn();
+    void run().then(outcome);
+    await vi.advanceTimersByTimeAsync(STEP_WAIT_MS - 1);
+    expect(outcome).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(STEP_WAIT_MS + 2);
+    expect(outcome).toHaveBeenCalledTimes(1);
+    const calls = [...w.calls];
+    // Het antwoord komt alsnog: er gebeurt niets meer, en de uitkomst blijft.
+    w.release(then);
+    await vi.advanceTimersByTimeAsync(STEP_WAIT_MS * 5);
+    expect(outcome).toHaveBeenCalledTimes(1);
+    expect(w.calls).toEqual(calls);
+    return { calls, result: outcome.mock.calls[0]![0] };
+  }
+
+  it("de grens is 15 seconden", () => {
+    expect(STEP_WAIT_MS).toBe(15_000);
+  });
+
+  it.each(["ok", "error"] as const)("vers aanmelden of de sessielijst (daarna %s): niets veranderd", async (then) => {
+    const fresh = await late(["s1"], "fresh", then);
+    expect(fresh).toEqual({ calls: ["fresh"], result: { kind: "nothing" } });
+    const sessions = await late(["s1"], "sessions", then);
+    expect(sessions).toEqual({ calls: ["fresh", "sessions"], result: { kind: "nothing" } });
+  });
+
+  it.each(["ok", "error"] as const)("één toestel (daarna %s): de rest gaat door, de meldingen stoppen niet", async (then) => {
+    const { calls, result } = await late(["s1", "s2"], "revoke s1", then);
+    expect(result).toEqual({ kind: "partly", signedOut: 1, left: 1 });
+    expect(calls).toContain("revoke s2");
+    expect(made(calls, "stopPhones")).toEqual([]);
+  });
+
+  it.each(["ok", "error"] as const)("de meldingen stoppen (daarna %s)", async (then) => {
+    expect((await late(["s1"], "stopPhones", then)).result).toEqual({ kind: "phonesLeft" });
+  });
+
+  it("de codestap niet: de code moet nog uit de mail komen", async () => {
+    vi.useFakeTimers();
+    const { w, run } = world(["s1"]);
+    w.verified = false;
+    w.hang = "verify";
+    const outcome = vi.fn();
+    void run().then(outcome);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(outcome).not.toHaveBeenCalled();
+    w.release("ok");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(outcome).toHaveBeenCalledWith({ kind: "done" });
   });
 });
 

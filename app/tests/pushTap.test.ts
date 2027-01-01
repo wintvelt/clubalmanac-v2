@@ -67,32 +67,32 @@ const response = (change: { action?: string; identifier?: string; date?: number;
 
 describe("tapFrom", () => {
   it("dezelfde tik langs twee wegen heeft dezelfde sleutel", () => {
-    const first = tapFrom(response(), NOW)!;
-    const again = tapFrom(response(), NOW + 5_000)!;
-    expect(first).toMatchObject({ path: "/groep/g1/film/f1", at: NOW });
+    const first = tapFrom(response(), NOW, "user_anna")!;
+    const again = tapFrom(response(), NOW + 5_000, "user_anna")!;
+    expect(first).toMatchObject({ path: "/groep/g1/film/f1", at: NOW, userId: "user_anna" });
     expect(again.key).toBe(first.key);
   });
 
   it("een ander bericht, of hetzelfde op een andere tijd, is een andere tik", () => {
-    const key = tapFrom(response(), NOW)!.key;
-    expect(tapFrom(response({ identifier: "bericht2" }), NOW)!.key).not.toBe(key);
-    expect(tapFrom(response({ date: NOW - 1_000 }), NOW)!.key).not.toBe(key);
+    const key = tapFrom(response(), NOW, "user_anna")!.key;
+    expect(tapFrom(response({ identifier: "bericht2" }), NOW, "user_anna")!.key).not.toBe(key);
+    expect(tapFrom(response({ date: NOW - 1_000 }), NOW, "user_anna")!.key).not.toBe(key);
   });
 
   it("geen tik: wegvegen, of data zonder pad", () => {
-    expect(tapFrom(response({ action: "expo.modules.notifications.actions.DISMISSED" }), NOW)).toBeNull();
-    expect(tapFrom(response({ data: undefined }), NOW)).toBeNull();
-    expect(tapFrom(response({ data: { kind: "film", groupId: "g1", id: "../x" } }), NOW)).toBeNull();
+    expect(tapFrom(response({ action: "expo.modules.notifications.actions.DISMISSED" }), NOW, "user_anna")).toBeNull();
+    expect(tapFrom(response({ data: undefined }), NOW, "user_anna")).toBeNull();
+    expect(tapFrom(response({ data: { kind: "film", groupId: "g1", id: "../x" } }), NOW, "user_anna")).toBeNull();
   });
 });
 
 describe("tapDecision", () => {
-  const tap: Tap = { key: "k1", path: "/groep/g1/film/f1", at: NOW };
-  const base = { tap, gate: "ready" as const, pathname: "/", now: NOW + 1_000, handledKey: null };
+  const tap: Tap = { key: "k1", path: "/groep/g1/film/f1", at: NOW, userId: "user_anna" };
+  const base = { tap, gate: "ready" as const, userId: "user_anna", pathname: "/", now: NOW + 1_000, covered: false };
 
   it("klaar: openen", () => {
     expect(tapDecision(base)).toEqual({ do: "open", path: tap.path });
-    expect(tapDecision({ ...base, pathname: "/groep/g1/album/a1", handledKey: "k0" })).toEqual({ do: "open", path: tap.path });
+    expect(tapDecision({ ...base, pathname: "/groep/g1/album/a1" })).toEqual({ do: "open", path: tap.path });
   });
 
   it.each(["loading", "signedOut", "reconnecting", "noUserRow", "convexAuthFailed", "startupFailed"] as const)(
@@ -109,8 +109,26 @@ describe("tapDecision", () => {
     expect(tapDecision({ ...base, gate: "signedOut", now: NOW + TAP_KEEP_MS + 1 })).toEqual({ do: "drop" });
   });
 
-  it("een tik die al open is geweest, of je bent er al: niets", () => {
-    expect(tapDecision({ ...base, handledKey: "k1" })).toEqual({ do: "drop" });
+  it("een tik uit de toekomst is niet geldig: de klok is teruggezet", () => {
+    expect(tapDecision({ ...base, now: NOW })).toEqual({ do: "open", path: tap.path });
+    expect(tapDecision({ ...base, now: NOW - 1 })).toEqual({ do: "drop" });
+    expect(tapDecision({ ...base, gate: "loading", now: NOW - 1 })).toEqual({ do: "drop" });
+  });
+
+  it("een ander account: vervalt, maar pas als duidelijk is wie er is ingelogd", () => {
+    expect(tapDecision({ ...base, userId: "user_bert" })).toEqual({ do: "drop" });
+    expect(tapDecision({ ...base, userId: null })).toEqual({ do: "drop" });
+    expect(tapDecision({ ...base, gate: "signedOut", userId: null })).toEqual({ do: "wait" });
+    expect(tapDecision({ ...base, gate: "loading", userId: null })).toEqual({ do: "wait" });
+  });
+
+  it("achter een blad of venster: wachten tot het dicht is", () => {
+    expect(tapDecision({ ...base, covered: true })).toEqual({ do: "wait" });
+    expect(tapDecision({ ...base, covered: true, pathname: "/toevoegen" })).toEqual({ do: "wait" });
+    expect(tapDecision({ ...base, covered: true, now: NOW + TAP_KEEP_MS + 1 })).toEqual({ do: "drop" });
+  });
+
+  it("je bent er al: niets", () => {
     expect(tapDecision({ ...base, pathname: tap.path })).toEqual({ do: "drop" });
     expect(tapDecision({ ...base, pathname: `${tap.path}/` })).toEqual({ do: "drop" });
   });
@@ -140,9 +158,6 @@ describe("keepsWork", () => {
     "/groep/g1/album/a1/locatie/p1",
     "/mijn-fotos/draaien/p1",
     "/mijn-fotos/locatie/p1",
-    "/groep/g1/bericht",
-    "/groep/g1/bericht/doel",
-    "/groep/g1/bericht/doel/films",
     "/profiel/verwijderen",
     "/instellingen/ideeen",
     "/instellingen/problemen",
@@ -153,6 +168,10 @@ describe("keepsWork", () => {
   it.each([
     "/",
     "/groep/g1",
+    // Het concept blijft staan, en hier tikt de oprichter op zijn eigen proef.
+    "/groep/g1/bericht",
+    "/groep/g1/bericht/doel",
+    "/groep/g1/bericht/doel/films",
     "/groep/g1/berichten",
     "/groep/g1/album/a1",
     "/groep/g1/album/a1/foto/p1",
@@ -172,11 +191,11 @@ describe("keepsWork", () => {
 
 describe("bewaren over een herstart", () => {
   it("heen en terug", () => {
-    const tap: Tap = { key: "k1", path: "/groep/g1/geld/s1", at: NOW };
+    const tap: Tap = { key: "k1", path: "/groep/g1/geld/s1", at: NOW, userId: "user_anna" };
     expect(tapFromStore(tapToStore(tap))).toEqual(tap);
   });
 
-  it.each([null, "", "kapot", "null", "[]", "{}", '{"key":"k1","path":7,"at":1}', '{"key":"k1","path":"/groep/g1"}'])(
+  it.each([null, "", "kapot", "null", "[]", "{}", '{"key":"k1","path":7,"at":1,"userId":"u"}', '{"key":"k1","path":"/groep/g1","at":1}'])(
     "onleesbaar: %s",
     (raw) => {
       expect(tapFromStore(raw)).toBeNull();

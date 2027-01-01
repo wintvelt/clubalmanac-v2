@@ -36,6 +36,7 @@ function world(options: { permission?: PushPermission; answer?: PushPermission }
     answer: options.answer ?? ("granted" as PushPermission),
     online: true,
     failWrites: false,
+    failReads: false,
     token: TOKEN,
     beforeRegister: undefined as undefined | (() => Promise<void>),
     beforeUnregister: undefined as undefined | (() => Promise<void>),
@@ -46,6 +47,7 @@ function world(options: { permission?: PushPermission; answer?: PushPermission }
     store: {
       async getItem(key: string) {
         expect(key).toMatch(VALID_KEY);
+        if (w.failReads) throw new Error("lezen mislukt");
         return data.get(key) ?? null;
       },
       async setItem(key: string, value: string) {
@@ -326,6 +328,62 @@ describe("uitzetten", () => {
   });
 });
 
+// Fix-cyclus 1, punt 2 en 3.
+describe("uitzetten dat niet te bewaren is", () => {
+  it("geldt zolang de app draait, ook na opnieuw inloggen", async () => {
+    const { w, device } = await turnedOn();
+    w.failWrites = true;
+    expect(await device.turnOff()).toBe("failed");
+    expect(device.state().on).toBe(false);
+    expect(w.registered.size).toBe(0);
+    await device.enter(ANNA);
+    await device.signOut();
+    await device.enter(ANNA_LATER);
+    expect(device.state().on).toBe(false);
+    expect(await device.fresh()).toEqual({ ok: true, registrationId: null });
+    expect(w.calledWith("register")).toEqual([]);
+  });
+
+  it("wordt alsnog bewaard zodra dat kan", async () => {
+    const { w, restart, device } = await turnedOn();
+    w.failWrites = true;
+    await device.turnOff();
+    w.failWrites = false;
+    await device.enter(ANNA);
+    const next = restart();
+    await next.enter(ANNA);
+    expect(w.calledWith("register")).toEqual([]);
+    expect(next.state().on).toBe(false);
+  });
+
+  it("geldt niet voor een ander account, en niet na opnieuw aanzetten", async () => {
+    const { w, device } = await turnedOn();
+    w.failWrites = true;
+    await device.turnOff();
+    w.failWrites = false;
+    await device.enter(BERT);
+    expect(await device.turnOn()).toBe("on");
+    await device.enter(ANNA);
+    expect(device.state().on).toBe(false);
+    expect(await device.turnOn()).toBe("on");
+    await device.enter(ANNA);
+    expect(device.state().on).toBe(true);
+  });
+});
+
+it("uitzetten na een mislukte poging: de aanmelding komt niet alsnog", async () => {
+  const { w, restart } = world();
+  const device = restart();
+  await device.enter(ANNA);
+  w.online = false;
+  expect(await device.turnOn()).toBe("failed");
+  expect(await device.turnOff()).toBe("off");
+  w.online = true;
+  await device.enter(ANNA);
+  await restart().enter(ANNA);
+  expect(w.registered.size).toBe(0);
+});
+
 describe("uitloggen (invariant 4)", () => {
   it("meldt af, zonder de keuze te vergeten", async () => {
     const { w, restart, device } = await turnedOn();
@@ -395,6 +453,47 @@ describe("uitloggen (invariant 4)", () => {
     w.failWrites = true;
     await expect(device.signOut()).resolves.toBeUndefined();
     expect(w.registered.size).toBe(0);
+  });
+
+  // Fix-cyclus 1, punt 14.
+  it("de opslag was niet te lezen: een latere start ruimt de aanmelding op", async () => {
+    const { w, restart } = await turnedOn();
+    const device = restart();
+    w.failReads = true;
+    await device.enter(ANNA);
+    await device.signOut();
+    expect(w.registered.size).toBe(1);
+    w.failReads = false;
+    const next = restart();
+    await next.flush();
+    expect(w.registered.size).toBe(0);
+    // Eenmalig: wie daarna weer inlogt, blijft aangemeld.
+    await next.enter(ANNA_LATER);
+    const again = restart();
+    await again.flush();
+    await again.enter(ANNA_LATER);
+    expect(again.state().on).toBe(true);
+    expect([...w.registered.values()]).toEqual([ANNA_LATER.sessionId]);
+    expect(w.calledWith("unregister")).toHaveLength(1);
+  });
+
+  it("idem, en schrijven lukte ook niet: dezelfde start ruimt op zodra het kan", async () => {
+    const { w, restart } = await turnedOn();
+    const device = restart();
+    w.failReads = true;
+    w.failWrites = true;
+    await device.enter(ANNA);
+    await device.signOut();
+    w.failReads = false;
+    w.failWrites = false;
+    await device.flush();
+    expect(w.registered.size).toBe(0);
+  });
+
+  it("een sessie die vanzelf afliep, ruimt niets op (invariant 5)", async () => {
+    const { w, restart } = await turnedOn();
+    await restart().flush();
+    expect(w.registered.size).toBe(1);
   });
 
   it("een aanmelding die nog liep, wordt daarna afgemeld", async () => {
