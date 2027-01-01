@@ -30,7 +30,7 @@ De oprichter van een groep stuurt een kort bericht naar de telefoons van de lede
 9. "Verstuurd" betekent aangenomen door Apple of Google, niet gelezen. De uitkomst mag niet meer beloven.
 10. Een proef gaat alleen naar de telefoons van de oprichter zelf, met dezelfde inhoud en hetzelfde doel. Hij telt niet als bericht en staat niet bij de eerdere berichten.
 11. Vooraf ziet de oprichter hoeveel leden het bericht kunnen krijgen ("12 van de 15"). Alleen het aantal: niet wie meldingen uit heeft staan.
-12. Er is een grens aan het aantal berichten en proeven per groep per dag. A kiest de getallen.
+12. Er is een grens aan het aantal berichten en proeven per groep en per afzender per dag. A kiest de getallen.
 
 **Opruimen**
 13. Een telefoon die volgens Apple of Google niet meer bestaat, wordt verwijderd.
@@ -107,6 +107,8 @@ De oprichter van een groep stuurt een kort bericht naar de telefoons van de lede
 10. **Elke gebruiker kan een groep maken en is daar oprichter.** Versturen is dus niet alleen iets van Wouter. De ontvangers zijn altijd mensen die zelf lid werden.
 11. **Op iOS blijft het token gelijk na verwijderen en opnieuw installeren.** Een ontvangstbewijs "bestaat niet meer" over een eerder bericht mag een telefoon die zich daarna opnieuw aanmeldde niet weghalen.
 12. **Op Android verschijnt een melding niet als het kanaal onbekend is.** De server stuurt daarom geen `channelId`; WP60 zet het standaardkanaal in de app.
+13. **Een grens per groep is te omzeilen**: een groep verwijderen wist haar berichten, en een nieuwe groep begint op nul. Daarom ook een grens per afzender, met een eigen telling (§A4).
+14. **Eén geweigerd token lijkt op een kapotte sleutel.** Expo kan een verzoek voor een vreemd token weigeren met `UNAUTHORIZED`. Dat is pas een sleutelprobleem als er geen enkele telefoon doorkomt (§A6).
 
 ### A2. De publieke functies (contract voor WP60)
 
@@ -116,6 +118,8 @@ In `convex/push.ts`. `MessageId` is een id van `pushMessages`.
 |---|---|---|
 | `register` (mutation) | `{ pushToken: string, sessionId: string }` | `string`: het aanmeld-id, door de app te bewaren |
 | `unregister` (mutation) | `{ registrationId: string }` | `null`, altijd |
+| `hasOtherPhones` (query) | `{ registrationId: string \| null }` | `boolean`: is er iets te stoppen |
+| `stopOtherPhones` (mutation) | `{ registrationId: string \| null }` | `null`, altijd |
 | `reach` (query) | `{ groupId }` | `{ members: number, reachable: number }` |
 | `send` (mutation) | `{ groupId, requestId: string, title, body, target: Target, withPhoto: boolean }` | `MessageId` |
 | `sendTest` (mutation) | `{ groupId, title, body, target: Target, withPhoto: boolean }` | `MessageId` |
@@ -136,9 +140,9 @@ In `convex/push.ts`. `MessageId` is een id van `pushMessages`.
 | `accepted` | aangenomen door Apple of Google, niet "gelezen" |
 | `failed` | zeker niet aangekomen |
 | `unknown` | geen duidelijk antwoord; kan aangekomen zijn |
-| `problem` | `null`, `NOT_CONFIGURED` (sleutel van Expo ontbreekt of wordt geweigerd) of `NONE_ACCEPTED` (klaar, en geen enkele telefoon aangenomen) |
+| `problem` | `null`, `NOT_CONFIGURED` (sleutelprobleem, §A6; kan al tijdens het versturen verschijnen en weer verdwijnen) of `NONE_ACCEPTED` (klaar, en geen enkele van de `total` telefoons aangenomen) |
 
-Altijd `accepted + failed + unknown ≤ total`; bij `done` zijn ze gelijk. Een telefoon die tijdens het versturen afvalt (invariant 2, 4) gaat uit `total`.
+Altijd `accepted + failed + unknown ≤ total`; bij `done` zijn ze gelijk. Een telefoon die tijdens het versturen afvalt (invariant 2, 4) gaat uit `total`. Vallen ze allemaal af, dan is het bericht `done` met `total` 0 en `problem` `null`: er is niets mislukt.
 
 **Controles**, in deze volgorde; de eerste die faalt bepaalt de fout (`ConvexError { code }`) en er verandert niets:
 1. Ingelogd, met een actief account (anders een fout, zoals elders).
@@ -147,16 +151,19 @@ Altijd `accepted + failed + unknown ≤ total`; bij `done` zijn ze gelijk. Een t
 4. `TITLE_REQUIRED`, `TITLE_TOO_LONG`, `TITLE_INVALID`, `BODY_REQUIRED`, `BODY_TOO_LONG`, `BODY_INVALID` (§A4).
 5. Het doel bestaat en hoort bij deze groep, anders `TARGET_NOT_FOUND` (één code voor elke oorzaak).
 6. Er is minstens één telefoon: bij `send` van een ander lid, bij `sendTest` van de oprichter zelf. Anders `NO_RECIPIENTS`.
-7. De daggrens: `DAILY_LIMIT`.
+7. De daggrens van de groep en die van de afzender: `DAILY_LIMIT`, één code voor beide.
 
 `reach` telt leden zonder de oprichter zelf en zonder accounts die worden verwijderd. `reachable` zijn de leden daarvan met minstens één geldige telefoon.
 
 ### A3. Telefoons aanmelden en afmelden (invariant 3, 4)
 
 - **Aanmelden** doet de app bij elke start met een ingelogde gebruiker en meldingen aan. Een `pushToken` heeft de vorm `ExponentPushToken[…]` of `ExpoPushToken[…]`, met 1 tot 100 letters, cijfers, `_` of `-` ertussen; anders `TOKEN_INVALID`. `sessionId` is het sessie-id van Clerk, 1 tot 100 tekens; anders `SESSION_INVALID`. De app geeft het mee omdat ons JWT-template het niet bevat.
-- **Zelfde telefoon, zelfde account, zelfde sessie:** hetzelfde aanmeld-id, alleen het tijdstip schuift op. **Anders** (ander account, of opnieuw ingelogd): de oude aanmelding is weg en er komt een nieuw aanmeld-id.
+- **Zelfde telefoon, zelfde account, zelfde sessie:** hetzelfde aanmeld-id, alleen het tijdstip schuift op. **Anders** (ander account, of opnieuw ingelogd): de oude aanmelding is weg en er komt een nieuw aanmeld-id. Beide schrijfwijzen van een token (`ExponentPushToken[x]` en `ExpoPushToken[x]`) zijn dezelfde telefoon.
+- **Loopt er dan een bericht:** zelfde telefoon en zelfde account, dan gaat wat nog wacht (ook na een 429) naar de nieuwe aanmelding, één keer. Ander account: die telefoon valt af, en komt er niet weer bij als de eerste gebruiker terugkomt. Na een afmelding valt hij ook af.
 - **Uitloggen zonder internet:** de app bewaart het aanmeld-id en roept `unregister` aan zodra er weer internet is. Dat werkt **zonder login**, want die is er dan niet meer. Omdat een nieuwe login een nieuw aanmeld-id geeft, kan een late afmelding nooit de aanmelding van een volgende gebruiker weghalen.
 - **Sessie ingetrokken** (telefoon kwijt, *Revoke device* in Clerk): `/clerk-webhook` haalt bij `session.removed` en `session.revoked` de aanmeldingen met dat sessie-id van die gebruiker weg. `session.ended` en elk ander type doen niets: of `ended` ook bij vanzelf aflopen komt, staat niet in de documentatie (A1.1).
+- **Andere telefoons stoppen:** een lid stopt met `stopOtherPhones` al zijn aanmeldingen, behalve die met het meegegeven aanmeld-id. Dat is het id dat de app op deze telefoon bewaart, of `null` als de meldingen hier uit staan. Het werkt ook voor een telefoon waarvan de sessie al voorbij is. Een wachtend bericht gaat er niet meer heen. Een onbekend id, een kapot id en het id van een ander account tellen als `null`, zonder verschil in antwoord; de aanmelding van dat andere account blijft. `hasOtherPhones` zegt met dezelfde regel of er iets te stoppen is: alleen ja of nee, geen aantal of toestel. Een aanmelding van meer dan 180 dagen telt niet. Beide vragen een login.
+- **Grens daarvan:** een telefoon die nog is ingelogd, meldt zich bij de volgende start van de app weer aan. Voor een verloren telefoon hoort de sessie daar dus ook te eindigen (§A11). Aanvaard: met een aangepaste app kan dat na het intrekken nog zolang het toegangsbewijs geldt; daarna nog eens stoppen helpt.
 - **Lang niet gebruikt:** een aanmelding die 180 dagen niet is ververst, krijgt niets meer en telt niet mee in `reach`. De opruimronde haalt hem weg.
 - **Hooguit 10 telefoons per account.** Bij de elfde vervalt de langst niet gebruikte.
 - **Account verwijderen:** vanaf de eerste stap (`users.deletion`) krijgt geen telefoon van hem nog iets.
@@ -164,7 +171,7 @@ Altijd `accepted + failed + unknown ≤ total`; bij `done` zijn ze gelijk. Een t
 **Een verzonnen of gestolen token**
 - Lezen kan niemand ermee: een bericht gaat naar de telefoon achter het token, niet naar wie het aanmeldde.
 - *Verzonnen*: Expo zegt "bestaat niet"; de aanmelding verdwijnt en telt als mislukt. Andere telefoons merken niets (A1.2).
-- *Gestolen* (alleen van de telefoon zelf te halen; het staat in geen antwoord of log): de dief kan het onder zijn account zetten. De eigenaar mist dan berichten tot hij de app opent, en krijgt die van de groepen van de dief. De dief kan als oprichter van een eigen groep proeven naar die telefoon sturen, hooguit 20 per dag per groep. Aanvaard: de eigenaar herstelt het door de app te openen of meldingen uit te zetten.
+- *Gestolen* (alleen van de telefoon zelf te halen; het staat in geen antwoord of log): de dief kan het onder zijn account zetten. De eigenaar mist dan berichten tot hij de app opent, en krijgt die van de groepen van de dief. De dief kan als oprichter van een eigen groep proeven naar die telefoon sturen, hooguit 20 per dag. Aanvaard: de eigenaar herstelt het door de app te openen of meldingen uit te zetten.
 - Rechtstreeks via Expo sturen kan hij niet, door *Enhanced Security*.
 
 ### A4. Tekst en grenzen
@@ -173,11 +180,14 @@ Altijd `accepted + failed + unknown ≤ total`; bij `done` zijn ze gelijk. Een t
 |---|---|---|
 | `title` | 1 tot 50 tekens, één regel | past op een vergrendeld scherm |
 | `body` | 1 tot 200 tekens, regeleinden mogen | ongeveer vier regels; met foto en doel ruim onder 4096 bytes, ook met alleen emoji |
-| Berichten | 5 per groep per 24 uur (glijdend) | ruim voor een club, een rem op een vergissing |
-| Proeven | 20 per groep per 24 uur (glijdend), apart geteld | genoeg om een tekst bij te schaven |
+| Berichten | 5 per groep en 10 per afzender, per 24 uur (glijdend) | ruim voor een club, een rem op een vergissing en op misbruik |
+| Proeven | 20 per groep en 20 per afzender, per 24 uur (glijdend), apart geteld | genoeg om een tekst bij te schaven |
+| Mails aan de webmaster | 3 per 24 uur (glijdend), over alle groepen | een storing raakt elk bericht; de eerste mails zeggen genoeg |
 | Bewaren | 1 jaar na versturen | besluit Wouter 2 |
 
 Tekens zijn codepunten. Witruimte aan begin en eind gaat eraf, `\r\n` wordt `\n`, en elke regel volgt de tekenregel van namen (`hasForbiddenChar`), plus geldige Unicode. Elk bericht telt voor de daggrens, ook een mislukt bericht en een bericht van een vorige oprichter; een geweigerde of herhaalde aanroep niet.
+
+De telling per afzender loopt over al zijn groepen. Een groep verwijderen, overdragen of verlaten, of de opruimronde, zet hem niet terug. Alleen zijn account verwijderen wist hem; wie dat doet, is ook zijn foto's en groepen kwijt. De telling van de mails hangt aan geen groep, bericht of persoon.
 
 ### A5. Wat er naar Expo gaat
 
@@ -199,6 +209,7 @@ Geen `subtitle`, `badge`, `channelId` of iets anders. Op een andere omgeving dan
 
 - **Wie:** de ontvangers staan vast op het moment van de tik. Vlak vóór het verzoek van elke telefoon, ook vóór een herhaling, controleert de server opnieuw: de groep en het bericht bestaan, de ontvanger is nog lid en zijn account is actief, en de aanmelding is nog dezelfde. Klopt er iets niet, dan valt die telefoon af zonder fout. Wie na de tik lid wordt of zich aanmeldt, krijgt het niet.
 - **Wisselt de groep van oprichter** tijdens het versturen, dan loopt het bericht door: het was toegestaan toen hij tikte. De nieuwe oprichter ziet het in de lijst, de oude niet meer.
+- **De foto-stap stopt:** na een minuut gaat het bericht zonder foto. Een kopie die daarna nog komt, gaat meteen weg; het bericht gaat niet nog eens.
 - **Vastleggen vóór versturen:** dat een telefoon aan de beurt is, staat in de database vóór het verzoek de deur uit gaat. Stopt de server daarna, dan is die telefoon "onbekend" en krijgt hij het niet nog eens. Convex start een action nooit zelf opnieuw.
 
 | Antwoord van Expo | Gevolg |
@@ -206,7 +217,7 @@ Geen `subtitle`, `badge`, `channelId` of iets anders. Op een andere omgeving dan
 | ticket `ok` met id | wacht op het ontvangstbewijs |
 | ticket `error` | `failed`; bij `DeviceNotRegistered` ook de aanmelding weg |
 | HTTP 429 | zeker niet aangenomen: opnieuw met oplopende wachttijd, hooguit 4 pogingen in totaal, binnen een uur; daarna `failed` |
-| andere 4xx | `failed`, niet opnieuw; 401, 403 of `UNAUTHORIZED`: `problem` `NOT_CONFIGURED` |
+| andere 4xx | `failed`, niet opnieuw; 401, 403 of `UNAUTHORIZED`: de sleutel is geweigerd |
 | 5xx, netwerkfout, geen antwoord na 30 seconden, onleesbaar antwoord, ticket zonder id | `unknown`, niet opnieuw |
 | ontvangstbewijs `ok` | `accepted` |
 | ontvangstbewijs `error` | `failed`; bij `DeviceNotRegistered` ook de aanmelding weg, tenzij die na het versturen is ververst (A1.11) |
@@ -214,10 +225,12 @@ Geen `subtitle`, `badge`, `channelId` of iets anders. Op een andere omgeving dan
 
 - **Ontvangstbewijzen** haalt de server na 15 minuten op, en voor wat er nog niet is later opnieuw, hooguit 10 keer tot 24 uur na het versturen. Die aanroep mag wel herhaald worden.
 - **Niet te laat:** wat een uur na de tik nog niet is verstuurd, gaat niet meer weg en is `failed`.
-- **Ontbreekt `EXPO_ACCESS_TOKEN`** (of is hij leeg): geen verzoek naar Expo, alles `failed`, `done`, `NOT_CONFIGURED`.
-- **Mail aan `WEBMASTER_EMAILS`**, hooguit één per bericht en niet bij een proef: bij `NOT_CONFIGURED`, bij `NONE_ACCEPTED`, en als een telefoon mislukte op `InvalidCredentials` of `MismatchSenderId`. Dat laatste treft alle telefoons van één soort en is onze fout, terwijl de andere soort gewoon werkt. In de mail: het id van het bericht, de tijd, de aantallen en de codes. Geen titel, tekst, naam of token.
+- **Sleutelprobleem (`NOT_CONFIGURED`)**: de sleutel ontbreekt of is geweigerd, en geen enkele telefoon is aangenomen of heeft een ticket waarvan de uitkomst nog kan komen. Eén weigering tussen geslaagde telefoons is dus één mislukte telefoon: geen `problem`, geen mail.
+- **Ontbreekt de sleutel of wordt hij geweigerd bij de ontvangstbewijzen**, dan kan de uitkomst van de tickets zolang niet komen. Is er nog niets aangenomen, dan staat `NOT_CONFIGURED` er meteen na die ronde, terwijl `status` `checking` blijft. De rondes gaan door; lukt er een, dan verdwijnt het. Herstelt de sleutel niet, dan zijn de tickets na 24 uur `unknown`.
+- **Ontbreekt `EXPO_ACCESS_TOKEN`** (of is hij leeg) bij het versturen: geen verzoek naar Expo, alles `failed`, `done`, `NOT_CONFIGURED`.
+- **Mail aan `WEBMASTER_EMAILS`**, hooguit één per bericht, als het klaar is, en niet bij een proef of bij `total` 0: bij `NOT_CONFIGURED`, bij `NONE_ACCEPTED`, en als een telefoon mislukte op `InvalidCredentials` of `MismatchSenderId`. Dat laatste treft alle telefoons van één soort en is onze fout, terwijl de andere soort gewoon werkt. In de mail: het id van het bericht, de tijd, de aantallen en de codes. Geen titel, tekst, naam of token. Boven de 3 per 24 uur (§A4) gaat er geen mail; wat erin zou staan, staat in het log.
 - **Na afloop** blijven alleen de aantallen. Zolang een bericht loopt, staat per telefoon een rij in `pushDeliveries`; bij `done` zijn die weg.
-- **Vangnet:** elk uur sluit een ronde berichten af die zijn blijven hangen (§A9). Hij verstuurt nooit iets. Zo is elk bericht binnen 26 uur `done`.
+- **Vangnet:** elk uur sluit een ronde berichten af die zijn blijven hangen (§A9). Hij verstuurt nooit iets, en werkt alle open berichten af, ook als het er meer zijn dan één ronde aankan; berichten die nog gewoon lopen houden de rest niet tegen. Zo is elk bericht binnen 26 uur `done`.
 
 ### A7. De foto
 
@@ -234,7 +247,7 @@ Geen `subtitle`, `badge`, `channelId` of iets anders. Op een andere omgeving dan
 Beschermd zijn een bericht (tekst en uitkomst) en een aanmelding.
 
 - **Bericht:** alleen de huidige oprichter van de groep, als lid. Zichtbaar in `list`, `get` en het antwoord van `send` en `sendTest`. Alleen `get` neemt een id van `pushMessages` aan.
-- **Aanmelding:** het aanmeld-id gaat alleen naar de telefoon die zich aanmeldde, als antwoord van `register`. Wie het heeft, kan die ene aanmelding stoppen en verder niets. `unregister` verraadt niet of het id bestond.
+- **Aanmelding:** het aanmeld-id gaat alleen naar de telefoon die zich aanmeldde, als antwoord van `register`. Wie het heeft, kan die ene aanmelding stoppen en verder niets. `unregister` verraadt niet of het id bestond. `hasOtherPhones` en `stopOtherPhones` gaan alleen over de aanmeldingen van wie is ingelogd.
 - **Afwijking van de draft:** afmelden vraagt geen login (§A3). Andermans telefoon afmelden vraagt zijn aanmeld-id.
 - **Doel:** `send` en `sendTest` nemen een id van `films`, `albums` of `settlements` aan, met de gate van §A2 stap 5.
 - **Het token** komt alleen binnen via `register`. Het staat in geen antwoord, log of mail, en ook niet in de argumenten van een geplande functie (Convex bewaart die 7 dagen en toont ze in het dashboard).
@@ -248,24 +261,29 @@ Namen van tabellen en verwijzingen liggen vast; de andere velden en de indexen k
 | Tabel | Verwijzingen |
 |---|---|
 | `pushDevices` | `userId` → `users` (verplicht) |
-| `pushMessages` (ook proeven) | `groupId` → `groups` (verplicht), `sentBy` → `users` (optioneel), `photoStorageId` → storage (optioneel) |
+| `pushMessages` (ook proeven) | `groupId` → `groups` (verplicht), `photoStorageId` → storage (optioneel) |
 | `pushDeliveries` | `messageId` → `pushMessages` (verplicht), `deviceId` → `pushDevices` (optioneel: leeg als de aanmelding intussen weg is) |
 
-De vijf verwijzingen naar tabellen staan in `MONITORED_FKS`. Het doel van een bericht is tekst, geen verwijzing: het bericht overleeft zijn doel. De migratie-tooling telt en leegt de drie tabellen; de import vult ze niet.
+Een bericht zegt niet wie het stuurde (F4). De vier verwijzingen naar tabellen staan in `MONITORED_FKS`. Het doel van een bericht is tekst, geen verwijzing: het bericht overleeft zijn doel. De migratie-tooling telt en leegt de drie tabellen; de import vult ze niet.
 
+- **Tellingen** (§A4: per afzender, en de mails): B kiest de vorm, los van `pushMessages`. Alleen een tijdstip en wat er telt; die per afzender wijst naar `users`, niet naar een groep of bericht. De opruimronde haalt ze weg zodra ze niet meer tellen, uiterlijk een paar uur later; account verwijderen wist die van hem. Niet in `MONITORED_FKS` en niet in de reset, zoals `originalRequests` (U18).
 - **Cascade:** zie U21, G9, M7, A4, AP5 en PB1–PB3 in [`cascade-matrix.md`](../cascade-matrix.md).
-- **Cron** `push sweep`, elk uur op minuut 50, `internal.push.sweep`: hangende berichten afsluiten, aanmeldingen ouder dan 180 dagen weg, verlopen foto's weg, berichten ouder dan een jaar weg (proeven na 2 dagen). Veilig om vaker te draaien.
+- **Cron** `push sweep`, elk uur op minuut 50, `internal.push.sweep`: hangende berichten afsluiten, aanmeldingen ouder dan 180 dagen weg, verlopen foto's weg, oude tellingen weg, berichten ouder dan een jaar weg (proeven na 2 dagen). Veilig om vaker te draaien.
 
 ### A10. Wat B oplevert
 
 - `convex/schema.ts`, `convex/push.ts`, de route in `convex/http.ts`, de webhook-typen, de cron, `groups`, `accountDeletion`, `monitoring` en `migration`. `sharp` draait alleen in een Node-action.
 - Time-outs met `setTimeout` en een `AbortController`, niet `AbortSignal.timeout` (die loopt in de tests op de echte klok; zie WP29 fix 5).
-- Runbook, sectie "Expo Push (WP59)" in `external-services.md`: `EXPO_ACCESS_TOKEN` per deployment, *Enhanced Security* aan, wat er gebeurt zonder sleutel, wisselen van sleutel, wat elke mail betekent, en A1.9. Bij Clerk: de events `session.removed` en `session.revoked` aanzetten op dev en prod. Kosten: € 0.
+- Runbook, sectie "Expo Push (WP59)" in `external-services.md`: `EXPO_ACCESS_TOKEN` per deployment, *Enhanced Security* aan, wat er gebeurt zonder sleutel, wisselen van sleutel, wat elke mail betekent, en A1.9. Bij Clerk: de events `session.removed` en `session.revoked` aanzetten op dev en prod. Kosten: € 0. Uit fix-cyclus 1 ook: een kopie die na een storing achterblijft (`prune-storage`); na het terugzetten van een back-up `pushDevices` legen (ook in `infra/backup.md`); een telefoon die uit stond kan een bericht tot 3 dagen later krijgen, en een Android-telefoon mogelijk niet elk bericht; de grens van 3 mails en waar de rest staat; bij `total` 0 geen mail.
+- `sentBy` verdwijnt uit het schema. Staan er op een deployment al berichten met dat veld, dan weigert Convex de deploy; leeg `pushMessages` en `pushDeliveries` daar eerst.
 
 ### A11. Voor WP60
 
 - Aanmelden bij elke start en na elke login; het aanmeld-id bewaren. Aanmelden als er al een afmelding klaarstaat: eerst die afmelding, dan aanmelden.
 - Uitloggen: `unregister` vóór `signOut`; lukt dat niet, dan bewaren en later opnieuw. Ook `unregisterForNotificationsAsync` (werkt op het toestel zelf) en de meldingen in het berichtencentrum wissen. Een sessie die vanzelf afliep: niets afmelden.
+- *Andere telefoons stoppen*: de knop alleen tonen als `hasOtherPhones` waar is, met het bewaarde aanmeld-id of `null`. Beëindig eerst de andere sessies van deze gebruiker in Clerk en roep dan `stopOtherPhones` aan, anders meldt een telefoon die nog is ingelogd zich bij de volgende start weer aan. Of dat zo moet, is een open punt voor Wouter: de andere toestellen zijn dan ook uitgelogd.
+- `DAILY_LIMIT` kan ook de grens van de afzender over al zijn groepen zijn: de tekst noemt geen groep.
+- `done` met `total` 0: niemand was nog te bereiken. Niet tonen als gelukt.
 - `requestId`: een nieuw id zodra het bevestigscherm opengaat, hetzelfde id bij elke tik daarop en bij een herhaling.
 - De app maakt zelf het pad uit `{ kind, groupId, id }` en negeert een onbekend `kind`.
 - Android: standaardkanaal via `defaultChannel` in de config-plugin, aangemaakt vóór het token wordt opgevraagd.
@@ -285,6 +303,7 @@ De vijf verwijzingen naar tabellen staan in `MONITORED_FKS`. Het doel van een be
 5. **Een gemelde foto gaat niet mee.** In de app blijft hij zichtbaar tot de beslissing, maar naar buiten sturen gaat verder.
 6. **`unknown` is een eigen teller** en telt niet als aangenomen.
 7. **`[dev] ` in de titel** in plaats van een controle in de app: het systeem toont de melding voordat de app iets kan controleren.
+8. **`sentBy` geschrapt** (F4) in plaats van leegmaken bij elk vertrek: niets leest het, en wat er niet staat kan niet achterblijven.
 
 ### Besluiten Wouter (2027-01-01)
 
@@ -293,15 +312,13 @@ De vijf verwijzingen naar tabellen staan in `MONITORED_FKS`. Het doel van een be
 
 ## Fix-cyclus 1 (besluit Wouter 2027-01-01)
 
-Uit de audit en de red-team; geen blockers, één midden, de rest laag. Dit gaat vóór wat hierboven staat. A werkt de tekst en het contract bij en schrijft de tests, daarna bouwt B.
+Uit de audit en de red-team; verwerkt in de tekst hierboven.
 
-- **F1. Andere telefoons stoppen.** Een lid kan zelf al zijn aanmeldingen stoppen behalve die van de telefoon die hij vasthoudt, ook een telefoon waarvan de sessie al voorbij is. Het werkt ook als op deze telefoon de meldingen uit staan. Alleen zijn eigen aanmeldingen; het antwoord zegt niets over andere accounts of toestellen. De app moet kunnen zien of er iets te stoppen is. De knop komt in WP60.
-- **F2. Sleutelprobleem alleen als het er een is.** `NOT_CONFIGURED` betekent: de sleutel ontbreekt of is geweigerd, en geen enkele telefoon is aangenomen of heeft een ticket waarvan de uitkomst nog kan komen. Eén weigering tussen geslaagde telefoons is één mislukte telefoon, zonder mail. Wordt de sleutel geweigerd bij het ophalen van de ontvangstbewijzen, dan ziet de oprichter dat meteen en niet pas na een dag; herstelt de sleutel, dan verdwijnt het.
-- **F3. Grens per persoon en voor de mails.** Naast de grens per groep: per afzender over al zijn groepen samen 10 berichten en 20 proeven per 24 uur, met dezelfde fout `DAILY_LIMIT`. Een groep verwijderen, overdragen of verlaten zet de telling niet terug. Hooguit 3 mails per 24 uur aan de webmaster over pushberichten, over alle groepen; wat daarboven komt, staat in het log. Een bericht waarvan alle telefoons afvielen (`total` 0) geeft geen mail: er is niets mislukt.
-- **F4. Geen verwijzing naar een vertrokken oprichter.** Ook niet als hij overdraagt en vertrekt zonder zijn account te verwijderen (invariant 14). Advies van regie: `sentBy` schrappen, want niets leest het.
-- **F5. Opnieuw inloggen tijdens het versturen.** Zelfde telefoon en zelfde account: het wachtende bericht komt gewoon aan, één keer. Een ander account: hij valt af, zoals nu.
-- **F6. Het vangnet** werkt alle open berichten af, ook als het er meer zijn dan één ronde aankan.
-- **F7. Tests erbij:** een geweigerde sleutel bij de ontvangstbewijzen, een foto-stap die stopt (het bericht gaat na een minuut zonder foto) en een kopie die te laat komt.
-- **F8. Runbook** (B): een kopie die na een storing achterblijft (`prune-storage`); na het terugzetten van een back-up `pushDevices` legen, ook in `infra/backup.md`; een telefoon die uit stond, kan een bericht tot 3 dagen later krijgen, en een Android-telefoon mogelijk niet elk bericht.
-
-**Aanvaard:** een telefoon waarvan de sessie net is ingetrokken, kan zich met een aangepaste app opnieuw aanmelden zolang zijn toegangsbewijs geldt. F1 zet hem daarna alsnog uit.
+- **F1** Andere telefoons stoppen: §A2, §A3, §A8, §A11.
+- **F2** Sleutelprobleem alleen als het er een is: §A1.14, §A2, §A6.
+- **F3** Grens per afzender en voor de mails, geen mail bij `total` 0: §A1.13, §A2, §A4, §A6, §A9.
+- **F4** Geen verwijzing naar een vertrokken oprichter: §A9, A-keuze 8.
+- **F5** Opnieuw inloggen tijdens het versturen: §A3.
+- **F6** Het vangnet werkt alles af: §A6.
+- **F7** Foto-stap die stopt, kopie die te laat komt, geweigerde sleutel bij de ontvangstbewijzen: §A6.
+- **F8** Runbook (B): §A10.
