@@ -495,8 +495,8 @@ export function downloadAllIds(originals: readonly ProjectOriginal[]): string[] 
 }
 
 /** Per rij van de downloadpagina: "weg op …", of onderweg "Onderweg · weg op …" (fix-cyclus 1, punt 2). */
-export function downloadStatusText(original: ProjectOriginal, now: number): string {
-  const gone = goneText(original.goneAt, now);
+export function downloadStatusText(original: ProjectOriginal): string {
+  const gone = goneText(original.goneAt);
   return original.status === "binnen" ? gone : `Onderweg · ${gone}`;
 }
 
@@ -524,9 +524,29 @@ export async function downloadAll(
   return errors;
 }
 
-/** "weg op 30 november 2027" (het jaar alleen als het niet dit jaar is). */
-export function goneText(goneAt: number, now: number): string {
-  return `weg op ${dayMonth(dutchDayOf(goneAt), now)}`;
+/**
+ * "weg op 30 november 2027", altijd met het jaar: een origineel gaat een jaar
+ * na binnenkomst weg, dus zonder jaar lijkt het alsof het al weg had moeten zijn.
+ */
+export function goneText(goneAt: number): string {
+  const day = dutchDayOf(goneAt);
+  return `weg op ${day.day} ${MONTHS[day.month - 1]} ${day.year}`;
+}
+
+/**
+ * In de kop: "originelen weg tussen 27 november en 10 december 2027". Elk
+ * origineel gaat op zijn eigen dag weg, dus één datum zou voor alles lijken te
+ * gelden. Gaat alles op dezelfde dag weg: "origineel weg op …" of "originelen weg op …".
+ */
+function goneRangeText(goneAts: readonly number[]): string {
+  const noun = goneAts.length === 1 ? "origineel" : "originelen";
+  const first = Math.min(...goneAts);
+  const last = Math.max(...goneAts);
+  const from = dutchDayOf(first);
+  const to = dutchDayOf(last);
+  if (from.year === to.year && from.month === to.month && from.day === to.day) return `${noun} ${goneText(first)}`;
+  const fromText = `${from.day} ${MONTHS[from.month - 1]}${from.year === to.year ? "" : ` ${from.year}`}`;
+  return `${noun} weg tussen ${fromText} en ${to.day} ${MONTHS[to.month - 1]} ${to.year}`;
 }
 
 /** De kop van de downloadpagina (mockup 5). Aantal, grootte en "weg op" tellen alleen wat binnen is. */
@@ -544,8 +564,7 @@ export function downloadHeaderText(
   if (received.length === 0) return `${head} · nog geen originelen`;
   const count = received.length === 1 ? "1 origineel" : `${received.length} originelen`;
   const bytes = received.reduce((sum, o) => sum + o.bytes, 0);
-  const firstGone = Math.min(...received.map((o) => o.goneAt));
-  return `${head} · ${count} · ${formatBytes(bytes)} · ${goneText(firstGone, now)}`;
+  return `${head} · ${count} · ${formatBytes(bytes)} · ${goneRangeText(received.map((o) => o.goneAt))}`;
 }
 
 // --- bevestigingen en weigeringen (38c-8, 38c-12) ------------------------------------------

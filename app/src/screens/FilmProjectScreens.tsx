@@ -685,7 +685,7 @@ function DownloadRow({
     `Ingestuurd ${submittedDayText(original.submittedAt, now)}`,
     formatDuration(original.durationMs),
     formatBytes(original.bytes),
-    downloadStatusText(original, now),
+    downloadStatusText(original),
   ]
     .filter(Boolean)
     .join(" · ");

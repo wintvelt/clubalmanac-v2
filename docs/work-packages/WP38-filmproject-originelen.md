@@ -1152,7 +1152,7 @@ Een build zonder uploader (`originalUploaderAvailable` uit) gedraagt zich als de
    - Terugtrekken: in de app, bij elke eigen inzending (onderweg, `elders` of binnen). Niet bij een origineel zonder inzending, niet op het web.
 7. **Teksten van de stand**: "Binnen", "Wordt verstuurd", "Wacht op wifi" (mockup), "Later opnieuw" (`wacht`), "Niet op dit toestel" (`elders`), "Onderweg" (web, geen uploader).
 8. **Na terugtrekken** hoort de wachtrij het (`teruggetrokken`), pas als `withdraw` gelukt is. De bevestiging zegt dat het definitief is: dat filmpje kan nooit meer naar een clubfilm, en het blijft in het album. "Alles verwijderen" zegt hetzelfde, met het aantal.
-9. **Downloadpagina**: de kop zoals mockup 5: "Gesloten op [dag] · [n] originelen · [grootte] · weg op [datum]" (of "Open tot …" vooraan). Aantal, grootte en "weg op" (de eerste die weggaat) tellen alleen wat binnen is; zonder iets binnen "nog geen originelen". Per rij de grootte en "weg op [datum]". Alle inzendingen die de oprichter ziet, in de volgorde van de bestandsnamen: de opnamedatum, of zonder die het inzenden in Nederlandse tijd (zoals `originalFilename` in 38a). Zo staan ze in de map van de downloads in dezelfde volgorde. Alleen wat binnen is, is te downloaden. "Alles downloaden" haalt per origineel een verse link, in die volgorde.
+9. **Downloadpagina**: de kop zoals mockup 5: "Gesloten op [dag] · [n] originelen · [grootte] · originelen weg tussen [eerste] en [laatste datum]" (of "Open tot …" vooraan). Aantal, grootte en "weg op" (de eerste die weggaat) tellen alleen wat binnen is; zonder iets binnen "nog geen originelen". Per rij de grootte en "weg op [datum]". Alle inzendingen die de oprichter ziet, in de volgorde van de bestandsnamen: de opnamedatum, of zonder die het inzenden in Nederlandse tijd (zoals `originalFilename` in 38a). Zo staan ze in de map van de downloads in dezelfde volgorde. Alleen wat binnen is, is te downloaden. "Alles downloaden" haalt per origineel een verse link, in die volgorde.
 10. **Data en tijden.** Inzenden: "Vandaag 14:12", "Gisteren 19:03", anders "21 nov 19:03", met het jaar als het niet dit jaar is, in Nederlandse tijd. Bij elke rij in "Alle filmpjes": "Ingestuurd 22 nov · opgenomen 20 nov". De opnamedatum is de kloktijd van de camera. Grootte decimaal, zoals iOS: "410 MB", "1,2 GB".
 11. **Einddatum.** Het lid kiest een dag. `endsAt` is het einde van die dag in Nederland (23:59:59,999), ook bij een wissel van zomertijd. Te kiezen: vandaag tot de laatste dag waarvan het einde binnen 366 dagen na nu valt.
 12. **Weigeringen**: een eigen tekst per code (zie de tabel). Een onbekende code of een fout zonder code geeft de algemene tekst, zonder de tekst van de fout (geen "Server Error", geen `R2_CONFIG_MISSING`, geen link).
@@ -1221,7 +1221,7 @@ export function formatBytes(bytes: number): string;
 
 export type ProjectOriginal = { originalId: string; ownerName: string; mine: boolean; status: "onderweg" | "binnen";
   durationMs: number; submittedAt: number; takenAt: number | null; bytes: number; goneAt: number };   // = een rij uit filmProjects.get
-export function goneText(goneAt: number, now: number): string;                 // "weg op 30 november 2027"
+export function goneText(goneAt: number): string;                              // "weg op 30 november 2027", altijd met het jaar
 export function downloadHeaderText(project: { open: boolean; endsAt: number; closedAt: number | null },
   originals: readonly ProjectOriginal[], now: number): string;
 export const START_BUTTON: { title: string; icon: "key"; accessibilityLabel: string };
@@ -1366,7 +1366,7 @@ export type RoundTargets =
       videoResult: boolean; tooLong: number };
 export function roundTargets(input: { photos: number; videos: number; tooLong: number; album: ChosenAlbumRef | null;
   openProjects: readonly OpenFilmProject[] | undefined; originals: boolean }): RoundTargets;   // videos: die meegaan
-export function downloadStatusText(original: ProjectOriginal, now: number): string;
+export function downloadStatusText(original: ProjectOriginal): string;
 export function downloadAll(ids: readonly string[], download: (id: string) => Promise<string | null>,
   pause: () => Promise<void>): Promise<Map<string, string>>;   // download: null = gelukt, anders de tekst
 export function deleteMessage(input: { count: number; videos: number }): string;              // photoActions.ts

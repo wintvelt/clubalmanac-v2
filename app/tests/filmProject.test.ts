@@ -657,20 +657,20 @@ describe("downloadHeaderText en goneText: de kop van de downloadpagina (besluit 
   const NOW_DEC = Date.UTC(2026, 11, 2, 11, 0);
   const closed = { open: false, endsAt: CLOSED_AT, closedAt: CLOSED_AT };
 
-  it("gesloten: 'Gesloten op [dag] · [n] originelen · [grootte] · weg op [eerste datum]'", () => {
+  it("gesloten: 'Gesloten op [dag] · [n] originelen · [grootte] · originelen weg tussen [eerste] en [laatste datum]'", () => {
     const list = [
       orig("a", { bytes: 9_000_000_000, goneAt: endOfDutchDay({ year: 2027, month: 12, day: 3 }) }),
       orig("b", { bytes: 5_600_000_000, goneAt: endOfDutchDay({ year: 2027, month: 11, day: 30 }) }),
     ];
-    expect(downloadHeaderText(closed, list, NOW_DEC)).toBe("Gesloten op 30 november · 2 originelen · 14,6 GB · weg op 30 november 2027");
+    expect(downloadHeaderText(closed, list, NOW_DEC)).toBe("Gesloten op 30 november · 2 originelen · 14,6 GB · originelen weg tussen 30 november en 3 december 2027");
   });
 
-  it("telt alleen wat binnen is: aantal, grootte en de eerste datum van weggaan", () => {
+  it("telt alleen wat binnen is: aantal, grootte en de datum van weggaan", () => {
     const list = [
       orig("a", { bytes: 1_200_000_000, goneAt: endOfDutchDay({ year: 2027, month: 11, day: 30 }) }),
       orig("b", { status: "onderweg", bytes: 3_000_000_000, goneAt: endOfDutchDay({ year: 2026, month: 12, day: 14 }) }),
     ];
-    expect(downloadHeaderText(closed, list, NOW_DEC)).toBe("Gesloten op 30 november · 1 origineel · 1,2 GB · weg op 30 november 2027");
+    expect(downloadHeaderText(closed, list, NOW_DEC)).toBe("Gesloten op 30 november · 1 origineel · 1,2 GB · origineel weg op 30 november 2027");
   });
 
   it("nog niets binnen: alleen de stand en 'nog geen originelen'", () => {
@@ -681,7 +681,7 @@ describe("downloadHeaderText en goneText: de kop van de downloadpagina (besluit 
   it("open: 'Open tot …' vooraan", () => {
     const open = { open: true, endsAt: END, closedAt: null };
     expect(downloadHeaderText(open, [orig("a", { bytes: 410_000_000, goneAt: endOfDutchDay({ year: 2027, month: 11, day: 20 }) })], NOW)).toBe(
-      "Open tot 30 november · 1 origineel · 410 MB · weg op 20 november 2027",
+      "Open tot 30 november · 1 origineel · 410 MB · origineel weg op 20 november 2027",
     );
   });
 
@@ -694,11 +694,27 @@ describe("downloadHeaderText en goneText: de kop van de downloadpagina (besluit 
     expect(downloadHeaderText({ open: false, endsAt: END, closedAt: null }, [], NOW_DEC)).toBe("Gesloten · nog geen originelen");
   });
 
-  it("goneText: dit jaar zonder jaar, een ander jaar met het jaar, in Nederlandse tijd", () => {
-    expect(goneText(endOfDutchDay({ year: 2026, month: 12, day: 14 }), NOW)).toBe("weg op 14 december");
-    expect(goneText(endOfDutchDay({ year: 2027, month: 11, day: 30 }), NOW)).toBe("weg op 30 november 2027");
+  it("in het jaar van weggaan staat het jaar er nog steeds bij", () => {
+    const list = [orig("a", { bytes: 1_600_000_000, goneAt: endOfDutchDay({ year: 2027, month: 11, day: 27 }) })];
+    expect(downloadHeaderText(closed, list, Date.UTC(2027, 0, 1, 12, 0))).toBe(
+      "Gesloten op 30 november 2026 · 1 origineel · 1,6 GB · origineel weg op 27 november 2027",
+    );
+  });
+
+  it("alles op dezelfde dag weg: één datum; over de jaarwisseling: beide jaren", () => {
+    const at = (day: { year: number; month: number; day: number }) => orig("a", { bytes: 1_000_000_000, goneAt: endOfDutchDay(day) });
+    const nov = at({ year: 2027, month: 11, day: 27 });
+    expect(downloadHeaderText(closed, [nov, { ...nov, originalId: "b" }], NOW_DEC)).toContain(" · originelen weg op 27 november 2027");
+    expect(downloadHeaderText(closed, [nov, at({ year: 2028, month: 1, day: 2 })], NOW_DEC)).toContain(
+      " · originelen weg tussen 27 november 2027 en 2 januari 2028",
+    );
+  });
+
+  it("goneText: altijd met het jaar, in Nederlandse tijd", () => {
+    expect(goneText(endOfDutchDay({ year: 2026, month: 12, day: 14 }))).toBe("weg op 14 december 2026");
+    expect(goneText(endOfDutchDay({ year: 2027, month: 11, day: 30 }))).toBe("weg op 30 november 2027");
     // 23:30 UTC in de winter is in Nederland al de volgende dag.
-    expect(goneText(Date.UTC(2026, 11, 13, 23, 30), NOW)).toBe("weg op 14 december");
+    expect(goneText(Date.UTC(2026, 11, 13, 23, 30))).toBe("weg op 14 december 2026");
   });
 });
 
@@ -773,8 +789,8 @@ describe("downloadStatusText: per rij (fix-cyclus 1, punt 2)", () => {
   it("binnen: 'weg op …'; onderweg: 'Onderweg · weg op …'", () => {
     const binnen = orig("a", { goneAt: endOfDutchDay({ year: 2027, month: 11, day: 30 }) });
     const onderweg = orig("b", { status: "onderweg", goneAt: endOfDutchDay({ year: 2026, month: 12, day: 14 }) });
-    expect(downloadStatusText(binnen, NOW)).toBe("weg op 30 november 2027");
-    expect(downloadStatusText(onderweg, NOW)).toBe("Onderweg · weg op 14 december");
+    expect(downloadStatusText(binnen)).toBe("weg op 30 november 2027");
+    expect(downloadStatusText(onderweg)).toBe("Onderweg · weg op 14 december 2026");
   });
 });
 
