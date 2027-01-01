@@ -35,6 +35,7 @@ Het contrast is berekend met de WCAG-formule. Norm: 4,5:1 voor tekst, 3:1 voor g
 | `cta` | `#C2410C` | `#FB923C` | hoofdknop, "nieuw"-label | — |
 | `onCta` | `#FFFFFF` | `#1C0A02` | tekst op `cta` | 5,2 / 8,5 |
 | `ctaText` | `#9A3412` | `#FB923C` | oranje tekstknop | 6,7 / 8,9 op `bg` |
+| `founderKeyOnCta` | `#FACC15` | `#1C0A02` | sleutel van de oprichter op een hoofdknop (WP60) | 3,4 / 8,5 |
 | `tabbar` | `#F8FAFC` | `#0B1222` | tabbalk | — |
 | `tabInactive` | `#475569` | `#94A3B8` | inactieve tab | 7,2 / 7,3 |
 | `tabPill` | `#E0F2FE` | `#0C4A6E` | pil achter actieve tab | `primary` erop: 5,2 / 5,7 |
@@ -122,7 +123,7 @@ De extra toegankelijkheidsstanden (AX1–AX5) vallen buiten invariant 4. De app 
 | Tekstknop | normaal, ingedrukt | `ctaText` voor een actie (Nieuwe groep, Nieuw album), `primary` voor navigatie (Ik heb een uitnodiging). Min 44 pt hoog. |
 | Kleine knop | normaal, ingedrukt | Rand `primary`, 44 pt hoog. Bv. "Bewerk album". |
 | Invoerveld | leeg, gevuld, focus, fout, uit | Label altijd boven het veld. Focus: rand 2,5 pt in `primary`. Fout: rand in `danger` met de melding eronder. |
-| Lijstrij | normaal, ingedrukt | Icoon links in `primary`, chevron rechts in `muted`. Gevaarlijke rij (Account verwijderen) in `danger`, in een eigen blok. |
+| Lijstrij | normaal, ingedrukt | Icoon links in `primary`, chevron rechts in `muted`. Gevaarlijke rij (Account verwijderen) in `danger`, in een eigen blok. WP60: een tweede regel in `muted` mag; gekozen uit een lijst: vinkje in `primary` in plaats van de chevron; een rij met een schakelaar heeft geen chevron. |
 | Groepstabs | gekozen, niet gekozen | Gekozen: `segOn`-pil met vette `onSegOn`-tekst. Twee rijen bij grote tekst. |
 | Tabbalk | actief, inactief | Altijd icoon plus label. Actief: gevuld icoon op een `tabPill`-pil met vet label. Inactief: lijnicoon. |
 | Plusknop | normaal, ingedrukt | Cirkel in het verloop met een `onGradient`-icoon. In licht een rand van 1,5 pt (`#0F172A` op 40%). |
@@ -152,6 +153,8 @@ Eén patroon, overal hetzelfde. Kleur is nooit het enige signaal: elke toestand 
 | Vóór iets onomkeerbaars | iOS-dialoog met "Annuleren" en een rode knop met het werkwoord ("Verwijderen") | — |
 
 Een melding is een `surface`-vlak met een rand van 2 pt en een icoon van 26 pt in `danger` (fout) of `success` (bevestiging). Daarnaast staat een vette kop die zegt wat er gebeurde, met een tweede regel die zegt wat je kunt doen. De melding blijft staan tot de volgende actie: geen toast die vanzelf verdwijnt. VoiceOver leest hem voor zodra hij verschijnt. Geen emoji.
+
+**Pop-up (WP60)**, alleen voor de eenmalige vraag om meldingen: een `surface`-kaart midden op het scherm met icoon, kop, hoofdknop en tekstknop. Hij komt niet over een andere taak heen.
 
 Hulp-modals uit de oude app komen niet terug (akkoord Wouter 2026-10-25). De uitleg zit in de lege schermen en in de labels.
 
