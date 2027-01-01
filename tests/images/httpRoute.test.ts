@@ -120,12 +120,15 @@ describe("routes (inventaris http-paden)", () => {
     // webapp); het profielpad is openbaar en heeft geen CORS nodig. `/upload` krijgt zijn preflight in WP36 (hierboven).
     // WP41c besluit 4: de foto van een afrekening, voor leden van de groep
     // (tests/settlements/imagePath.test.ts), ook in de webapp.
+    // WP59 §A7: de foto bij een pushbericht, op een willekeurige sleutel, zonder
+    // login en zonder CORS (tests/push/photo.test.ts).
     expect(beeld).toEqual(
       [
         "GET /beeld/afrekening/*",
         "GET /beeld/foto/*",
         "GET /beeld/inzending/*",
         "GET /beeld/profiel/*",
+        "GET /beeld/push/*",
         "GET /beeld/uitnodiging/*",
         "OPTIONS /beeld/afrekening/*",
         "OPTIONS /beeld/foto/*",

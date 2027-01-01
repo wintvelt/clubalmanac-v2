@@ -274,7 +274,7 @@ De vijf verwijzingen naar tabellen staan in `MONITORED_FKS`. Het doel van een be
 
 ### A12. Waar de tests staan
 
-`tests/push/`: `_push.ts` (opzet en nagebootste Expo), `devices`, `access`, `send`, `outcome`, `photo`, `cascade`, `privacy` en `inventory`. Bijgewerkt: `tests/readWhitelist/inventory`, `tests/groups/beheerInventory`, `tests/films/inventory`, `tests/settlements/inventory`, `tests/crons/registration` en `tests/migration/fkOracle.ts`.
+`tests/push/`: `_push.ts` (opzet en nagebootste Expo), `devices`, `access`, `send`, `outcome`, `photo`, `cascade`, `privacy` en `inventory`. Bijgewerkt: `tests/readWhitelist/inventory`, `tests/groups/beheerInventory`, `tests/films/inventory`, `tests/settlements/inventory`, `tests/images/httpRoute`, `tests/crons/registration` en `tests/migration/fkOracle.ts`.
 
 ### A-keuzes
 

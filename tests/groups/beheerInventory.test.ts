@@ -71,6 +71,10 @@ const EXPECTED = [
   "invites:create",
   "invites:decline",
   "invites:remove",
+  // WP59 §A2, §A8: een bericht of proef sturen; gate = oprichter (NOT_MEMBER,
+  // NOT_ALLOWED), en het doel hoort bij de groep (tests/push/access.test.ts).
+  "push:send",
+  "push:sendTest",
   // WP37 A-invariant 26: een filmpje aanvragen neemt een album-id; gate = lid
   // van de groep van dat album, anders `geen_album` (tests/videos/upload.test.ts).
   "videos:startUpload",

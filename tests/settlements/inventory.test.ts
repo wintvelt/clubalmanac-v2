@@ -9,7 +9,9 @@ import http from "../../convex/http";
 // WP41 §A7 (toegangsdefinitie, work-package-specs.md §Toegangsdefinities),
 // §A8 (gedeelde vergelijking in constante tijd) en het schema (§A10).
 //   - Elk publiek pad dat een settlements-id aanneemt, staat hier: alleen
-//     settlements:get. Een groupId voor dit doel: alleen settlements:listByGroup.
+//     settlements:get, en push:send en push:sendTest (WP59: het doel van een
+//     bericht; gate = oprichter, en de afrekening hoort bij de groep,
+//     tests/push/access.test.ts). Een groupId voor dit doel: alleen settlements:listByGroup.
 //   - De module settlements heeft geen publieke mutation of action: schrijven
 //     gaat alleen via de twee HTTP-routes naar interne functies (invariant 2).
 //   - Op /settlements alleen POST en DELETE: geen OPTIONS (geen CORS), geen GET.
@@ -89,7 +91,7 @@ describe("A7: inventaris van de afrekening-paden", () => {
       .filter(([, fn]) => fn.isPublic === true && /"tableName":"settlements"/.test(fn.exportArgs?.() ?? ""))
       .map(([n]) => n)
       .sort();
-    expect(found).toEqual(["settlements:get"]);
+    expect(found).toEqual(["push:send", "push:sendTest", "settlements:get"]);
   });
 });
 
