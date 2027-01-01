@@ -2,8 +2,10 @@ package expo.modules.clubalmanacpush
 
 import android.content.Context
 import android.content.Intent
+import android.util.AtomicFile
 import com.google.firebase.messaging.RemoteMessage
 import expo.modules.notifications.service.ExpoFirebaseMessagingService
+import java.io.File
 
 // WP60, invariant 4: Android kan zich zonder internet niet afmelden bij
 // Firebase. Elk bericht komt langs deze service, ook met de app dicht. Staat
@@ -21,7 +23,7 @@ class ClubalmanacMessagingService : ExpoFirebaseMessagingService() {
   }
 
   private fun wanted(intent: Intent): Boolean {
-    val since = Receiving.since(this) ?: return false
+    val since = Receiving.sinceAtMost(this, System.currentTimeMillis()) ?: return false
     val sentAt = intent.extras?.let { RemoteMessage(it).sentTime } ?: 0L
     return sentAt == 0L || sentAt >= since - CLOCK_MARGIN_MS
   }
@@ -33,19 +35,46 @@ class ClubalmanacMessagingService : ExpoFirebaseMessagingService() {
   }
 }
 
-/** Op schijf: blijft na afsluiten, een herstart en een update. Nooit gezet is uit. */
+/**
+ * Sinds wanneer dit toestel aan staat; 0 is uit, niets of onleesbaar ook. Op
+ * schijf: blijft na afsluiten, een herstart en een update. In `noBackupFilesDir`,
+ * want Android neemt die map nooit mee in een reservekopie of naar een ander
+ * toestel.
+ */
 internal object Receiving {
-  private const val SINCE = "since"
+  private fun file(context: Context) = AtomicFile(File(context.noBackupFilesDir, "clubalmanac-push"))
 
-  private fun prefs(context: Context) = context.getSharedPreferences("clubalmanac-push", Context.MODE_PRIVATE)
+  @Synchronized
+  fun since(context: Context): Long? =
+    runCatching { String(file(context).readFully()).toLong() }.getOrNull()?.takeIf { it > 0L }
 
-  /** Sinds wanneer dit toestel aan staat, of null als het uit staat. */
-  fun since(context: Context): Long? = prefs(context).getLong(SINCE, 0L).takeIf { it > 0L }
+  @Synchronized
+  fun set(context: Context, receiving: Boolean) = write(context, if (receiving) System.currentTimeMillis() else 0L)
 
-  // commit, niet apply: na uitloggen kan de app meteen stoppen.
-  fun set(context: Context, receiving: Boolean) {
-    val editor = prefs(context).edit()
-    if (receiving) editor.putLong(SINCE, System.currentTimeMillis()) else editor.remove(SINCE)
-    check(editor.commit()) { "Niet opgeslagen." }
+  /**
+   * Liep de klok voor bij het aanzetten, dan ligt dat moment nog in de toekomst
+   * en zou elk bericht te oud lijken. Dan telt vanaf nu.
+   */
+  @Synchronized
+  fun sinceAtMost(context: Context, now: Long): Long? {
+    val since = since(context) ?: return null
+    if (since <= now) return since
+    // Niet te bewaren: dan zoekt het volgende bericht het opnieuw uit.
+    runCatching { write(context, now) }
+    return now
+  }
+
+  // Meteen op schijf: na uitloggen kan de app direct stoppen.
+  private fun write(context: Context, value: Long) {
+    val file = file(context)
+    val out = file.startWrite()
+    try {
+      out.write(value.toString().toByteArray())
+      file.finishWrite(out)
+    } catch (e: Exception) {
+      file.failWrite(out)
+      throw e
+    }
+    check((since(context) ?: 0L) == value) { "Niet opgeslagen." }
   }
 }
