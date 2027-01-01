@@ -19,7 +19,7 @@ export type { ActionMenuOptions } from "./ActionMenu";
 type Open = { options: ActionMenuOptions; onSelect: (index: number) => void };
 
 let current: Open | null = null;
-// WP60: zolang een menu open is, komt de vraag om meldingen niet.
+// WP60: zolang een menu open is, wachten de vraag om meldingen en een tik.
 let closed: (() => void) | null = null;
 const listeners = new Set<() => void>();
 

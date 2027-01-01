@@ -5,8 +5,6 @@ import { ConvexError } from "convex/values";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
-  Alert,
-  Modal,
   PixelRatio,
   Platform,
   Pressable,
@@ -20,6 +18,7 @@ import { Button } from "../components/Button";
 import { FounderKey } from "../components/FounderButton";
 import { Icon } from "../components/Icon";
 import { ListSection } from "../components/ListRow";
+import { Modal } from "../components/Modal";
 import { Notice } from "../components/Notice";
 import { PhotoImage } from "../components/Photo";
 import { QueryBoundary } from "../components/QueryBoundary";
@@ -28,6 +27,7 @@ import { LoadingState } from "../components/States";
 import { Text } from "../components/Text";
 import { api } from "../convexApi";
 import { useScreenReader } from "../data/accessibility";
+import { showAlert } from "../data/alert";
 import { READ_ONLY } from "../data/readOnly";
 import { useAppState } from "../data/useAppState";
 import { useLiveQuery } from "../data/useLiveQuery";
@@ -469,7 +469,7 @@ export function useFaceActions({
       }
       // A-invariant 5: zonder toestemming eerst de vraag; wie aanzet, gaat verder bij deze foto.
       afterMenu(() =>
-        Alert.alert(
+        showAlert(
           "Gezichtsherkenning aanzetten?",
           CONSENT_QUESTION,
           [
@@ -490,7 +490,6 @@ export function useFaceActions({
               },
             },
           ],
-          { cancelable: true },
         ),
       );
     },

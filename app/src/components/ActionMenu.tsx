@@ -18,11 +18,12 @@ export type ActionMenuOptions = {
   destructiveButtonIndex?: number;
 };
 
-// WP60: zolang een menu open is, komt de vraag om meldingen niet.
+// WP60: zolang een menu open is, wachten de vraag om meldingen en een tik.
 let closed: (() => void) | null = null;
 
 /** Toont het menu; `onSelect` krijgt de index, of `cancelButtonIndex` bij sluiten zonder keuze. */
 export function showActionMenu(options: ActionMenuOptions, onSelect: (index: number) => void): void {
+  closed?.();
   closed = dialogOpened();
   const done = closed;
   ActionSheetIOS.showActionSheetWithOptions(options, (index) => {

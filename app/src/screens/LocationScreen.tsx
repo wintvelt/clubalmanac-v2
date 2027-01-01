@@ -1,7 +1,7 @@
 import { useMutation } from "convex/react";
 import { Stack, useLocalSearchParams } from "expo-router";
 import { useRef, useState } from "react";
-import { Alert, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import MapView, { Marker, type MapPressEvent, type MarkerDragStartEndEvent } from "react-native-maps";
 import { SafeAreaView } from "react-native-safe-area-context";
 import type { Id } from "../../../convex/_generated/dataModel";
@@ -15,6 +15,7 @@ import { SmallButton } from "../components/SmallButton";
 import { LoadingState } from "../components/States";
 import { Text } from "../components/Text";
 import { api } from "../convexApi";
+import { showAlert } from "../data/alert";
 import { useAuthState } from "../data/authStateContext";
 import { useLiveQuery } from "../data/useLiveQuery";
 import { successTap } from "../data/haptics";
@@ -106,7 +107,7 @@ function LocationEditor({
   };
 
   const remove = () =>
-    Alert.alert(
+    showAlert(
       "Locatie weghalen?",
       "De plek en de plaatsnaam gaan weg bij deze foto. Hij staat dan niet meer op de kaart.",
       [
@@ -125,8 +126,6 @@ function LocationEditor({
           },
         },
       ],
-      // WP42 A2: op Android sluit terug of ernaast tikken de vraag, als Annuleren.
-      { cancelable: true },
     );
 
   return (

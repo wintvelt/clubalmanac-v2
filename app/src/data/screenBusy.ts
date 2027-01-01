@@ -1,8 +1,9 @@
 import { useSyncExternalStore } from "react";
 
-// WP60 §A5: wat de vraag om meldingen tegenhoudt en niet aan het scherm te
-// zien is: een open menu of dialoog, en of Android nog een keuze van de kiezer
-// moet teruggeven (WP42c A36).
+// WP60 §A5, §A6: wat de vraag om meldingen en een tik tegenhoudt en niet aan het
+// pad te zien is: een open blad, menu of dialoog (components/Modal.tsx, alert.ts,
+// ActionMenu), en of Android nog een keuze van de kiezer moet teruggeven (WP42c
+// A36).
 
 let dialogs = 0;
 let pickChecked = false;
