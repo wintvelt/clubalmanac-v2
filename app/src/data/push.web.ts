@@ -1,5 +1,7 @@
 import type { FreshRegistration, PushOutcome, PushSession, PushState } from "../lib/pushDevice";
+import { createPushPopup } from "../lib/pushPopup";
 import type { Tap } from "../lib/pushTap";
+import type { Taps } from "../lib/pushTaps";
 
 // WP60: de webapp krijgt geen meldingen (push.ts). Zo komt expo-notifications
 // niet in de web-build.
@@ -26,9 +28,16 @@ export const usePushState = (): PushState => STATE;
 export async function openPushSettings(): Promise<void> {}
 export const onNewPushToken = (_listener: () => void) => () => {};
 
-const TAPS: { tap: Tap | null; opened: boolean } = { tap: null, opened: false };
-export const useTaps = () => TAPS;
-export const currentTap = (): Tap | null => null;
-export const handledTapKey = (): string | null => null;
-export function finishTap(_tap: Tap): void {}
-export async function forgetTap(): Promise<void> {}
+
+export const pushPopup = createPushPopup(pushDevice);
+export const useTap = (): Tap | null => null;
+export const useOpenedByLinkOrTap = () => false;
+export function setSignedIn(_userId: string | null): void {}
+export const pushTaps: Taps = {
+  receive: async () => {},
+  finish: async () => {},
+  forget: async () => {},
+  loaded: async () => {},
+  current: () => null,
+  onChange: () => () => {},
+};

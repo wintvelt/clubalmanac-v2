@@ -117,11 +117,11 @@ function Form({
       step({ type: "cancelled" });
       return;
     }
-    if (step({ type: "confirmed" }).step === "sending") await sending.run(call);
+    if (step({ type: "confirmed" }).step === "sending") await sending.run(call, false);
   }
 
   function onRetry() {
-    if (step({ type: "retry" }).step === "sending") void sending.run(call);
+    if (step({ type: "retry" }).step === "sending") void sending.run(call, true);
   }
 
   function onTest() {

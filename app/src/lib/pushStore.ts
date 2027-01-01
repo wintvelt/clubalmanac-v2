@@ -20,8 +20,10 @@ export const PUSH_KEYS = {
   unregister: `${PREFIX}unregister`,
   /** Een tik die nog moet openen (lib/pushTap.ts). */
   tap: `${PREFIX}tap`,
-  /** De laatste tik die klaar is: Android kan hem na een herstart nog eens geven. */
-  handledTap: `${PREFIX}handledTap`,
+  /** De tikken die klaar zijn, in stukken (lib/pushTaps.ts). */
+  doneTaps: (part: number) => `${PREFIX}doneTaps.${part}`,
+  /** Er is uitgelogd terwijl `registration` niet te lezen was. */
+  signedOut: `${PREFIX}signedOut`,
   /** `aan` of `uit`; niets = nooit gevraagd. */
   choice: (userId: string) => `${PREFIX}choice.${safe(userId)}`,
   /** Een verzending zonder uitkomst (lib/pushSend.ts). */

@@ -1,5 +1,5 @@
 import type { Confirmation } from "../data/confirm";
-import type { FreshRegistration } from "./pushDevice";
+import { TIMED_OUT, within, type FreshRegistration } from "./pushDevice";
 
 // WP60 §A8, invariant 11: de andere toestellen uitloggen en hun meldingen
 // stoppen. Nooit deze telefoon, en nooit "gelukt" zonder het na te kijken:
@@ -17,6 +17,16 @@ export const STOP_CONFIRMATION: Confirmation = {
   destructive: false,
 };
 
+/** Per stap; de codestap heeft geen grens, die heeft Annuleren. */
+export const STEP_WAIT_MS = 15_000;
+
+/** Te laat is mislukt; wat daarna nog komt, telt niet. */
+async function step<T>(work: () => Promise<T>): Promise<T> {
+  const result = await within(work(), STEP_WAIT_MS);
+  if (result === TIMED_OUT) throw new Error("Te laat.");
+  return result;
+}
+
 const NEEDS_CODE = "session_reverification_required";
 
 function needsCode(error: unknown): boolean {
@@ -31,19 +41,21 @@ export async function stopOtherDevices(d: {
   sessions(): Promise<{ id: string }[]>;
   revoke(sessionId: string): Promise<unknown>;
   verify(): Promise<boolean>;
+  /** Het aanmeld-id van deze telefoon op dit moment: tijdens de codestap kan het veranderen. */
+  registrationId(): string | null;
   stopPhones(registrationId: string | null): Promise<unknown>;
 }): Promise<StopResult> {
   // De andere sessies, of `null`: zonder de eigen erin klopt de lijst niet.
   const others = async (): Promise<string[] | null> => {
     try {
-      const ids = (await d.sessions()).map((s) => s.id);
+      const ids = (await step(d.sessions)).map((s) => s.id);
       return ids.includes(d.ownSessionId) ? ids.filter((id) => id !== d.ownSessionId) : null;
     } catch {
       return null;
     }
   };
 
-  const here = await d.fresh().catch(() => ({ ok: false }) as const);
+  const here = await step(d.fresh).catch(() => ({ ok: false }) as const);
   if (!here.ok) return { kind: "nothing" };
   const before = await others();
   if (before === null) return { kind: "nothing" };
@@ -53,7 +65,7 @@ export async function stopOtherDevices(d: {
     let ended = 0;
     for (const id of before) {
       try {
-        await d.revoke(id);
+        await step(() => d.revoke(id));
         ended++;
       } catch (error) {
         // Eén codestap per keer; een andere fout houdt de rest niet tegen.
@@ -63,7 +75,7 @@ export async function stopOtherDevices(d: {
           if (ended === 0) return { kind: "cancelled" };
           break;
         }
-        await d.revoke(id).catch(() => {});
+        await step(() => d.revoke(id)).catch(() => {});
       }
     }
     const after = await others();
@@ -74,7 +86,7 @@ export async function stopOtherDevices(d: {
   }
 
   try {
-    await d.stopPhones(here.registrationId);
+    await step(() => d.stopPhones(d.registrationId()));
     return { kind: "done" };
   } catch {
     return { kind: "phonesLeft" };

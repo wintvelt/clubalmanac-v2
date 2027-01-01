@@ -1,10 +1,11 @@
 import { useSession } from "@clerk/expo";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Modal, StyleSheet, Switch, View } from "react-native";
+import { StyleSheet, Switch, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Button } from "../components/Button";
 import { ListRow, ListSection } from "../components/ListRow";
 import { LinkButton } from "../components/LinkButton";
+import { Modal } from "../components/Modal";
 import { Notice } from "../components/Notice";
 import { QueryBoundary } from "../components/QueryBoundary";
 import { Screen } from "../components/Screen";
@@ -18,34 +19,36 @@ import { useLiveQuery } from "../data/useLiveQuery";
 import { normalizeLoginCode } from "../lib/loginCode";
 import { LOGIN_MESSAGES, loginErrorMessage } from "../lib/loginErrors";
 import { STOP_CONFIRMATION, stopButtonShown, stopResultNotice, type StopResult } from "../lib/otherDevices";
-import { PUSH_ON_FAILED } from "../lib/pushPopup";
+import { switchNotice } from "../lib/pushPopup";
 import { space, useTheme } from "../theme";
 
 // WP60 §A4 en §A8: bovenaan Instellingen. De schakelaar toont of deze telefoon
 // echt is aangemeld (invariant 3).
 export function PushSettings() {
+  // Zolang de andere toestellen worden uitgelogd, staat de schakelaar vast.
+  const [busy, setBusy] = useState(false);
   return (
     <View style={styles.block}>
-      <PushSwitch />
+      <PushSwitch locked={busy} />
       <QueryBoundary fallback={() => null}>
-        <OtherDevices />
+        <OtherDevices busy={busy} setBusy={setBusy} />
       </QueryBoundary>
     </View>
   );
 }
 
-function PushSwitch() {
+function PushSwitch({ locked }: { locked: boolean }) {
   const { colors } = useTheme();
   const { ready, on, permission } = usePushState();
   const [wanted, setWanted] = useState<boolean | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   async function change(next: boolean) {
     setWanted(next);
-    setFailed(false);
+    setNotice(null);
     const outcome = next ? await pushDevice.turnOn() : await pushDevice.turnOff();
     setWanted(null);
-    if (outcome === "failed") setFailed(true);
+    setNotice(switchNotice(next, outcome));
     if (outcome === "blocked") await openPushSettings();
   }
 
@@ -58,7 +61,7 @@ function PushSwitch() {
           accessory={
             <Switch
               value={wanted ?? on}
-              disabled={!ready || wanted !== null}
+              disabled={!ready || wanted !== null || locked}
               onValueChange={(next) => void change(next)}
               accessibilityLabel="Meldingen"
               accessibilityHint={permission === "blocked" ? "Opent de instellingen van je telefoon" : undefined}
@@ -68,16 +71,15 @@ function PushSwitch() {
           }
         />
       </ListSection>
-      {failed && !on && <Notice kind="error" message={PUSH_ON_FAILED} />}
+      {notice && !on && <Notice kind="error" message={notice} />}
     </>
   );
 }
 
-function OtherDevices() {
+function OtherDevices({ busy, setBusy }: { busy: boolean; setBusy: (busy: boolean) => void }) {
   const { ready, registrationId } = usePushState();
   const hasOther = useLiveQuery(api.push.hasOtherPhones, { registrationId });
   const stop = useStopOtherDevices();
-  const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<StopResult | null>(null);
   const code = useCodeStep();
   const inFlight = useRef(false);

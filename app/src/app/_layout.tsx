@@ -61,10 +61,11 @@ function RootStack() {
           <Stack.Screen name="(uitgelogd)" />
         </Stack.Protected>
       </Stack>
-      {/* WP60: meldingen. Aanmelden, een tik openen en de eenmalige vraag. */}
-      {state === "ready" && PUSH_AVAILABLE && (
+      {/* WP60: meldingen. Aanmelden, een tik openen en de eenmalige vraag. Die
+          laatste twee blijven staan als de verbinding hapert. */}
+      {PUSH_AVAILABLE && (
         <>
-          <PushSessionRunner />
+          {state === "ready" && <PushSessionRunner />}
           <PushTapHandler />
           <PushPopup />
         </>

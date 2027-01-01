@@ -1,23 +1,24 @@
 import { useAuth } from "@clerk/expo";
 import { usePathname } from "expo-router";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Button } from "../components/Button";
 import { Icon } from "../components/Icon";
+import { Modal } from "../components/Modal";
 import { Notice } from "../components/Notice";
 import { Text } from "../components/Text";
 import { useAuthState } from "../data/authStateContext";
 import { useKnownMyGroups } from "../data/homeGroupState";
-import { pushDevice, usePushState, useTaps } from "../data/push";
+import { pushDevice, pushPopup, useOpenedByLinkOrTap, usePushState, useTap } from "../data/push";
 import { useDialogOpen, usePickChecked } from "../data/screenBusy";
 import { useAppState } from "../data/useAppState";
 import { homeDecisions, homeSessionKey } from "../lib/homeDecision";
-import { POPUP_DELAY_MS, POPUP_TEXT, popupDue } from "../lib/pushPopup";
+import { POPUP_DELAY_MS, POPUP_TEXT, popupDue, popupShown, type PopupState } from "../lib/pushPopup";
 import { radius, size, space, useTheme } from "../theme";
 
-// WP60 §A5: de eenmalige vraag om meldingen. Wanneer hij komt, staat in
-// lib/pushPopup.ts. Gevraagd geldt zodra hij verschijnt.
+// WP60 §A5: de eenmalige vraag om meldingen. Wanneer hij komt en wat hij doet,
+// staat in lib/pushPopup.ts.
 export function PushPopup() {
   const { userId, sessionId } = useAuth();
   const gate = useAuthState();
@@ -25,13 +26,14 @@ export function PushPopup() {
   const pathname = usePathname();
   const push = usePushState();
   const groupCount = useKnownMyGroups(userId)?.length;
-  const { tap, opened } = useTaps();
+  const tap = useTap();
+  const opened = useOpenedByLinkOrTap();
   const dialogOpen = useDialogOpen();
   const pickChecked = usePickChecked();
   const sessionKey = homeSessionKey(userId, sessionId);
   const homeDecided = useSyncExternalStore(homeDecisions.onDecided, () => homeDecisions.isDecided(sessionKey));
   const asked = useAsked(push.ready);
-  const [visible, setVisible] = useState(false);
+  const state = useSyncExternalStore(pushPopup.onChange, pushPopup.state);
 
   const due = popupDue({
     gate,
@@ -47,21 +49,14 @@ export function PushPopup() {
   });
   const stillDue = useRef(due);
   stillDue.current = due;
-  const once = useRef(false);
 
   useEffect(() => {
-    if (!due || once.current) return;
-    const timer = setTimeout(() => {
-      once.current = true;
-      void pushDevice.markAsked().then((saved) => {
-        if (saved && stillDue.current) setVisible(true);
-      });
-    }, POPUP_DELAY_MS);
+    if (!due || !userId) return;
+    const timer = setTimeout(() => void pushPopup.show(userId, () => stillDue.current), POPUP_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [due]);
+  }, [due, userId]);
 
-  if (!visible || opened) return null;
-  return <Question onClose={() => setVisible(false)} />;
+  return popupShown(state, gate) ? <Question state={state} /> : null;
 }
 
 // Pas te lezen als de telefoon weet wie er is ingelogd. Tot dan: gevraagd.
@@ -78,19 +73,9 @@ function useAsked(ready: boolean): boolean {
   return asked;
 }
 
-function Question({ onClose }: { onClose: () => void }) {
+function Question({ state }: { state: PopupState }) {
   const { colors } = useTheme();
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-
-  async function turnOn() {
-    setBusy(true);
-    setFailed(false);
-    const outcome = await pushDevice.turnOn();
-    setBusy(false);
-    if (outcome === "failed") setFailed(true);
-    else onClose();
-  }
+  const busy = state === "busy";
 
   return (
     <Modal
@@ -99,9 +84,7 @@ function Question({ onClose }: { onClose: () => void }) {
       animationType="fade"
       statusBarTranslucent
       navigationBarTranslucent
-      onRequestClose={() => {
-        if (!busy) onClose();
-      }}
+      onRequestClose={pushPopup.later}
     >
       <SafeAreaView style={styles.scrim}>
         <View style={[styles.card, { backgroundColor: colors.surface }]}>
@@ -111,14 +94,14 @@ function Question({ onClose }: { onClose: () => void }) {
               {POPUP_TEXT.title}
             </Text>
             <View style={styles.action}>
-              <Button title={POPUP_TEXT.on} busy={busy} onPress={() => void turnOn()} />
-              {failed && <Notice kind="error" message={POPUP_TEXT.failed} />}
+              <Button title={POPUP_TEXT.on} busy={busy} onPress={() => void pushPopup.accept()} />
+              {state === "failed" && <Notice kind="error" message={POPUP_TEXT.failed} />}
             </View>
             <Pressable
               accessibilityRole="button"
               accessibilityState={{ disabled: busy }}
               disabled={busy}
-              onPress={onClose}
+              onPress={pushPopup.later}
               style={({ pressed }) => [styles.later, (pressed || busy) && styles.dim]}
             >
               <Text variant="button" color="primary">

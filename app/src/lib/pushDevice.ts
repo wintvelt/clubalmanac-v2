@@ -43,10 +43,10 @@ export function pushAvailable(o: { platform: string; firebase: boolean }): boole
   return o.platform === "ios" || (o.platform === "android" && o.firebase);
 }
 
-const TIMED_OUT = Symbol("te laat");
+export const TIMED_OUT = Symbol("te laat");
 
 /** De uitkomst van `work`, of TIMED_OUT na `ms`. Een fout blijft een fout. */
-function within<T>(work: Promise<T>, ms: number): Promise<T | typeof TIMED_OUT> {
+export function within<T>(work: Promise<T>, ms: number): Promise<T | typeof TIMED_OUT> {
   let timer: ReturnType<typeof setTimeout>;
   const late = new Promise<typeof TIMED_OUT>((resolve) => {
     timer = setTimeout(() => resolve(TIMED_OUT), ms);
@@ -91,6 +91,12 @@ export function createPushDevice(deps: {
   // Van twee aanmeldingen telt het antwoord op de laatste.
   let attempts = 0;
   let adopted = 0;
+  // Uitgezet zonder dat het te bewaren was: geldt zolang de app draait.
+  const unsavedOff = new Set<string>();
+  // Uitgelogd terwijl de opslag niet te lezen was: de bewaarde aanmelding moet
+  // weg zodra dat wel kan. En of dat ook op het toestel staat.
+  let signedOutUnread = false;
+  let markOnDisk = false;
 
   const listeners = new Set<() => void>();
   let snapshot: PushState = { ready, on: false, permission, registrationId: null };
@@ -123,9 +129,19 @@ export function createPushDevice(deps: {
   function load(): Promise<void> {
     loading ??= (async () => {
       const list = parseJson(await store.getItem(PUSH_KEYS.unregister));
-      const stored = await readRegistration(store);
+      let stored = await readRegistration(store);
+      if ((await store.getItem(PUSH_KEYS.signedOut)) !== null) signedOutUnread = markOnDisk = true;
       const ids = Array.isArray(list) ? list.filter((id): id is string => typeof id === "string") : [];
       toUnregister = [...new Set([...ids, ...toUnregister])];
+      if (signedOutUnread) {
+        if (stored) {
+          await mustUnregister(stored.registrationId);
+          await saved(() => store.deleteItem(PUSH_KEYS.registration));
+          stored = null;
+        }
+        signedOutUnread = false;
+        await clearMark();
+      }
       // Stopte de app tijdens een afmelding, dan staat het id nog op beide plekken.
       if (registration === null && stored && !toUnregister.includes(stored.registrationId)) registration = stored;
     })().catch((error: unknown) => {
@@ -151,8 +167,15 @@ export function createPushDevice(deps: {
         : store.setItem(PUSH_KEYS.unregister, JSON.stringify(toUnregister.slice(-MAX_UNREGISTER))),
     );
 
+  /** Blijft hij staan, dan ruimt een volgende start een nieuwe aanmelding op. */
+  async function clearMark(): Promise<boolean> {
+    if (markOnDisk && (await saved(() => store.deleteItem(PUSH_KEYS.signedOut)))) markOnDisk = false;
+    return !markOnDisk;
+  }
+
   async function choice(): Promise<"aan" | "uit" | null> {
     if (!session) return null;
+    if (unsavedOff.has(session.userId)) return "uit";
     const raw = await store.getItem(PUSH_KEYS.choice(session.userId));
     return raw === "aan" || raw === "uit" ? raw : null;
   }
@@ -160,6 +183,12 @@ export function createPushDevice(deps: {
   async function saveChoice(value: "aan" | "uit"): Promise<boolean> {
     const userId = session?.userId;
     return userId !== undefined && (await saved(() => store.setItem(PUSH_KEYS.choice(userId), value)));
+  }
+
+  async function saveOff(): Promise<void> {
+    for (const userId of [...unsavedOff]) {
+      if (await saved(() => store.setItem(PUSH_KEYS.choice(userId), "uit"))) unsavedOff.delete(userId);
+    }
   }
 
   // --- Afmelden ---
@@ -210,6 +239,7 @@ export function createPushDevice(deps: {
     const { userId, sessionId } = session;
     const attempt = ++attempts;
     const current = () => mine === epoch && session?.userId === userId;
+    if (!(await clearMark())) return false;
 
     const pushToken = await within(phone.token(), SERVER_WAIT_MS);
     if (pushToken === TIMED_OUT || !current()) return false;
@@ -261,6 +291,7 @@ export function createPushDevice(deps: {
       const current = () => mine === epoch && session?.userId === s.userId;
       try {
         if (!current()) return;
+        await saveOff();
         await load();
         permission = await phone.permission();
         if (registration && registration.userId !== s.userId) {
@@ -300,7 +331,10 @@ export function createPushDevice(deps: {
         if (mine !== epoch) return "off";
         if (!session) return "failed";
         await load();
+        const { userId } = session;
         if (!(await saveChoice("aan"))) return "failed";
+        if (mine !== epoch) return "off";
+        unsavedOff.delete(userId);
         permission = await phone.permission();
         if (permission === "blocked") return "blocked";
         if (permission === "ask") {
@@ -321,7 +355,11 @@ export function createPushDevice(deps: {
 
   async function turnOff(): Promise<PushOutcome> {
     epoch++;
+    const userId = session?.userId;
+    // Meteen, zodat wat intussen loopt het ook ziet.
+    if (userId) unsavedOff.add(userId);
     const kept = await saveChoice("uit");
+    if (userId && kept) unsavedOff.delete(userId);
     await load().catch(() => {});
     await dropRegistration();
     await Promise.all([stopPhone(), emptyList()]);
@@ -335,8 +373,12 @@ export function createPushDevice(deps: {
     ready = false;
     changed();
     const work = (async () => {
-      await load().catch(() => {});
+      await load().catch(async () => {
+        signedOutUnread = true;
+        if (await saved(() => store.setItem(PUSH_KEYS.signedOut, "1"))) markOnDisk = true;
+      });
       await dropRegistration();
+      if (deletedUserId) unsavedOff.delete(deletedUserId);
       if (deletedUserId) await saved(() => store.deleteItem(PUSH_KEYS.choice(deletedUserId)));
       await Promise.all([stopPhone(), emptyList()]);
     })();

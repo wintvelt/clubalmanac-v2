@@ -1,11 +1,12 @@
 import { uuid } from "expo";
 import { useEffect, useSyncExternalStore } from "react";
-import { secureBackend as store } from "../auth/deviceClerkStorage";
+import { within } from "../lib/pushDevice";
 import { pushRefusal, type PushTarget } from "../lib/pushMessage";
 import {
-  attemptFromStore,
-  attemptToStore,
+  sendAttempt,
+  sendFromStore,
   sendStep,
+  sendToStore,
   SLOW_MS,
   START,
   type Attempt,
@@ -13,6 +14,7 @@ import {
   type SendState,
 } from "../lib/pushSend";
 import { parseJson, PUSH_KEYS } from "../lib/pushStore";
+import { pushStorage as store } from "./pushStorage";
 
 // WP60 §A7: het concept en de verzending per groep. Buiten het scherm, zodat
 // een laat antwoord nog telt als de oprichter intussen ergens anders is.
@@ -58,30 +60,43 @@ async function savedKeys(): Promise<string[]> {
   return Array.isArray(value) ? value.filter((k): k is string => typeof k === "string") : [];
 }
 
-function saveAttempt(key: string, attempt: Attempt): Promise<void> {
-  const mine = era;
-  return write(async () => {
-    if (mine !== era) return;
-    const keys = await savedKeys();
-    // Eerst de sleutel onthouden: uitloggen moet de poging kunnen vinden.
-    if (!keys.includes(key)) await store.setItem(PUSH_KEYS.attempts, JSON.stringify([...keys, key]));
-    await store.setItem(key, attemptToStore(attempt));
-  });
-}
+// Wat er per sleutel op het toestel staat, voor zover deze start dat weet.
+const onDisk = new Map<string, string | null>();
 
-function dropAttempt(key: string): Promise<void> {
-  return write(async () => {
-    await store.deleteItem(key);
-    const keys = (await savedKeys()).filter((k) => k !== key);
-    if (keys.length > 0) await store.setItem(PUSH_KEYS.attempts, JSON.stringify(keys));
-    else await store.deleteItem(PUSH_KEYS.attempts);
+/** Bewaart wat er nu van te onthouden is. Waar als dat op het toestel staat. */
+async function persist(key: string): Promise<boolean> {
+  const mine = era;
+  let ok = false;
+  await write(async () => {
+    if (mine !== era) return;
+    const value = sendToStore(get(key).send);
+    if (onDisk.get(key) !== value) {
+      onDisk.delete(key);
+      const keys = await savedKeys();
+      if (value !== null) {
+        // Eerst de sleutel onthouden: uitloggen moet de poging kunnen vinden.
+        if (!keys.includes(key)) await store.setItem(PUSH_KEYS.attempts, JSON.stringify([...keys, key]));
+        await store.setItem(key, value);
+      } else {
+        await store.deleteItem(key);
+        const rest = keys.filter((k) => k !== key);
+        if (rest.length > 0) await store.setItem(PUSH_KEYS.attempts, JSON.stringify(rest));
+        else await store.deleteItem(PUSH_KEYS.attempts);
+      }
+      // Uitgelogd terwijl dit liep: dat wist alles nog.
+      if (mine !== era) return;
+      onDisk.set(key, value);
+    }
+    ok = true;
   });
+  return ok;
 }
 
 /** Uitloggen: geen concept, geen poging. */
 export function forgetSendings(): Promise<void> {
   era++;
   sendings = new Map();
+  onDisk.clear();
   for (const l of [...listeners]) l();
   return write(async () => {
     for (const key of await savedKeys()) await store.deleteItem(key);
@@ -91,9 +106,11 @@ export function forgetSendings(): Promise<void> {
 
 async function load(key: string): Promise<void> {
   const mine = era;
-  const send = attemptFromStore(await store.getItem(key).catch(() => null));
+  const raw = await store.getItem(key).catch(() => undefined);
   if (mine !== era || get(key).loaded) return;
-  set(key, { loaded: true, ...(send.step === "unknown" ? { send, draft: draftOf(send.attempt) } : {}) });
+  if (raw !== undefined) onDisk.set(key, raw);
+  const send = sendFromStore(raw ?? null);
+  set(key, { loaded: true, send, ...(send.step === "unknown" ? { draft: draftOf(send.attempt) } : {}) });
 }
 
 const draftOf = ({ title, body, target, withPhoto }: Attempt): Draft => ({ title, body, target, withPhoto });
@@ -107,8 +124,8 @@ export type SendingActions = {
   step(event: SendEvent): SendState;
   /** Een nieuwe poging met wat er nu staat. */
   attempt(withPhoto: boolean): Attempt;
-  /** Verstuurt de poging van de stap `sending`. */
-  run(call: SendCall): Promise<void>;
+  /** Verstuurt de poging van de stap `sending`; `again` na "Opnieuw proberen". */
+  run(call: SendCall, again: boolean): Promise<void>;
 };
 
 export function useSending(userId: string, groupId: string): Sending & SendingActions {
@@ -132,6 +149,7 @@ export function useSending(userId: string, groupId: string): Sending & SendingAc
     if (after === before) return after;
     // Verstuurd: een leeg formulier.
     set(key, { send: after, ...(after.step === "sent" ? { draft: NEW_DRAFT } : {}) });
+    if (sendToStore(after) !== sendToStore(before)) void persist(key);
     return after;
   };
 
@@ -147,31 +165,26 @@ export function useSending(userId: string, groupId: string): Sending & SendingAc
       set(key, { draft: { ...now.draft, ...change }, send });
     },
     attempt: (withPhoto) => ({ ...get(key).draft, withPhoto, requestId: uuid.v4() }),
-    run: async (call) => {
+    run: async (call, again) => {
       const { send } = get(key);
       if (send.step !== "sending") return;
       const { attempt } = send;
-      const { requestId } = attempt;
       const mine = era;
-      const report = (event: SendEvent) => {
-        if (mine !== era) return;
-        const before = get(key).send;
-        if (step(event) !== before && event.type !== "failed") void dropAttempt(key);
-      };
-      const slow = setTimeout(() => {
-        const now = get(key).send;
-        if (mine === era && now.step === "sending" && now.attempt.requestId === requestId) step({ type: "slow" });
-      }, SLOW_MS);
-      try {
-        await saveAttempt(key, attempt);
-        if (mine !== era) return;
-        report({ type: "answered", requestId, messageId: await call(attempt) });
-      } catch (error) {
-        const text = pushRefusal(error, "send");
-        report(text === null ? { type: "failed", requestId } : { type: "refused", requestId, text });
-      } finally {
-        clearTimeout(slow);
-      }
+      let slow: ReturnType<typeof setTimeout> | undefined;
+      const event = await sendAttempt(attempt, again, {
+        save: async () => (await within(persist(key), SLOW_MS)) === true,
+        call: (a) => {
+          slow = setTimeout(() => {
+            const now = get(key).send;
+            const same = now.step === "sending" && now.attempt.requestId === a.requestId;
+            if (mine === era && same) step({ type: "slow" });
+          }, SLOW_MS);
+          return call(a);
+        },
+        refusal: (error) => pushRefusal(error, "send"),
+      });
+      clearTimeout(slow);
+      if (mine === era) step(event);
     },
   };
 }

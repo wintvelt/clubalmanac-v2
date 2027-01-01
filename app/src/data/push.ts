@@ -3,13 +3,14 @@ import * as Notifications from "expo-notifications";
 import { useSyncExternalStore } from "react";
 import { Linking, Platform } from "react-native";
 import { isReceiving, setReceiving } from "../../modules/clubalmanac-push";
-import { secureBackend as store } from "../auth/deviceClerkStorage";
 import { createPushDevice, pushAvailable, type PushPermission } from "../lib/pushDevice";
-import { PUSH_KEYS, readRegistration } from "../lib/pushStore";
-import { tapFrom, tapFromStore, tapToStore, type Tap } from "../lib/pushTap";
+import { createPushPopup } from "../lib/pushPopup";
+import { readRegistration } from "../lib/pushStore";
+import { createTaps } from "../lib/pushTaps";
+import { pushStorage } from "./pushStorage";
 
-// WP60: de meldingen op dit toestel. De regels staan in lib/pushDevice.ts en
-// lib/pushTap.ts; hier de opslag, de backend en het systeem. Web: push.web.ts.
+// WP60: de meldingen op dit toestel. De regels staan in lib/pushDevice.ts,
+// lib/pushPopup.ts en lib/pushTaps.ts; hier de opslag, de backend en het systeem. Web: push.web.ts.
 //
 // Invariant 12: fouten van expo-notifications en Convex kunnen het push-token
 // bevatten. Nooit loggen of tonen.
@@ -102,7 +103,7 @@ function stop(): Promise<void> {
 }
 
 export const pushDevice = createPushDevice({
-  store,
+  store: pushStorage,
   server: {
     register: (pushToken, sessionId) => backend().register({ pushToken, sessionId }),
     unregister: (registrationId) => backend().unregister({ registrationId }),
@@ -155,87 +156,71 @@ export function onNewPushToken(listener: () => void): () => void {
   return () => sub.remove();
 }
 
-// --- Tikken (§A6) ----------------------------------------------------------------------
+// --- De pop-up en de tikken (§A5, §A6) -----------------------------------------------------
 
-type Taps = { tap: Tap | null; opened: boolean };
-let taps: Taps = { tap: null, opened: false };
-let handledKey: string | null = null;
-const tapListeners = new Set<() => void>();
+export const pushPopup = createPushPopup(pushDevice);
 
-function setTaps(next: Partial<Taps>): void {
-  taps = { ...taps, ...next };
-  for (const l of [...tapListeners]) l();
+// Wie er is ingelogd; `undefined` tot Clerk het weet.
+let signedIn: string | null | undefined;
+let known: () => void = () => {};
+const clerkKnows = new Promise<void>((resolve) => (known = resolve));
+
+export function setSignedIn(userId: string | null): void {
+  if (signedIn === userId) return;
+  // De vraag was voor wie er tot nu toe was ingelogd.
+  if (signedIn) pushPopup.close();
+  signedIn = userId;
+  known();
 }
 
-const quietly = (work: Promise<unknown>) => work.then(() => {}, () => {});
+/** Van wie de meldingen op deze telefoon zijn. */
+async function owner(): Promise<string | null> {
+  const stored = await readRegistration(pushStorage).catch(() => null);
+  if (stored) return stored.userId;
+  await clerkKnows;
+  return signedIn ?? null;
+}
 
-// Schrijven en wissen na elkaar, zodat een oude tik een nieuwe niet wist.
-let writing: Promise<void> = quietly(
-  (async () => {
-    handledKey = await store.getItem(PUSH_KEYS.handledTap);
-    const stored = tapFromStore(await store.getItem(PUSH_KEYS.tap));
-    if (stored && taps.tap === null) setTaps({ tap: stored });
-  })(),
-);
-const loaded = writing;
-function write(work: () => Promise<unknown>): Promise<void> {
-  writing = writing.then(() => quietly(work()));
-  return writing;
+export const pushTaps = createTaps({ store: pushStorage, owner, now: Date.now });
+export const useTap = () => useSyncExternalStore(pushTaps.onChange, pushTaps.current);
+
+// In deze start geopend door een link of een tik: dan komt de vraag om meldingen niet.
+let opened = false;
+const openedListeners = new Set<() => void>();
+function markOpened(): void {
+  opened = true;
+  for (const l of [...openedListeners]) l();
+  pushPopup.close();
+}
+
+export function useOpenedByLinkOrTap(): boolean {
+  return useSyncExternalStore(
+    (l) => {
+      openedListeners.add(l);
+      return () => {
+        openedListeners.delete(l);
+      };
+    },
+    () => opened,
+  );
 }
 
 async function receive(response: Notifications.NotificationResponse): Promise<void> {
   // Meteen: de vraag om meldingen komt hier niet overheen.
-  setTaps({ opened: true });
-  const tap = tapFrom(response, Date.now());
-  await loaded;
-  if (tap && tap.key !== handledKey && tap.key !== taps.tap?.key) {
-    setTaps({ tap });
-    await write(() => store.setItem(PUSH_KEYS.tap, tapToStore(tap)));
-  }
+  markOpened();
+  await pushTaps.receive(response);
   Notifications.clearLastNotificationResponse();
-}
-
-/** De tik die nog moet openen, en of deze start door een link of tik kwam. */
-export function useTaps(): Taps {
-  return useSyncExternalStore(
-    (l) => {
-      tapListeners.add(l);
-      return () => {
-        tapListeners.delete(l);
-      };
-    },
-    () => taps,
-  );
-}
-
-export const currentTap = () => taps.tap;
-export const handledTapKey = () => handledKey;
-
-/** Geopend of vervallen: deze tik komt niet terug. */
-export function finishTap(tap: Tap): void {
-  handledKey = tap.key;
-  if (taps.tap?.key === tap.key) setTaps({ tap: null });
-  void write(async () => {
-    await store.setItem(PUSH_KEYS.handledTap, tap.key);
-    if (taps.tap === null) await store.deleteItem(PUSH_KEYS.tap);
-  });
-}
-
-/** Uitloggen: de tik was voor wie er ingelogd was. */
-export function forgetTap(): Promise<void> {
-  if (taps.tap) handledKey = taps.tap.key;
-  setTaps({ tap: null });
-  return write(() => store.deleteItem(PUSH_KEYS.tap));
 }
 
 // --- Bij de start ----------------------------------------------------------------------
 
 if (PUSH_AVAILABLE) {
+  void pushTaps.loaded();
   Notifications.setNotificationHandler({
     // Met de app open: een gewone banner met geluid, zonder teller. Na
     // uitloggen niets.
     handleNotification: async () => {
-      const show = (await readRegistration(store).catch(() => null)) !== null;
+      const show = (await readRegistration(pushStorage).catch(() => null)) !== null;
       return { shouldShowBanner: show, shouldShowList: show, shouldPlaySound: show, shouldSetBadge: false };
     },
   });
@@ -243,9 +228,9 @@ if (PUSH_AVAILABLE) {
   Notifications.addNotificationResponseReceivedListener((r) => void receive(r));
   const first = Notifications.getLastNotificationResponse();
   if (first) void receive(first);
-  Linking.addEventListener("url", () => setTaps({ opened: true }));
+  Linking.addEventListener("url", markOpened);
   void Linking.getInitialURL().then(
-    (url) => url && setTaps({ opened: true }),
+    (url) => url && markOpened(),
     () => {},
   );
 }

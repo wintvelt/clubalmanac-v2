@@ -4,28 +4,25 @@ import { router, usePathname } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../convexApi";
 import { homeDecisions, homeSessionKey } from "../lib/homeDecision";
-import { isModalPath, OPEN_TAP_CONFIRMATION, tapDecision } from "../lib/pushTap";
+import { isModalPath, OPEN_TAP_CONFIRMATION } from "../lib/pushTap";
+import { createTapFlow } from "../lib/pushTaps";
 import { useAuthState } from "./authStateContext";
 import { askConfirmation } from "./confirm";
 import { useOnline } from "./online";
-import {
-  currentTap,
-  finishTap,
-  handledTapKey,
-  onNewPushToken,
-  PUSH_AVAILABLE,
-  pushDevice,
-  setPushServer,
-  useTaps,
-} from "./push";
+import { onNewPushToken, PUSH_AVAILABLE, pushDevice, pushTaps, setPushServer, setSignedIn, useTap } from "./push";
+import { useDialogOpen } from "./screenBusy";
 import { useAppState } from "./useAppState";
 
 // WP60 §A4: ook zonder login. Meldt af wat nog openstaat: bij elke start en
-// zodra er weer internet is.
+// zodra er weer internet is. En vertelt wie er is ingelogd.
 export function PushFlusher() {
   const register = useMutation(api.push.register);
   const unregister = useMutation(api.push.unregister);
   const online = useOnline();
+  const { isLoaded, userId } = useAuth();
+  useEffect(() => {
+    if (isLoaded) setSignedIn(userId ?? null);
+  }, [isLoaded, userId]);
   useEffect(() => {
     setPushServer({ register, unregister });
   }, [register, unregister]);
@@ -53,41 +50,33 @@ export function PushSessionRunner() {
   return null;
 }
 
-// WP60 §A6: een tik op een melding. Staat in de navigator, dus pas als de app
-// een scherm kan tonen; tot dan wacht de tik (data/push.ts).
+// WP60 §A6: een tik op een melding. Staat in de navigator, ook bij een haperende
+// verbinding en uitgelogd; lib/pushTaps.ts beslist wanneer hij opent. De stroom
+// zelf staat hier los van: er is dan nooit een tweede vraag.
+let here: { pathname: string; session: string | null } = { pathname: "/", session: null };
+const tapFlow = createTapFlow({
+  taps: pushTaps,
+  ask: () => askConfirmation(OPEN_TAP_CONFIRMATION),
+  now: Date.now,
+  open: (path) => {
+    // De keuze van Home gaat niet over het doel heen.
+    homeDecisions.markDecided(here.session);
+    if (isModalPath(here.pathname) && router.canGoBack()) router.back();
+    router.push(path, { withAnchor: true });
+  },
+});
+
 export function PushTapHandler() {
   const gate = useAuthState();
   const { userId, sessionId } = useAuth();
   const pathname = usePathname();
-  const { tap } = useTaps();
-  const asking = useRef(false);
-  const here = useRef(pathname);
-  here.current = pathname;
-
+  const covered = useDialogOpen();
+  const tap = useTap();
   useEffect(() => {
-    if (!tap || asking.current) return;
-    const open = (path: string) => {
-      // De keuze van Home gaat niet over het doel heen.
-      homeDecisions.markDecided(homeSessionKey(userId, sessionId));
-      if (isModalPath(here.current) && router.canGoBack()) router.back();
-      router.push(path, { withAnchor: true });
-    };
-    const decision = tapDecision({ tap, gate, pathname, now: Date.now(), handledKey: handledTapKey() });
-    if (decision.do === "wait") return;
-    if (decision.do !== "ask") {
-      finishTap(tap);
-      if (decision.do === "open") open(decision.path);
-      return;
-    }
-    asking.current = true;
-    void askConfirmation(OPEN_TAP_CONFIRMATION).then((yes) => {
-      asking.current = false;
-      // Kwam er intussen een nieuwere tik, dan geldt die.
-      const latest = currentTap();
-      if (!latest) return;
-      finishTap(latest);
-      if (yes) open(latest.path);
-    });
-  }, [tap, gate, pathname, userId, sessionId]);
+    here = { pathname, session: homeSessionKey(userId, sessionId) };
+    tapFlow.check({ gate, userId: userId ?? null, pathname, covered });
+  }, [tap, gate, userId, sessionId, pathname, covered]);
+  // Zonder navigator opent er niets, ook niet na een antwoord op de vraag.
+  useEffect(() => () => tapFlow.check({ gate: "loading", userId: null, pathname: "/", covered: false }), []);
   return null;
 }

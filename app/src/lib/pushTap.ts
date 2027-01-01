@@ -6,7 +6,8 @@ import type { GateState } from "./startupState";
 // WP60 §A6, invarianten 6 en 7: van een tik op een melding naar een scherm. Wat
 // in een melding zit, is niet te vertrouwen: het pad komt alleen uit soort en id.
 
-export type Tap = { key: string; path: string; at: number };
+/** `userId`: voor wie de melding was. */
+export type Tap = { key: string; path: string; at: number; userId: string };
 
 /** Gelijk aan DEFAULT_ACTION_IDENTIFIER van expo-notifications. */
 export const DEFAULT_TAP = "expo.modules.notifications.actions.DEFAULT";
@@ -48,11 +49,12 @@ export function tapFrom(
     notification: { date: number; request: { identifier: string; content: { data?: unknown } } };
   },
   now: number,
+  userId: string,
 ): Tap | null {
   if (r.actionIdentifier !== DEFAULT_TAP) return null;
   const { date, request } = r.notification;
   const path = pushTargetPath(request.content.data);
-  return path === null ? null : { key: `${request.identifier}@${date}`, path, at: now };
+  return path === null ? null : { key: `${request.identifier}@${date}`, path, at: now, userId };
 }
 
 const trimmed = (pathname: string) => pathname.replace(/\/+$/, "") || "/";
@@ -60,18 +62,24 @@ const trimmed = (pathname: string) => pathname.replace(/\/+$/, "") || "/";
 export function tapDecision(i: {
   tap: Tap;
   gate: GateState;
+  userId: string | null;
   pathname: string;
   now: number;
-  handledKey: string | null;
+  /** Er staat een blad, menu of venster open. */
+  covered: boolean;
 }): { do: "wait" | "drop" } | { do: "open" | "ask"; path: string } {
   const { tap } = i;
-  if (tap.key === i.handledKey || i.now - tap.at > TAP_KEEP_MS) return { do: "drop" };
+  const age = i.now - tap.at;
+  if (age < 0 || age > TAP_KEEP_MS) return { do: "drop" };
   if (i.gate !== "ready") return { do: "wait" };
+  if (tap.userId !== i.userId) return { do: "drop" };
+  if (i.covered) return { do: "wait" };
   if (trimmed(i.pathname) === tap.path) return { do: "drop" };
   return { do: keepsWork(i.pathname) ? "ask" : "open", path: tap.path };
 }
 
-// Schermen waar iets half ingevuld kan staan. `*` is een id.
+// Schermen waar iets half ingevuld kan staan. `*` is een id. Bericht sturen niet:
+// dat concept blijft staan (data/pushSending.ts).
 const WORK_PATHS = [
   "toevoegen",
   "nieuwe-groep",
@@ -85,9 +93,6 @@ const WORK_PATHS = [
   "groep/*/album/*/locatie/*",
   "mijn-fotos/draaien/*",
   "mijn-fotos/locatie/*",
-  "groep/*/bericht",
-  "groep/*/bericht/doel",
-  "groep/*/bericht/doel/*",
   "profiel/verwijderen",
   "instellingen/ideeen",
   "instellingen/problemen",
@@ -116,7 +121,9 @@ export function tapToStore(t: Tap): string {
 export function tapFromStore(raw: string | null): Tap | null {
   const value = parseJson(raw);
   if (!isRecord(value)) return null;
-  const { key, path, at } = value;
-  if (typeof key !== "string" || typeof path !== "string" || typeof at !== "number") return null;
-  return path.startsWith("/groep/") ? { key, path, at } : null;
+  const { key, path, at, userId } = value;
+  if (typeof key !== "string" || typeof path !== "string" || typeof at !== "number" || typeof userId !== "string") {
+    return null;
+  }
+  return path.startsWith("/groep/") ? { key, path, at, userId } : null;
 }

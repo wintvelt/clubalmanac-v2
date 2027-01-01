@@ -66,8 +66,12 @@ function waitsFor(s: SendState, requestId: string): s is Extract<SendState, { st
   return (s.step === "sending" || s.step === "unknown") && s.attempt.requestId === requestId;
 }
 
-export function attemptToStore(a: Attempt): string {
-  return JSON.stringify(a);
+/** Wat een herstart moet overleven; `null` is niets. */
+export function sendToStore(s: SendState): string | null {
+  if (s.step === "sent") return null;
+  const { afterUnknown } = s;
+  if (s.step === "sending" || s.step === "unknown") return JSON.stringify({ attempt: s.attempt, afterUnknown });
+  return afterUnknown ? JSON.stringify({ afterUnknown }) : null;
 }
 
 function targetFrom(value: unknown): PushTarget | null {
@@ -78,10 +82,8 @@ function targetFrom(value: unknown): PushTarget | null {
   return null;
 }
 
-/** Een bewaarde poging kreeg nooit antwoord: onbekend. Onleesbaar: gewoon beginnen. */
-export function attemptFromStore(raw: string | null): SendState {
-  const value = parseJson(raw);
-  if (!isRecord(value)) return START;
+function attemptFrom(value: unknown): Attempt | null {
+  if (!isRecord(value)) return null;
   const { requestId, title, body, withPhoto } = value;
   const target = targetFrom(value.target);
   if (
@@ -91,7 +93,44 @@ export function attemptFromStore(raw: string | null): SendState {
     typeof withPhoto !== "boolean" ||
     target === null
   ) {
-    return START;
+    return null;
   }
-  return { step: "unknown", attempt: { requestId, title, body, target, withPhoto }, afterUnknown: false };
+  return { requestId, title, body, target, withPhoto };
+}
+
+/** Een bewaarde poging kreeg nooit antwoord: onbekend. Onleesbaar: gewoon beginnen. */
+export function sendFromStore(raw: string | null): SendState {
+  const value = parseJson(raw);
+  if (!isRecord(value)) return START;
+  const afterUnknown = value.afterUnknown === true;
+  const attempt = attemptFrom(value.attempt);
+  if (attempt) return { step: "unknown", attempt, afterUnknown };
+  return afterUnknown ? editing(true) : START;
+}
+
+export const NOT_SAVED = "Er is niets verstuurd. Je telefoon kon het bericht niet bewaren. Probeer het opnieuw.";
+
+/**
+ * Eén keer versturen, en wat daarop volgt. Eerst bewaren: anders weet de app na
+ * een herstart niet dat dit bericht misschien al weg is. `again`: deze poging is
+ * al bewaard, en misschien al verstuurd.
+ */
+export async function sendAttempt(
+  attempt: Attempt,
+  again: boolean,
+  d: {
+    save(): Promise<boolean>;
+    call(attempt: Attempt): Promise<string>;
+    /** De tekst als de backend weigerde; `null` als er geen antwoord was. */
+    refusal(error: unknown): string | null;
+  },
+): Promise<SendEvent> {
+  const { requestId } = attempt;
+  if (!again && !(await d.save().catch(() => false))) return { type: "refused", requestId, text: NOT_SAVED };
+  try {
+    return { type: "answered", requestId, messageId: await d.call(attempt) };
+  } catch (error) {
+    const text = d.refusal(error);
+    return text === null ? { type: "failed", requestId } : { type: "refused", requestId, text };
+  }
 }

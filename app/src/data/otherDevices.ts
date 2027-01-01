@@ -28,6 +28,7 @@ export function useStopOtherDevices(): (verify: () => Promise<boolean>) => Promi
         await latest.find((s) => s.id === id)?.revoke();
       },
       verify,
+      registrationId: () => pushDevice.state().registrationId,
       stopPhones: (registrationId) => stopOtherPhones({ registrationId }),
     });
   };
