@@ -694,11 +694,18 @@ describe("downloadHeaderText en goneText: de kop van de downloadpagina (besluit 
     expect(downloadHeaderText({ open: false, endsAt: END, closedAt: null }, [], NOW_DEC)).toBe("Gesloten · nog geen originelen");
   });
 
-  it("goneText: dit jaar zonder jaar, een ander jaar met het jaar, in Nederlandse tijd", () => {
-    expect(goneText(endOfDutchDay({ year: 2026, month: 12, day: 14 }), NOW)).toBe("weg op 14 december");
-    expect(goneText(endOfDutchDay({ year: 2027, month: 11, day: 30 }), NOW)).toBe("weg op 30 november 2027");
+  it("in het jaar van weggaan staat het jaar er nog steeds bij", () => {
+    const list = [orig("a", { bytes: 1_600_000_000, goneAt: endOfDutchDay({ year: 2027, month: 11, day: 27 }) })];
+    expect(downloadHeaderText(closed, list, Date.UTC(2027, 0, 1, 12, 0))).toBe(
+      "Gesloten op 30 november 2026 · 1 origineel · 1,6 GB · weg op 27 november 2027",
+    );
+  });
+
+  it("goneText: altijd met het jaar, in Nederlandse tijd", () => {
+    expect(goneText(endOfDutchDay({ year: 2026, month: 12, day: 14 }))).toBe("weg op 14 december 2026");
+    expect(goneText(endOfDutchDay({ year: 2027, month: 11, day: 30 }))).toBe("weg op 30 november 2027");
     // 23:30 UTC in de winter is in Nederland al de volgende dag.
-    expect(goneText(Date.UTC(2026, 11, 13, 23, 30), NOW)).toBe("weg op 14 december");
+    expect(goneText(Date.UTC(2026, 11, 13, 23, 30))).toBe("weg op 14 december 2026");
   });
 });
 
@@ -773,8 +780,8 @@ describe("downloadStatusText: per rij (fix-cyclus 1, punt 2)", () => {
   it("binnen: 'weg op …'; onderweg: 'Onderweg · weg op …'", () => {
     const binnen = orig("a", { goneAt: endOfDutchDay({ year: 2027, month: 11, day: 30 }) });
     const onderweg = orig("b", { status: "onderweg", goneAt: endOfDutchDay({ year: 2026, month: 12, day: 14 }) });
-    expect(downloadStatusText(binnen, NOW)).toBe("weg op 30 november 2027");
-    expect(downloadStatusText(onderweg, NOW)).toBe("Onderweg · weg op 14 december");
+    expect(downloadStatusText(binnen)).toBe("weg op 30 november 2027");
+    expect(downloadStatusText(onderweg)).toBe("Onderweg · weg op 14 december 2026");
   });
 });
 

@@ -1221,7 +1221,7 @@ export function formatBytes(bytes: number): string;
 
 export type ProjectOriginal = { originalId: string; ownerName: string; mine: boolean; status: "onderweg" | "binnen";
   durationMs: number; submittedAt: number; takenAt: number | null; bytes: number; goneAt: number };   // = een rij uit filmProjects.get
-export function goneText(goneAt: number, now: number): string;                 // "weg op 30 november 2027"
+export function goneText(goneAt: number): string;                              // "weg op 30 november 2027", altijd met het jaar
 export function downloadHeaderText(project: { open: boolean; endsAt: number; closedAt: number | null },
   originals: readonly ProjectOriginal[], now: number): string;
 export const START_BUTTON: { title: string; icon: "key"; accessibilityLabel: string };
@@ -1366,7 +1366,7 @@ export type RoundTargets =
       videoResult: boolean; tooLong: number };
 export function roundTargets(input: { photos: number; videos: number; tooLong: number; album: ChosenAlbumRef | null;
   openProjects: readonly OpenFilmProject[] | undefined; originals: boolean }): RoundTargets;   // videos: die meegaan
-export function downloadStatusText(original: ProjectOriginal, now: number): string;
+export function downloadStatusText(original: ProjectOriginal): string;
 export function downloadAll(ids: readonly string[], download: (id: string) => Promise<string | null>,
   pause: () => Promise<void>): Promise<Map<string, string>>;   // download: null = gelukt, anders de tekst
 export function deleteMessage(input: { count: number; videos: number }): string;              // photoActions.ts

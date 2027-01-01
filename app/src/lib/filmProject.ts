@@ -495,8 +495,8 @@ export function downloadAllIds(originals: readonly ProjectOriginal[]): string[] 
 }
 
 /** Per rij van de downloadpagina: "weg op …", of onderweg "Onderweg · weg op …" (fix-cyclus 1, punt 2). */
-export function downloadStatusText(original: ProjectOriginal, now: number): string {
-  const gone = goneText(original.goneAt, now);
+export function downloadStatusText(original: ProjectOriginal): string {
+  const gone = goneText(original.goneAt);
   return original.status === "binnen" ? gone : `Onderweg · ${gone}`;
 }
 
@@ -524,9 +524,13 @@ export async function downloadAll(
   return errors;
 }
 
-/** "weg op 30 november 2027" (het jaar alleen als het niet dit jaar is). */
-export function goneText(goneAt: number, now: number): string {
-  return `weg op ${dayMonth(dutchDayOf(goneAt), now)}`;
+/**
+ * "weg op 30 november 2027", altijd met het jaar: een origineel gaat een jaar
+ * na binnenkomst weg, dus zonder jaar lijkt het alsof het al weg had moeten zijn.
+ */
+export function goneText(goneAt: number): string {
+  const day = dutchDayOf(goneAt);
+  return `weg op ${day.day} ${MONTHS[day.month - 1]} ${day.year}`;
 }
 
 /** De kop van de downloadpagina (mockup 5). Aantal, grootte en "weg op" tellen alleen wat binnen is. */
@@ -545,7 +549,7 @@ export function downloadHeaderText(
   const count = received.length === 1 ? "1 origineel" : `${received.length} originelen`;
   const bytes = received.reduce((sum, o) => sum + o.bytes, 0);
   const firstGone = Math.min(...received.map((o) => o.goneAt));
-  return `${head} · ${count} · ${formatBytes(bytes)} · ${goneText(firstGone, now)}`;
+  return `${head} · ${count} · ${formatBytes(bytes)} · ${goneText(firstGone)}`;
 }
 
 // --- bevestigingen en weigeringen (38c-8, 38c-12) ------------------------------------------
