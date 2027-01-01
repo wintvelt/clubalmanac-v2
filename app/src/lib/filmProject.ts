@@ -494,10 +494,19 @@ export function downloadAllIds(originals: readonly ProjectOriginal[]): string[] 
     .map((o) => o.originalId);
 }
 
-/** Per rij van de downloadpagina: "weg op …", of onderweg "Onderweg · weg op …" (fix-cyclus 1, punt 2). */
-export function downloadStatusText(original: ProjectOriginal): string {
-  const gone = goneText(original.goneAt);
-  return original.status === "binnen" ? gone : `Onderweg · ${gone}`;
+/**
+ * Per rij van de downloadpagina: de feiten onder elkaar, elk met een eigen
+ * label. Zonder opnamedatum staat er wanneer het filmpje is ingestuurd; met
+ * opnamedatum niet, want dat is een jaar vóór "Weg op".
+ */
+export function downloadFacts(original: ProjectOriginal, now: number): Fact[] {
+  const taken = takenText(original.takenAt, now);
+  return [
+    taken
+      ? { label: "Opgenomen", value: taken }
+      : { label: "Ingestuurd", value: submittedDayText(original.submittedAt, now) },
+    { label: "Weg op", value: fullDay(dutchDayOf(original.goneAt)) },
+  ];
 }
 
 /**
@@ -524,47 +533,44 @@ export async function downloadAll(
   return errors;
 }
 
-/**
- * "weg op 30 november 2027", altijd met het jaar: een origineel gaat een jaar
- * na binnenkomst weg, dus zonder jaar lijkt het alsof het al weg had moeten zijn.
- */
-export function goneText(goneAt: number): string {
-  const day = dutchDayOf(goneAt);
-  return `weg op ${day.day} ${MONTHS[day.month - 1]} ${day.year}`;
+/** Altijd met het jaar: een origineel gaat pas een jaar na binnenkomst weg. */
+function fullDay(day: Day): string {
+  return `${day.day} ${MONTHS[day.month - 1]} ${day.year}`;
 }
 
+/** Een feit met een eigen label, op een eigen regel. */
+export type Fact = { label: string; value: string };
+
 /**
- * In de kop: "originelen weg tussen 27 november en 10 december 2027". Elk
- * origineel gaat op zijn eigen dag weg, dus één datum zou voor alles lijken te
- * gelden. Gaat alles op dezelfde dag weg: "origineel weg op …" of "originelen weg op …".
+ * Elk origineel gaat op zijn eigen dag weg, dus één datum zou voor alles
+ * lijken te gelden: "Weg tussen: 27 nov en 10 dec 2027". Gaat alles op dezelfde
+ * dag weg: "Weg op: 27 november 2027".
  */
-function goneRangeText(goneAts: readonly number[]): string {
-  const noun = goneAts.length === 1 ? "origineel" : "originelen";
-  const first = Math.min(...goneAts);
-  const last = Math.max(...goneAts);
-  const from = dutchDayOf(first);
-  const to = dutchDayOf(last);
-  if (from.year === to.year && from.month === to.month && from.day === to.day) return `${noun} ${goneText(first)}`;
-  const fromText = `${from.day} ${MONTHS[from.month - 1]}${from.year === to.year ? "" : ` ${from.year}`}`;
-  return `${noun} weg tussen ${fromText} en ${to.day} ${MONTHS[to.month - 1]} ${to.year}`;
+function goneFact(goneAts: readonly number[]): Fact {
+  const from = dutchDayOf(Math.min(...goneAts));
+  const to = dutchDayOf(Math.max(...goneAts));
+  if (sameDay(from, to)) return { label: "Weg op", value: fullDay(to) };
+  const short = (day: Day) => `${day.day} ${SHORT_MONTHS[day.month - 1]}`;
+  const first = from.year === to.year ? short(from) : `${short(from)} ${from.year}`;
+  return { label: "Weg tussen", value: `${first} en ${short(to)} ${to.year}` };
 }
 
-/** De kop van de downloadpagina (mockup 5). Aantal, grootte en "weg op" tellen alleen wat binnen is. */
-export function downloadHeaderText(
+/** De kop van de downloadpagina: de feiten onder elkaar. Aantal, grootte en "Weg" tellen alleen wat binnen is. */
+export function downloadHeaderFacts(
   project: { open: boolean; endsAt: number; closedAt: number | null },
   originals: readonly ProjectOriginal[],
-  now: number,
-): string {
-  const head = project.open
-    ? projectStatusText(project, now)
-    : project.closedAt === null
-      ? "Gesloten"
-      : `Gesloten op ${dayMonth(dutchDayOf(project.closedAt), now)}`;
+): Fact[] {
+  const facts: Fact[] = [];
+  if (project.open) facts.push({ label: "Open tot", value: fullDay(dutchDayOf(project.endsAt)) });
+  else if (project.closedAt !== null) facts.push({ label: "Gesloten op", value: fullDay(dutchDayOf(project.closedAt)) });
   const received = originals.filter((o) => o.status === "binnen");
-  if (received.length === 0) return `${head} · nog geen originelen`;
-  const count = received.length === 1 ? "1 origineel" : `${received.length} originelen`;
-  const bytes = received.reduce((sum, o) => sum + o.bytes, 0);
-  return `${head} · ${count} · ${formatBytes(bytes)} · ${goneRangeText(received.map((o) => o.goneAt))}`;
+  if (received.length === 0) return [...facts, { label: "Originelen", value: "nog geen" }];
+  return [
+    ...facts,
+    { label: "Originelen", value: String(received.length) },
+    { label: "Grootte", value: formatBytes(received.reduce((sum, o) => sum + o.bytes, 0)) },
+    goneFact(received.map((o) => o.goneAt)),
+  ];
 }
 
 // --- bevestigingen en weigeringen (38c-8, 38c-12) ------------------------------------------

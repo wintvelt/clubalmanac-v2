@@ -9,15 +9,14 @@ import {
   closeConfirmation,
   downloadAll,
   downloadAllIds,
-  downloadHeaderText,
+  downloadHeaderFacts,
   downloadRows,
-  downloadStatusText,
+  downloadFacts,
   dutchDayOf,
   endDayRange,
   endOfDutchDay,
   filmRefusalText,
   formatBytes,
-  goneText,
   groupFilmView,
   mineRows,
   originalMetaText,
@@ -652,69 +651,67 @@ describe("downloadRows: de volgorde van de bestandsnamen (38c-9)", () => {
   });
 });
 
-describe("downloadHeaderText en goneText: de kop van de downloadpagina (besluit 3 na A, mockup 5)", () => {
+describe("downloadHeaderFacts: de kop van de downloadpagina (besluit 3 na A)", () => {
   const CLOSED_AT = endOfDutchDay({ year: 2026, month: 11, day: 30 });
-  const NOW_DEC = Date.UTC(2026, 11, 2, 11, 0);
   const closed = { open: false, endsAt: CLOSED_AT, closedAt: CLOSED_AT };
+  const closedFact = { label: "Gesloten op", value: "30 november 2026" };
+  const none = { label: "Originelen", value: "nog geen" };
+  const at = (year: number, month: number, day: number, bytes = 1_000_000_000) =>
+    orig("a", { bytes, goneAt: endOfDutchDay({ year, month, day }) });
 
-  it("gesloten: 'Gesloten op [dag] · [n] originelen · [grootte] · originelen weg tussen [eerste] en [laatste datum]'", () => {
-    const list = [
-      orig("a", { bytes: 9_000_000_000, goneAt: endOfDutchDay({ year: 2027, month: 12, day: 3 }) }),
-      orig("b", { bytes: 5_600_000_000, goneAt: endOfDutchDay({ year: 2027, month: 11, day: 30 }) }),
-    ];
-    expect(downloadHeaderText(closed, list, NOW_DEC)).toBe("Gesloten op 30 november · 2 originelen · 14,6 GB · originelen weg tussen 30 november en 3 december 2027");
+  it("gesloten: dag van sluiten, aantal, grootte, en de eerste en laatste dag van weggaan", () => {
+    expect(downloadHeaderFacts(closed, [at(2027, 12, 3, 9_000_000_000), at(2027, 11, 30, 5_600_000_000)])).toEqual([
+      closedFact,
+      { label: "Originelen", value: "2" },
+      { label: "Grootte", value: "14,6 GB" },
+      { label: "Weg tussen", value: "30 nov en 3 dec 2027" },
+    ]);
   });
 
-  it("telt alleen wat binnen is: aantal, grootte en de datum van weggaan", () => {
+  it("telt alleen wat binnen is: aantal, grootte en de dag van weggaan", () => {
     const list = [
-      orig("a", { bytes: 1_200_000_000, goneAt: endOfDutchDay({ year: 2027, month: 11, day: 30 }) }),
+      at(2027, 11, 30, 1_200_000_000),
       orig("b", { status: "onderweg", bytes: 3_000_000_000, goneAt: endOfDutchDay({ year: 2026, month: 12, day: 14 }) }),
     ];
-    expect(downloadHeaderText(closed, list, NOW_DEC)).toBe("Gesloten op 30 november · 1 origineel · 1,2 GB · origineel weg op 30 november 2027");
+    expect(downloadHeaderFacts(closed, list)).toEqual([
+      closedFact,
+      { label: "Originelen", value: "1" },
+      { label: "Grootte", value: "1,2 GB" },
+      { label: "Weg op", value: "30 november 2027" },
+    ]);
   });
 
-  it("nog niets binnen: alleen de stand en 'nog geen originelen'", () => {
-    expect(downloadHeaderText(closed, [orig("b", { status: "onderweg" })], NOW_DEC)).toBe("Gesloten op 30 november · nog geen originelen");
-    expect(downloadHeaderText(closed, [], NOW_DEC)).toBe("Gesloten op 30 november · nog geen originelen");
+  it("weg op dezelfde dag: één datum; over de jaarwisseling: beide jaren", () => {
+    expect(downloadHeaderFacts(closed, [at(2027, 11, 27), at(2027, 11, 27)]).at(-1)).toEqual({ label: "Weg op", value: "27 november 2027" });
+    expect(downloadHeaderFacts(closed, [at(2027, 11, 27), at(2028, 1, 2)]).at(-1)).toEqual({
+      label: "Weg tussen",
+      value: "27 nov 2027 en 2 jan 2028",
+    });
   });
 
-  it("open: 'Open tot …' vooraan", () => {
-    const open = { open: true, endsAt: END, closedAt: null };
-    expect(downloadHeaderText(open, [orig("a", { bytes: 410_000_000, goneAt: endOfDutchDay({ year: 2027, month: 11, day: 20 }) })], NOW)).toBe(
-      "Open tot 30 november · 1 origineel · 410 MB · origineel weg op 20 november 2027",
-    );
+  it("in Nederlandse tijd: 23:30 UTC in de winter is al de volgende dag", () => {
+    expect(downloadHeaderFacts(closed, [orig("a", { goneAt: Date.UTC(2027, 11, 13, 23, 30) })]).at(-1)).toEqual({
+      label: "Weg op",
+      value: "14 december 2027",
+    });
   });
 
-  it("eerder gesloten dan de einddatum: de datum van sluiten, niet de einddatum", () => {
+  it("nog niets binnen: alleen de stand en 'nog geen'", () => {
+    expect(downloadHeaderFacts(closed, [orig("b", { status: "onderweg" })])).toEqual([closedFact, none]);
+    expect(downloadHeaderFacts(closed, [])).toEqual([closedFact, none]);
+  });
+
+  it("open: 'Open tot'", () => {
+    expect(downloadHeaderFacts({ open: true, endsAt: END, closedAt: null }, [])).toEqual([{ label: "Open tot", value: "30 november 2026" }, none]);
+  });
+
+  it("eerder gesloten dan de einddatum: de dag van sluiten, niet de einddatum", () => {
     const early = { open: false, endsAt: endOfDutchDay({ year: 2026, month: 12, day: 20 }), closedAt: Date.UTC(2026, 10, 27, 15, 0) };
-    expect(downloadHeaderText(early, [], NOW_DEC)).toBe("Gesloten op 27 november · nog geen originelen");
+    expect(downloadHeaderFacts(early, [])).toEqual([{ label: "Gesloten op", value: "27 november 2026" }, none]);
   });
 
-  it("gesloten zonder datum (oude stand): alleen 'Gesloten'", () => {
-    expect(downloadHeaderText({ open: false, endsAt: END, closedAt: null }, [], NOW_DEC)).toBe("Gesloten · nog geen originelen");
-  });
-
-  it("in het jaar van weggaan staat het jaar er nog steeds bij", () => {
-    const list = [orig("a", { bytes: 1_600_000_000, goneAt: endOfDutchDay({ year: 2027, month: 11, day: 27 }) })];
-    expect(downloadHeaderText(closed, list, Date.UTC(2027, 0, 1, 12, 0))).toBe(
-      "Gesloten op 30 november 2026 · 1 origineel · 1,6 GB · origineel weg op 27 november 2027",
-    );
-  });
-
-  it("alles op dezelfde dag weg: één datum; over de jaarwisseling: beide jaren", () => {
-    const at = (day: { year: number; month: number; day: number }) => orig("a", { bytes: 1_000_000_000, goneAt: endOfDutchDay(day) });
-    const nov = at({ year: 2027, month: 11, day: 27 });
-    expect(downloadHeaderText(closed, [nov, { ...nov, originalId: "b" }], NOW_DEC)).toContain(" · originelen weg op 27 november 2027");
-    expect(downloadHeaderText(closed, [nov, at({ year: 2028, month: 1, day: 2 })], NOW_DEC)).toContain(
-      " · originelen weg tussen 27 november 2027 en 2 januari 2028",
-    );
-  });
-
-  it("goneText: altijd met het jaar, in Nederlandse tijd", () => {
-    expect(goneText(endOfDutchDay({ year: 2026, month: 12, day: 14 }))).toBe("weg op 14 december 2026");
-    expect(goneText(endOfDutchDay({ year: 2027, month: 11, day: 30 }))).toBe("weg op 30 november 2027");
-    // 23:30 UTC in de winter is in Nederland al de volgende dag.
-    expect(goneText(Date.UTC(2026, 11, 13, 23, 30))).toBe("weg op 14 december 2026");
+  it("gesloten zonder datum (oude stand): geen dag van sluiten", () => {
+    expect(downloadHeaderFacts({ open: false, endsAt: END, closedAt: null }, [])).toEqual([none]);
   });
 });
 
@@ -785,12 +782,23 @@ describe("de kleur van de sleutel (feedback na besluit 27, punt 1)", () => {
   });
 });
 
-describe("downloadStatusText: per rij (fix-cyclus 1, punt 2)", () => {
-  it("binnen: 'weg op …'; onderweg: 'Onderweg · weg op …'", () => {
-    const binnen = orig("a", { goneAt: endOfDutchDay({ year: 2027, month: 11, day: 30 }) });
-    const onderweg = orig("b", { status: "onderweg", goneAt: endOfDutchDay({ year: 2026, month: 12, day: 14 }) });
-    expect(downloadStatusText(binnen)).toBe("weg op 30 november 2027");
-    expect(downloadStatusText(onderweg)).toBe("Onderweg · weg op 14 december 2026");
+describe("downloadFacts: per rij de feiten met een eigen label", () => {
+  const goneAt = endOfDutchDay({ year: 2027, month: 12, day: 5 });
+
+  it("opgenomen (kloktijd van de camera) en weg op, altijd met het jaar", () => {
+    const o = orig("a", { takenAt: Date.UTC(2026, 10, 7, 4, 36), goneAt });
+    expect(downloadFacts(o, Date.UTC(2027, 0, 1, 12, 0))).toEqual([
+      { label: "Opgenomen", value: "7 nov 2026 04:36" },
+      { label: "Weg op", value: "5 december 2027" },
+    ]);
+  });
+
+  it("zonder opnamedatum: wanneer het is ingestuurd", () => {
+    const o = orig("a", { takenAt: null, submittedAt: Date.UTC(2026, 11, 5, 12, 0), goneAt });
+    expect(downloadFacts(o, Date.UTC(2027, 0, 1, 12, 0))).toEqual([
+      { label: "Ingestuurd", value: "5 dec 2026" },
+      { label: "Weg op", value: "5 december 2027" },
+    ]);
   });
 });
 
