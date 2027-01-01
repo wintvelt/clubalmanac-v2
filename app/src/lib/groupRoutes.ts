@@ -158,3 +158,18 @@ export function sortFacesPath(groupId: string): string {
 export function consentPath(): string {
   return "/profiel/gezichtsherkenning";
 }
+
+// WP60 §A7: een bericht sturen (alleen de oprichter), onder de groep.
+export function sendMessagePath(groupId: string): string {
+  return `${groupPath(groupId)}/bericht`;
+}
+
+export type TargetList = "films" | "evenementen" | "albums";
+
+export function messageTargetPath(groupId: string, all?: TargetList): string {
+  return `${sendMessagePath(groupId)}/doel${all ? `/${all}` : ""}`;
+}
+
+export function sentMessagesPath(groupId: string): string {
+  return `${groupPath(groupId)}/berichten`;
+}

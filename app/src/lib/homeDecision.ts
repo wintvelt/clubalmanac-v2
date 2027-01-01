@@ -12,15 +12,26 @@
 export type HomeDecisionStore = {
   isDecided(sessionKey: string | null): boolean;
   markDecided(sessionKey: string | null): void;
+  /** WP60: de vraag om meldingen wacht op de keuze. */
+  onDecided(listener: () => void): () => void;
 };
 
 export function createHomeDecisionStore(): HomeDecisionStore {
   // Eén sessie tegelijk: een nieuwe sessie vervangt de vorige.
   let decidedFor: string | null = null;
+  const listeners = new Set<() => void>();
   return {
     isDecided: (sessionKey) => sessionKey !== null && decidedFor === sessionKey,
     markDecided: (sessionKey) => {
-      if (sessionKey !== null) decidedFor = sessionKey;
+      if (sessionKey === null || decidedFor === sessionKey) return;
+      decidedFor = sessionKey;
+      for (const l of [...listeners]) l();
+    },
+    onDecided: (l) => {
+      listeners.add(l);
+      return () => {
+        listeners.delete(l);
+      };
     },
   };
 }
