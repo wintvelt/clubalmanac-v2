@@ -569,6 +569,7 @@ GOOGLE_SERVICES_JSON=$HOME/.config/clubalmanac/google-services.json eas build -p
 **Zo werkt het op de telefoon:**
 
 - **Uitloggen of uitzetten op Android** werkt ook zonder internet: een eigen service (`app/modules/clubalmanac-push/`) gooit daarna elk bericht weg, ook met de app dicht en na een herstart. Hij gooit ook weg wat is verstuurd vóór het aanzetten. Zet niet in plaats daarvan de ontvanger van Firebase uit: dan houdt Google Play het bericht vast en geeft het minuten later alsnog af, ook aan wie er dan is ingelogd. De afmelding bij Convex gaat alsnog weg bij de volgende start. Na een upgrade van `expo-notifications`: dit nalopen.
+- **Klok op Android:** loopt de klok van een telefoon voor en blijft dat zo, dan gooit de service na het aanzetten berichten weg tot die voorsprong voorbij is. Klaagt een lid dat er niets komt: datum en tijd op automatisch zetten, en meldingen uit en weer aan.
 - **Foto op iOS** komt uit een eigen extensie (`app/plugins/`). De iOS-simulator start die niet bij `simctl push`; controleer de foto op een iPhone.
 - **Het push-token** bewaart de app zelf nergens en staat in geen log. `getExpoPushTokenAsync` krijgt daarom een eigen `baseUrl`: zonder bewaart `expo-notifications` het token zelf en meldt het de telefoon na uitloggen weer aan. Controleer dit na een upgrade van dat pakket.
 

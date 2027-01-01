@@ -77,7 +77,7 @@ Proef en bericht met en zonder foto; een tik met de app open, op de achtergrond 
 
 ### A1. Wat de draft miste of anders is
 
-1. **Clerk vraagt een code per mail voordat een sessie mag worden beëindigd**, als je langer dan 10 minuten geleden inlogde (F3). De knop uit besluit 5 heeft dus een codestap nodig, een scherm dat niet in het ontwerp staat (§A8, open vraag 1).
+1. **Clerk vraagt een code per mail voordat een sessie mag worden beëindigd**, als je langer dan 10 minuten geleden inlogde (F3). De knop uit besluit 5 heeft dus een codestap nodig, een scherm dat niet in het ontwerp staat (§A8).
 2. **Clerk verzwijgt een mislukte sessielijst.** `user.getSessions()` geeft bij een fout een lege lijst, en bewaart het eerste antwoord. Zonder controle zegt de app "gelukt" terwijl iedereen nog is ingelogd (F3, §A8).
 3. **`GOOGLE_SERVICES_JSON` komt bij `eas build --local` niet binnen.** De build voor de leden zou altijd stoppen. Het pad moet in de shell staan (F5, §A10).
 4. **Android kan zich zonder internet niet afmelden.** `unregisterForNotificationsAsync` vraagt op Android een verbinding, anders dan WP59 §A11 zegt. Invariant 4 vraagt daar dus iets extra's (§A4).
@@ -111,10 +111,10 @@ Versleuteld (`expo-secure-store`, sleutels `clubalmanac.push.…`), los van de o
 | het aanmeld-id en voor welk account | afmelden, de knop, een ander account herkennen |
 | af te melden aanmeld-id's | een afmelding zonder internet |
 | per account: `aan` of `uit`, of niets | niets = nooit gevraagd; zo staat ook vast dat de pop-up er was |
-| een tik die nog moet openen, hooguit 1 uur | §A6 |
-| een verzending zonder uitkomst, per account en groep | §A7 |
+| een tik die nog moet openen, hooguit 1 uur, en de laatste 20 die klaar zijn | §A6 |
+| een verzending zonder uitkomst, of de waarschuwing erna, per account en groep | §A7 |
 
-Het push-token bewaart de app niet. Op iOS overleeft dit een herinstallatie: de pop-up komt dan niet opnieuw.
+Het push-token bewaart de app niet. Niets hiervan gaat mee naar een ander toestel (FC10). Op iOS overleeft dit een herinstallatie: de pop-up komt dan niet opnieuw.
 
 ### A4. Aanmelden en afmelden (`app/src/lib/pushDevice.ts`)
 
@@ -141,21 +141,21 @@ pushAvailable(o: { platform: string; firebase: boolean }): boolean   // iOS ja, 
 - **Toestemming in het systeem ingetrokken**: de app meldt af en de keuze blijft `aan`. De oprichter telt deze telefoon dan niet mee, en geeft het lid weer toestemming, dan komt de aanmelding vanzelf terug.
 - **`on`** is waar als er een aanmelding van dit account is én het systeem meldingen toestaat. Staat op Android het kanaal uit, dan telt dat als `blocked`. `ready` is waar na de eerste `enter` van deze start, ook als die mislukte.
 - **`turnOn`** bewaart de keuze `aan`, vraagt zo nodig het systeem en meldt aan. `refused`: nu geweigerd. `blocked`: het systeem weigerde al. `failed`: geen verbinding of een fout; de volgende `enter` probeert het opnieuw.
-- **`turnOff`** bewaart `uit`, zet het aanmeld-id op de afmeldlijst en roept `phone.stop()` aan. Ook zonder internet is de uitkomst `off`.
+- **`turnOff`** bewaart `uit`, zet het aanmeld-id op de afmeldlijst en roept `phone.stop()` aan. Ook zonder internet is de uitkomst `off`; `failed` alleen als de keuze niet te bewaren is (FC3).
 - **`signOut`**, vóór het uitloggen bij Clerk: eerst het aanmeld-id op de afmeldlijst (op het toestel bewaard), dan `phone.stop()` en de afmelding. Samen hooguit 5 seconden, en nooit een fout: uitloggen gaat altijd door. Stopt de app ertussen, dan maakt de volgende start het af. De keuze `aan` blijft: wie opnieuw inlogt, hoeft niets te doen. Met `deletedUserId` gaat ook de keuze van dat account weg.
 - **Een aanmelding die nog liep** en na `signOut` of `turnOff` een id teruggeeft, wordt meteen afgemeld.
 - **`flush`** maakt de afmeldlijst leeg, ook uitgelogd: bij elke start en als het internet terugkomt. Zonder login, want `unregister` vraagt die niet.
 - **Een sessie die vanzelf afliep** roept niets aan. De aanmelding blijft; na opnieuw inloggen komt er een nieuwe. "Opnieuw inloggen" op het scherm "App start niet" telt ook zo.
 - **Elke server-aanroep duurt hooguit 10 seconden** voor de app. Convex verstuurt hem daarna nog als de verbinding terugkomt; alle aanroepen mogen herhaald worden.
 
-`phone.stop()` zorgt dat het toestel zelf niets meer toont, ook zonder internet en met de app dicht, en wist de meldingen in het berichtencentrum. Op iOS is `unregisterForNotificationsAsync` daarvoor genoeg. **Android vraagt meer**: dat mislukt zonder internet. Voorstel: de eigen module (`app/modules/clubalmanac-video`, of een nieuwe ernaast) zet de ontvanger van Firebase-berichten in de app uit en bij aanmelden weer aan (`PackageManager.setComponentEnabledSetting`; blijft staan na afsluiten en herstarten). Dit is niet empirisch getoetst: B bewijst het op een emulator met Google Play. Werkt het niet, dan stopt B en meldt het; een taak die de afmelding later verstuurt (`expo-background-task`) laat een gat open. Het kanaal uitzetten is geen optie: de app kan het daarna niet meer aanzetten.
+`phone.stop()` zorgt dat het toestel zelf niets meer toont, ook zonder internet en met de app dicht, en wist de meldingen in het berichtencentrum. Op iOS is `unregisterForNotificationsAsync` daarvoor genoeg. Op Android mislukt dat zonder internet. Daar staat een **eigen berichtenservice** voor die van Expo (`app/modules/clubalmanac-push`). Hij gooit elk bericht weg zolang de telefoon uit staat, en ook alles wat is verstuurd vóór het moment van aanzetten, met een marge van 15 seconden. Aan of uit, en dat moment, staan op schijf en blijven na afsluiten, een herstart en een update. Bij opnieuw aanzetten vraagt de app eerst een nieuw token, zodat wat Google nog vasthield voor het oude, vervalt. De ontvanger van Firebase uitzetten (het eerste voorstel) kan niet: op de emulator hield Google Play de berichten dan vast en gaf ze later alsnog af. Het kanaal uitzetten ook niet: de app kan het daarna niet meer aanzetten.
 
 ### A5. De pop-up (`app/src/lib/pushPopup.ts`)
 
 - Hij komt op **Mijn groepen of een groepspagina** (A1.5), 1 seconde nadat alles hieronder klopt: ingelogd en klaar, app in beeld, Home heeft zijn keuze gemaakt, lid van minstens één groep, `ready`, nog nooit gevraagd, meldingen nog niet aan, het systeem weigert ze niet, geen tik of bewaarde keuze die wacht, geen dialoog of menu open. Is de app in deze start geopend door een link of een tik, dan niet; de volgende start wel.
 - **Gevraagd** geldt zodra hij verschijnt, niet pas bij een antwoord: `markAsked` schrijft eerst `uit`. Lukt dat schrijven niet, dan komt hij niet. Alleen *Aanzetten* maakt er `aan` van.
 - Komt er een tik of link binnen terwijl hij openstaat, dan sluit hij.
-- *Aanzetten* roept `turnOn` aan. Geweigerd: hij sluit zonder melding. Mislukt: hij blijft staan met de fout.
+- *Aanzetten* roept `turnOn` aan. Geweigerd: hij sluit zonder melding. Mislukt: hij blijft staan met de fout (FC2, FC5).
 
 ```ts
 popupDue(i: { gate: GateState; appState: string; pathname: string; homeDecided: boolean; groupCount: number | undefined
@@ -166,20 +166,20 @@ POPUP_DELAY_MS = 1000 · POPUP_TEXT = { title, on, later, failed }
 ### A6. De tik (`app/src/lib/pushTap.ts`)
 
 ```ts
-type Tap = { key: string; path: string; at: number }
+type Tap = { key: string; path: string; at: number; userId: string }
 pushTargetPath(data: unknown): string | null
-tapFrom(r: { actionIdentifier: string; notification: { date: number; request: { identifier: string; content: { data: unknown } } } }, now: number): Tap | null
-tapDecision(i: { tap: Tap; gate: GateState; pathname: string; now: number; handledKey: string | null }): { do: "wait" | "drop" } | { do: "open" | "ask"; path: string }
+tapFrom(r: { actionIdentifier: string; notification: { date: number; request: { identifier: string; content: { data: unknown } } } }, now: number, userId: string): Tap | null
+tapDecision(i: { tap: Tap; gate: GateState; userId: string | null; pathname: string; now: number; covered: boolean }): { do: "wait" | "drop" } | { do: "open" | "ask"; path: string }
 keepsWork(pathname: string): boolean
 tapToStore(t: Tap): string · tapFromStore(raw: string | null): Tap | null
 DEFAULT_TAP = "expo.modules.notifications.actions.DEFAULT" · TAP_KEEP_MS = 3_600_000 · OPEN_TAP_CONFIRMATION: Confirmation
 ```
 
 - **Het pad** komt alleen uit `kind`, `groupId` en `id`: `film` → filmscherm, `album` → album, `event` → afrekening, `group` → groepspagina. Ids: 1 tot 64 letters, cijfers, `_` of `-`. Iets anders, een onbekend `kind` of een link: geen pad, de app opent gewoon. Extra velden tellen niet.
-- **Eén keer per tik**: de sleutel is het id van de melding met zijn tijd. De app bewaart de tik (§A3), wist hem dan bij Expo, en haalt hem weg zodra hij opent of vervalt. Een tweede tik vervangt een eerste die nog wacht.
+- **Eén keer per tik**: de sleutel is het id van de melding met zijn tijd. De app bewaart de tik (§A3), wist hem dan bij Expo, en haalt hem weg zodra hij opent of vervalt. Een tweede tik vervangt een eerste die nog wacht. Wat klaar, vervangen of vergeten is, komt niet terug (FC4).
 - **Nog niet klaar** (laden, geen verbinding, uitgelogd, code invullen): wachten, hooguit een uur. Uitloggen haalt hem weg.
 - **De keuze van Home** (thuisgroep openen) gaat niet over het doel heen.
-- **Bezig met iets** (`keepsWork`: toevoegen, een nieuwe groep, album, uitnodiging, declaratie of filmproject, bewerken, draaien, locatie, bericht sturen, account verwijderen, ideeën, probleem melden): eerst de vraag uit §A9. *Annuleren* laat de tik vervallen. Bij *Openen* sluit een modaal scherm eerst.
+- **Bezig met iets** (`keepsWork`: toevoegen, een nieuwe groep, album, uitnodiging, declaratie of filmproject, bewerken, draaien, locatie, account verwijderen, ideeën, probleem melden): eerst de vraag uit §A9 (FC6). Bericht sturen hoort er niet bij (FC1). *Annuleren* laat de tik vervallen. Bij *Openen* sluit een modaal scherm eerst.
 - **Al op dat scherm**: niets.
 - **Doel weg of geen lid meer**: de schermen die er al zijn ("Deze film is niet beschikbaar", "Deze afrekening is er niet", "Je bent geen lid van deze groep").
 - **Is de app open**, dan komt de melding gewoon als banner met geluid, zonder teller. De app springt nergens heen zonder tik. Zonder aanmelding op deze telefoon (na uitloggen) toont hij niets.
@@ -204,13 +204,14 @@ type SendState = { step: "editing"; afterUnknown: boolean; refusal: string | nul
 sendStep(s: SendState, e: SendEvent): SendState
   // events: confirmOpened { attempt } · cancelled · confirmed · slow · answered { requestId; messageId }
   //         refused { requestId; text } · failed { requestId } · retry · edit · again
-attemptToStore(a: Attempt): string · attemptFromStore(raw: string | null): SendState   // onleesbaar: gewoon beginnen
 SLOW_MS = 15_000
 ```
 
+Bewaren en versturen: FC12 en FC13.
+
 `afterUnknown`: er is een eerdere, andere poging waarvan de uitkomst onbekend bleef. Die vlag blijft staan tot er een bericht weg is. Een gebeurtenis die niet bij de stap of de `requestId` hoort, verandert niets.
 
-- **`requestId`**: nieuw bij elk bevestigscherm dat opengaat. Hetzelfde bij dubbel tikken, bij "Opnieuw proberen" en na een herstart van de app. De app bewaart de poging vóór de aanroep en haalt hem weg bij een antwoord.
+- **`requestId`**: nieuw bij elk bevestigscherm dat opengaat. Hetzelfde bij dubbel tikken, bij "Opnieuw proberen" en na een herstart van de app. De app bewaart de poging vóór de aanroep (FC12) en haalt hem weg bij een antwoord.
 - **Alleen een antwoord van de backend is zeker.** Een `ConvexError` met een code: niet verstuurd, de tekst blijft en is te wijzigen. Een andere fout, of 15 seconden niets: **onbekend**. De velden staan dan vast, met "Opnieuw proberen" (zelfde id, zelfde inhoud, zonder nieuwe bevestiging) en "Tekst aanpassen". Een laat antwoord op de eerste poging telt nog.
 - **Tekst aanpassen na onbekend** geeft een nieuw bericht. De bevestiging zegt dan eerst bij Eerdere berichten te kijken.
 - **Na versturen** gaat de app naar Eerdere berichten, met het nieuwe bovenaan. Het formulier is leeg.
@@ -231,6 +232,7 @@ stopOtherDevices(d: {
   sessions(): Promise<{ id: string }[]>        // vers van Clerk
   revoke(sessionId: string): Promise<unknown>
   verify(): Promise<boolean>                   // de codestap; false: gestopt
+  registrationId(): string | null              // het id van deze telefoon op dit moment
   stopPhones(registrationId: string | null): Promise<unknown>
 }): Promise<{ kind: "done" | "nothing" | "cancelled" | "phonesLeft" } | { kind: "partly"; signedOut: number; left: number }>
 stopResultNotice(r): { kind: "success" | "error"; message: string } | null
@@ -238,12 +240,12 @@ stopButtonShown(i: { ready: boolean; hasOther: boolean | undefined; unfinished: 
 ```
 
 1. De bevestiging (§A9).
-2. Deze telefoon opnieuw aanmelden (`fresh`). Mislukt dat: niets stoppen, `nothing`. Staan meldingen hier uit, dan is het id `null`.
+2. Deze telefoon opnieuw aanmelden (`fresh`). Mislukt dat: niets stoppen, `nothing`. Staan meldingen hier uit, dan heeft deze telefoon geen id (`null`).
 3. De sessies vers lezen. Staat de eigen er niet in, dan is de lijst niet te vertrouwen (F3): `nothing`.
 4. Elke andere sessie beëindigen, nooit de eigen. Vraagt Clerk een code, dan één keer de codestap, en dan verder. Gestopt zonder dat er iets is beëindigd: `cancelled`, er is niets veranderd. Mislukt er een, dan gaat hij door met de rest. Daarna leest hij de sessies opnieuw, want een antwoord zonder fout bewijst niets (F3). Wat er dan nog staat, is niet gelukt; een sessie die al weg was wel. Is die tweede lijst niet te vertrouwen, dan telt niets als gelukt.
-5. Pas als alleen de eigen sessie over is: `stopOtherPhones` met het verse id. Is er nog een toestel over, dan niet: anders verdwijnt de knop terwijl dat toestel zich weer aanmeldt. Uitkomst `partly`. Mislukt alleen deze stap: `phonesLeft`.
+5. Pas als alleen de eigen sessie over is: `stopOtherPhones` met het id van dat moment (FC9). Is er nog een toestel over, dan niet: anders verdwijnt de knop terwijl dat toestel zich weer aanmeldt. Uitkomst `partly`. Mislukt alleen deze stap: `phonesLeft`.
 
-Bij `partly` en `phonesLeft` blijven de melding en de knop staan; opnieuw drukken maakt het af. De knop komt pas als deze telefoon klaar is met aanmelden, anders telt hij zichzelf mee.
+Bij `partly` en `phonesLeft` blijven de melding en de knop staan; opnieuw drukken maakt het af. Elke stap heeft een tijdsgrens (FC8). De knop komt pas als deze telefoon klaar is met aanmelden, anders telt hij zichzelf mee.
 
 **De codestap**: een venster met "Vul de code in", het veld, *Verder* en *Annuleren*, zoals de codestap van het inloggen, met dezelfde foutmeldingen. De code gaat naar het e-mailadres van het account.
 
@@ -253,6 +255,7 @@ Bij `partly` en `phonesLeft` blijven de melding en de knop staan; opnieuw drukke
 |---|---|
 | Pop-up | Meldingen van je club? · Aanzetten · Niet nu |
 | Aanzetten mislukt (pop-up, schakelaar) | Aanzetten lukt nu niet. Controleer je verbinding en probeer het opnieuw. |
+| Uitzetten niet te bewaren (schakelaar) | Je meldingen staan uit, maar je telefoon kon dat niet bewaren. Kijk het na als je de app opnieuw opent. |
 | Instellingen | Meldingen · Andere toestellen uitloggen |
 | Kanaal op Android | Berichten (id `berichten`) |
 | Tik tijdens iets anders | **Bericht openen?** Je bent hier nog bezig. Wat je niet hebt bewaard of verstuurd, gaat verloren. · Openen |
@@ -260,6 +263,7 @@ Bij `partly` en `phonesLeft` blijven de melding en de knop staan; opnieuw drukke
 | Versturen | **Bericht versturen?** 12 leden krijgen dit meteen op hun telefoon. Terughalen kan niet. · Versturen (1: "1 lid krijgt dit meteen op zijn telefoon.") |
 | Idem na onbekend | ervoor: "Kijk eerst bij Eerdere berichten of het vorige bericht weg is." |
 | Onbekend | Geen antwoord. Je bericht is misschien al verstuurd. · Opnieuw proberen · Tekst aanpassen |
+| Poging niet te bewaren | Er is niets verstuurd. Je telefoon kon het bericht niet bewaren. Probeer het opnieuw. |
 | Proef onbekend | Geen antwoord. Kijk of de proef binnenkomt. |
 | Uitkomst, `sending` | Bezig met versturen |
 | Uitkomst, `checking` | Onderweg naar 14 telefoons (`total` min mislukt en onbekend) · 1 mislukt · 2 onbekend |
@@ -309,7 +313,7 @@ Bij `partly` en `phonesLeft` blijven de melding en de knop staan; opnieuw drukke
 
 ### A12. Waar de tests staan
 
-Nieuw in `app/tests/`: `pushDevice`, `pushPopup`, `pushTap`, `pushMessage`, `pushSend`, `otherDevices`, `pushConfig` (`app.config.ts`), `pushRoutes` en `pushPrivacy` (app en site). Bijgewerkt: `groups` (§A11). Geen test, dus gate of emulator: de schermen, `phone.stop()`, de extensie, de codestap bij Clerk.
+Nieuw in `app/tests/`: `pushDevice`, `pushPopup`, `pushTap`, `pushMessage`, `pushSend`, `otherDevices`, `pushConfig` (`app.config.ts`), `pushRoutes` en `pushPrivacy` (app en site); in fix-cyclus 1 ook `pushTaps` en `pushStorage`. Bijgewerkt: `groups` (§A11). Geen test, dus gate of emulator: de schermen, `phone.stop()`, de extensie, de codestap bij Clerk.
 
 **Gate, extra**: de knop met een login ouder dan 10 minuten; op Android uitloggen in vliegtuigstand, app afsluiten, internet aan, bericht sturen: er komt niets; een tik terwijl de sessie is verlopen; een tik tijdens Toevoegen; meldingen uit in het systeem en weer aan.
 
@@ -323,6 +327,64 @@ Nieuw in `app/tests/`: `pushDevice`, `pushPopup`, `pushTap`, `pushMessage`, `pus
 6. Met één toestel dat niet uitlogt, stopt de app de meldingen nog niet, zodat de knop blijft.
 7. Ook "Alle evenementen" in de keuzelijst; de draft noemde alleen films en albums.
 
-### Open vragen voor Wouter
+### Antwoorden van Wouter
 
-1. **De knop "Andere toestellen uitloggen" vraagt eerst een code uit je mail** (A1.1). Advies: ja. Het is dezelfde stap als inloggen, en wie je open telefoon pakt, kan je dan niet overal uitloggen. Het alternatief, zonder code, laat de server de sessies beëindigen: dat is een eigen backend-WP. De spec gaat uit van de code.
+- "Andere toestellen uitloggen" mag een code uit de mail vragen (A1.1): akkoord.
+- De privacytekst (§A11): akkoord.
+
+## Fix-cyclus 1
+
+> A, 2027-01-01, na audit en red-team. Per punt de kleinste regel die het oplost. Wat hier staat, staat niet nog eens in §A. "Controle B" kan niet met een test van pure logica: B toont het aan op de emulator of in de code, of het gaat mee in de gate.
+
+**Nieuw of anders**
+
+```ts
+// pushPopup.ts
+type PopupState = "hidden" | "asking" | "busy" | "failed"
+createPushPopup(deps: { markAsked(): Promise<boolean>; turnOn(): Promise<PushOutcome>; turnOff(): Promise<unknown> }): {
+  show(userId: string, stillDue: () => boolean): Promise<void> · accept(): Promise<void> · later(): void · close(): void
+  state(): PopupState · onChange(l: () => void): () => void }
+popupShown(state: PopupState, gate: GateState): boolean
+switchNotice(next: boolean, outcome: PushOutcome): string | null · PUSH_OFF_FAILED
+// pushTaps.ts (nieuw)
+createTaps(deps: { store: SecureBackend; owner(): Promise<string | null>; now(): number }): Taps
+Taps: receive(response): Promise<void> · finish(tap: Tap): Promise<void> · forget(): Promise<void> · loaded(): Promise<void>
+  current(): Tap | null · onChange(l: () => void): () => void
+createTapFlow(deps: { taps: Taps; ask(): Promise<boolean>; open(path: string): void; now(): number }): {
+  check(i: { gate: GateState; userId: string | null; pathname: string; covered: boolean }): void }
+TAPS_KEPT = 20
+// pushSend.ts (in plaats van attemptToStore en attemptFromStore)
+sendToStore(s: SendState): string | null · sendFromStore(raw: string | null): SendState      // null: niets te bewaren
+sendAttempt(attempt: Attempt, again: boolean, d: { save(): Promise<boolean>; call(a: Attempt): Promise<string>
+  refusal(error: unknown): string | null }): Promise<SendEvent> · NOT_SAVED
+// otherDevices.ts
+STEP_WAIT_MS = 15_000
+// data/pushStorage.ts (nieuw)
+pushStorage: SecureBackend
+```
+
+- **FC1. Bericht sturen is geen "bezig".** Bericht sturen, Tik opent en de lijsten vallen uit `keepsWork`: het concept blijft staan.
+- **FC2. "Niet nu" na een mislukte poging** (ook de terugknop) sluit meteen en roept `turnOff` aan. Zonder poging staat de keuze al op uit. Tijdens het aanzetten doen beide niets. Sluit de pop-up door een tik of link, dan blijft de keuze staan.
+- **FC3. Uitzetten dat niet te bewaren is** geldt voor dat account zolang de app draait, ook na opnieuw inloggen. Elke `enter` probeert het alsnog te bewaren. De schakelaar toont dan de eigen tekst uit §A9.
+- **FC4. Klaar is klaar.** Een tik die opende, verviel, werd vervangen of bij uitloggen werd vergeten, blijft over een herstart bekend; de laatste 20. Dat staat vast vóór de wachtende tik wordt gewist.
+- **FC5. De pop-up staat buiten het scherm.** Zijn toestand blijft bij een haperende verbinding, met de fout, en hij blijft te zien bij `ready` en `reconnecting`. `show` bewaart eerst "gevraagd" en werkt één keer per account per start. `close` is voor een tik, een link en uitloggen; een late uitkomst opent hem niet weer.
+- **FC6. Eén vraag, voor één tik.** Er staat hooguit één "Bericht openen?". Het antwoord geldt alleen voor de tik waarvoor hij kwam. Kwam er een nieuwere, dan vervalt het antwoord en krijgt die zijn eigen beslissing. "Openen" zonder verbinding blijft staan: zodra het kan, opent de tik zonder nieuwe vraag.
+  - Controle B: `check` draait bij elke verandering, ook bij `reconnecting`. De handler blijft dus staan zolang de navigator er staat.
+- **FC7. Een klok die voorliep (Android).** Ligt het moment van aanzetten in de toekomst als er een bericht binnenkomt, dan wordt het nu, op schijf, en daarna geldt de gewone regel. De marge blijft 15 seconden. Blijft de klok voorlopen, dan mist de telefoon berichten tot zijn voorsprong voorbij is: staat in het runbook.
+  - Controle B, op de emulator: klok een uur vooruit, aanzetten, klok terug, bericht sturen: het komt aan, ook het tweede. En de gewone gevallen opnieuw: uit, en van vóór het aanzetten.
+- **FC8. Tijdsgrens per stap.** Aanmelden, de sessielijst, elke sessie en de laatste stap krijgen elk 15 seconden. Te laat is mislukt, en een laat antwoord zet niets meer in gang en verandert de uitkomst niet. De codestap heeft geen grens: die heeft *Annuleren*. Komt de laatste stap te laat toch aan, dan herstelt de volgende `enter` zo nodig deze telefoon.
+- **FC9. Het id van dat moment.** `stopOtherDevices` leest `registrationId()` vlak vóór de laatste stap, niet uit `fresh`.
+  - Controle B: de schakelaar staat uit zolang de knop bezig is.
+- **FC10. Niet mee in een reservekopie.** Alles uit §A3 loopt via `pushStorage`, met `AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`. De opslag van Clerk verandert niet.
+  - Controle B: `data/push.ts` en `data/pushSending.ts` gebruiken geen andere opslag. Op Android houdt `expo-secure-store` zijn eigen opslag al buiten een kopie en een overzet; `clubalmanac-push` (aan of uit, en sinds wanneer) nog niet. Haal dat bestand er ook uit, zonder de regels van `expo-secure-store` te verliezen.
+- **FC11. Niet achter een blad.** Staat er een blad, menu of venster open (`covered`), dan wacht de tik tot het dicht is, hooguit zijn uur.
+  - Controle B: elk `Modal` en elke `Alert` in de app telt mee (`screenBusy.ts`), ook de codestap, de gezichtenbladen en de albumkeuze. De pop-up sluit zelf bij een tik.
+- **FC12. Eerst bewaren, dan versturen.** Lukt het bewaren niet, dan gaat er niets weg en staat de tekst uit §A9 bij het formulier. "Opnieuw proberen" bewaart niet opnieuw: die poging stond er al, en "niets verstuurd" zou dan niet waar zijn.
+- **FC13. De waarschuwing blijft na een herstart.** Bewaard wordt de poging met `afterUnknown`; na "Tekst aanpassen" alleen de waarschuwing. Ze verdwijnt als er een bericht weg is, of bij uitloggen.
+  - Controle B: elke stap die hier iets aan verandert, wordt bewaard.
+- **FC14. Uitloggen met een onleesbare opslag.** De app onthoudt dat er is uitgelogd, op het toestel en in het geheugen. De eerste keer dat de opslag weer te lezen is, ook zonder login, gaat de bewaarde aanmelding naar de afmeldlijst. Dat gebeurt één keer. Lukten lezen én schrijven niet en stopte de app daarna, dan blijft de aanmelding staan tot iemand inlogt.
+- **FC15. Een tik hoort bij een account.** Dat is het account van de bewaarde aanmelding op deze telefoon; is die er niet, dan wie er is ingelogd; anders vervalt de tik. Is iemand anders ingelogd, dan vervalt hij, zonder vraag. Een tik met een tijd in de toekomst vervalt ook.
+
+**Bewust niet in deze ronde**: een telefoon die net op afstand is uitgelogd, kan zich nog heel even opnieuw aanmelden, zolang zijn sessietoken geldig is. Dat tegenhouden kan alleen de backend, en dit WP verandert `convex/` niet.
+
+**Gate, extra**: "Niet nu" na een mislukte poging in vliegtuigstand, daarna internet aan: de schakelaar blijft uit; een tik op de proef vanaf Bericht sturen, en terug: de tekst staat er nog; een tik terwijl er een blad openstaat; op Android een tik, de app door het systeem laten sluiten, en openen via *Recente apps*: er opent niets opnieuw.
