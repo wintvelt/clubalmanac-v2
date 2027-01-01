@@ -290,3 +290,18 @@ De vijf verwijzingen naar tabellen staan in `MONITORED_FKS`. Het doel van een be
 
 1. **Foto alleen bij een film, trailer of album.** Niet bij een evenement of de groep, ook niet als die een omslag heeft.
 2. **Verstuurde berichten blijven een jaar** in de lijst van de oprichter.
+
+## Fix-cyclus 1 (besluit Wouter 2027-01-01)
+
+Uit de audit en de red-team; geen blockers, één midden, de rest laag. Dit gaat vóór wat hierboven staat. A werkt de tekst en het contract bij en schrijft de tests, daarna bouwt B.
+
+- **F1. Andere telefoons stoppen.** Een lid kan zelf al zijn aanmeldingen stoppen behalve die van de telefoon die hij vasthoudt, ook een telefoon waarvan de sessie al voorbij is. Het werkt ook als op deze telefoon de meldingen uit staan. Alleen zijn eigen aanmeldingen; het antwoord zegt niets over andere accounts of toestellen. De app moet kunnen zien of er iets te stoppen is. De knop komt in WP60.
+- **F2. Sleutelprobleem alleen als het er een is.** `NOT_CONFIGURED` betekent: de sleutel ontbreekt of is geweigerd, en geen enkele telefoon is aangenomen of heeft een ticket waarvan de uitkomst nog kan komen. Eén weigering tussen geslaagde telefoons is één mislukte telefoon, zonder mail. Wordt de sleutel geweigerd bij het ophalen van de ontvangstbewijzen, dan ziet de oprichter dat meteen en niet pas na een dag; herstelt de sleutel, dan verdwijnt het.
+- **F3. Grens per persoon en voor de mails.** Naast de grens per groep: per afzender over al zijn groepen samen 10 berichten en 20 proeven per 24 uur, met dezelfde fout `DAILY_LIMIT`. Een groep verwijderen, overdragen of verlaten zet de telling niet terug. Hooguit 3 mails per 24 uur aan de webmaster over pushberichten, over alle groepen; wat daarboven komt, staat in het log. Een bericht waarvan alle telefoons afvielen (`total` 0) geeft geen mail: er is niets mislukt.
+- **F4. Geen verwijzing naar een vertrokken oprichter.** Ook niet als hij overdraagt en vertrekt zonder zijn account te verwijderen (invariant 14). Advies van regie: `sentBy` schrappen, want niets leest het.
+- **F5. Opnieuw inloggen tijdens het versturen.** Zelfde telefoon en zelfde account: het wachtende bericht komt gewoon aan, één keer. Een ander account: hij valt af, zoals nu.
+- **F6. Het vangnet** werkt alle open berichten af, ook als het er meer zijn dan één ronde aankan.
+- **F7. Tests erbij:** een geweigerde sleutel bij de ontvangstbewijzen, een foto-stap die stopt (het bericht gaat na een minuut zonder foto) en een kopie die te laat komt.
+- **F8. Runbook** (B): een kopie die na een storing achterblijft (`prune-storage`); na het terugzetten van een back-up `pushDevices` legen, ook in `infra/backup.md`; een telefoon die uit stond, kan een bericht tot 3 dagen later krijgen, en een Android-telefoon mogelijk niet elk bericht.
+
+**Aanvaard:** een telefoon waarvan de sessie net is ingetrokken, kan zich met een aangepaste app opnieuw aanmelden zolang zijn toegangsbewijs geldt. F1 zet hem daarna alsnog uit.
