@@ -31,7 +31,7 @@ import {
   downloadAll,
   downloadAllIds,
   downloadFacts,
-  downloadHeaderText,
+  downloadHeaderFacts,
   downloadRows,
   dutchDayOf,
   endDayRange,
@@ -47,6 +47,7 @@ import {
   removeAllConfirmation,
   standText,
   submittedText,
+  type Fact,
   type FilmAction,
   type MineRow,
   type MineStand,
@@ -567,7 +568,7 @@ function DownloadPage({ data, view }: { data: ProjectData; view: ReturnType<type
       }
     });
 
-  const headerText = downloadHeaderText(project, originals, now);
+  const headerFacts = <Facts facts={downloadHeaderFacts(project, originals)} />;
   // Links (breed) of bovenaan (smal): de knoppen van de oprichter.
   const controls = (
     <>
@@ -625,8 +626,8 @@ function DownloadPage({ data, view }: { data: ProjectData; view: ReturnType<type
             name={projectTitle(project.title)}
             cover={null}
             noCover
-            meta={headerText}
           >
+            {headerFacts}
             {controls}
             {removeAllButton}
           </WideSide>
@@ -645,9 +646,7 @@ function DownloadPage({ data, view }: { data: ProjectData; view: ReturnType<type
         <Text variant="title" accessibilityRole="header">
           {projectTitle(project.title)}
         </Text>
-        <Text variant="meta" color="muted">
-          {headerText}
-        </Text>
+        {headerFacts}
       </View>
       {controls}
       {list}
@@ -660,6 +659,24 @@ function DownloadPage({ data, view }: { data: ProjectData; view: ReturnType<type
 function backToGroup(groupId: Id<"groups">) {
   if (router.canGoBack()) router.back();
   else router.replace(groupPath(groupId));
+}
+
+/** Feiten onder elkaar: label links, waarde ernaast. */
+function Facts({ facts }: { facts: readonly Fact[] }) {
+  return (
+    <View>
+      {facts.map((fact) => (
+        <View key={fact.label} style={styles.fact}>
+          <Text variant="albumMeta" color="muted" style={styles.factLabel}>
+            {fact.label}
+          </Text>
+          <Text variant="albumMeta" style={styles.factValue}>
+            {fact.value}
+          </Text>
+        </View>
+      ))}
+    </View>
+  );
 }
 
 function DownloadRow({
@@ -684,16 +701,7 @@ function DownloadRow({
         <View style={styles.downloadBody}>
           <View style={styles.downloadFacts}>
             <Text variant="albumName">{original.ownerName}</Text>
-            {downloadFacts(original, now).map((fact) => (
-              <View key={fact.label} style={styles.fact}>
-                <Text variant="albumMeta" color="muted" style={styles.factLabel}>
-                  {fact.label}
-                </Text>
-                <Text variant="albumMeta" style={styles.factValue}>
-                  {fact.value}
-                </Text>
-              </View>
-            ))}
+            <Facts facts={downloadFacts(original, now)} />
           </View>
           <View style={styles.downloadAction}>
             <Text variant="albumMeta" color="muted" style={styles.downloadSize}>
@@ -900,7 +908,7 @@ const styles = StyleSheet.create({
     columnGap: space.m,
     rowGap: space.s,
   },
-  downloadFacts: { flexGrow: 1, flexBasis: 230 },
+  downloadFacts: { flexGrow: 1, flexBasis: 230, gap: 2 },
   fact: { flexDirection: "row", gap: space.s },
   factLabel: { width: 92 },
   factValue: { flex: 1 },
