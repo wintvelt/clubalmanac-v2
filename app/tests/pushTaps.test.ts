@@ -18,7 +18,7 @@ const pathOf = (id: string) => `/groep/g1/film/${id}`;
 
 function world() {
   const data = new Map<string, string>();
-  const w = { data, now: NOW, owner: ANNA as string | null, failDeletes: false, failReads: false };
+  const w = { data, now: NOW, owner: ANNA as string | null, failDeletes: false, failReads: false, failWrites: false };
   const store = {
     async getItem(key: string) {
       expect(key).toMatch(VALID_KEY);
@@ -27,6 +27,7 @@ function world() {
     },
     async setItem(key: string, value: string) {
       expect(key).toMatch(VALID_KEY);
+      if (w.failWrites) throw new Error("schrijven mislukt");
       if (Buffer.byteLength(value, "utf8") > 2048) throw new Error("te groot");
       data.set(key, value);
     },
@@ -134,6 +135,56 @@ describe("createTaps: wat klaar is, komt niet terug", () => {
     const next = restart();
     await next.loaded();
     expect(next.current()).toBeNull();
+  });
+
+  // Fix-cyclus 2, FC18. De opslag hapert precies als de tik klaar is.
+  describe.each(["failWrites", "failReads"] as const)("'klaar' is niet te bewaren (%s)", (trouble) => {
+    async function finished() {
+      const { w, restart } = world();
+      const taps = restart();
+      if (trouble === "failReads") w.failReads = true;
+      await taps.receive(response("m1"));
+      w[trouble] = true;
+      await taps.finish(taps.current()!);
+      return { w, restart, taps };
+    }
+
+    it("in deze start opent hij niet meer", async () => {
+      const { w, taps } = await finished();
+      await taps.receive(response("m1"));
+      expect(taps.current()).toBeNull();
+      w[trouble] = false;
+      await taps.loaded();
+      expect(taps.current()).toBeNull();
+    });
+
+    it.each(["loaded", "een nieuwe tik", "uitloggen"])("lukt het later wel (%s), dan komt hij ook na een herstart niet terug", async (how) => {
+      const { w, restart, taps } = await finished();
+      w[trouble] = false;
+      if (how === "loaded") await taps.loaded();
+      else if (how === "uitloggen") await taps.forget();
+      else {
+        await taps.receive(response("m2"));
+        await taps.finish(taps.current()!);
+      }
+      const next = restart();
+      await next.loaded();
+      expect(next.current()).toBeNull();
+      await next.receive(response("m1"));
+      expect(next.current()).toBeNull();
+    });
+
+    it("de bekende rand: stopt de app eerder, dan opent hij nog één keer", async () => {
+      const { w, restart } = await finished();
+      w[trouble] = false;
+      const next = restart();
+      await next.loaded();
+      expect(next.current()?.path).toBe(pathOf("m1"));
+      await next.finish(next.current()!);
+      const last = restart();
+      await last.receive(response("m1"));
+      expect(last.current()).toBeNull();
+    });
   });
 
   it("onthoudt de laatste twintig, ook met lange ids", async () => {
@@ -248,6 +299,46 @@ describe("createTapFlow: openen", () => {
     t.check(WORK);
     expect(t.opened).toEqual([pathOf("m1")]);
     expect(t.questions).toHaveLength(1);
+  });
+
+  // Fix-cyclus 2, FC16.
+  describe("Openen zonder verbinding, en dan naar een ander scherm", () => {
+    const OFFLINE: Screen = { ...WORK, gate: "reconnecting" };
+    const OTHER_WORK = "/groep/g1/nieuwe-declaratie";
+    async function agreed() {
+      const t = await flow("m1");
+      t.check(WORK);
+      t.check(OFFLINE);
+      await t.answer(true);
+      return t;
+    }
+
+    it("met half werk: de vraag komt opnieuw", async () => {
+      const t = await agreed();
+      t.check({ ...OFFLINE, pathname: OTHER_WORK });
+      t.check({ ...HOME, pathname: OTHER_WORK });
+      expect(t.opened).toEqual([]);
+      expect(t.questions).toHaveLength(2);
+      await t.answer(true);
+      expect(t.opened).toEqual([pathOf("m1")]);
+    });
+
+    it("zonder werk: opent gewoon", async () => {
+      const t = await agreed();
+      t.check({ ...OFFLINE, pathname: "/" });
+      t.check(HOME);
+      expect(t.opened).toEqual([pathOf("m1")]);
+      expect(t.questions).toHaveLength(1);
+    });
+
+    it("weg en weer terug: dat is nieuw werk, dus opnieuw vragen", async () => {
+      const t = await agreed();
+      t.check({ ...OFFLINE, pathname: "/" });
+      t.check(OFFLINE);
+      t.check(WORK);
+      expect(t.opened).toEqual([]);
+      expect(t.questions).toHaveLength(2);
+    });
   });
 
   it("de vraag telt zelf als venster: opent zodra hij dicht is", async () => {

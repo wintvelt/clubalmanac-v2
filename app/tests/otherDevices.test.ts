@@ -89,10 +89,22 @@ describe("stopOtherDevices", () => {
     expect(w.calls).not.toContain(`revoke ${OWN}`);
   });
 
-  it("geen andere sessie meer, wel een telefoon met meldingen", async () => {
+  // Fix-cyclus 2, FC17: bv. een oude iPhone die via een reservekopie dezelfde
+  // sessie deelt. Die is niet uitgelogd.
+  it("geen andere sessie, wel een telefoon met meldingen: een eigen uitkomst", async () => {
     const { w, run } = world([]);
-    expect(await run()).toEqual({ kind: "done" });
+    expect(await run()).toEqual({ kind: "phonesStopped" });
     expect(w.calls).toContain("stopPhones reg1");
+    w.phonesFail = true;
+    expect(await run()).toEqual({ kind: "phonesFailed" });
+  });
+
+  it("opnieuw na phonesLeft: dan is er geen andere sessie meer", async () => {
+    const { w, run } = world(["s1"]);
+    w.phonesFail = true;
+    expect(await run()).toEqual({ kind: "phonesLeft" });
+    w.phonesFail = false;
+    expect(await run()).toEqual({ kind: "phonesStopped" });
   });
 
   it("meldingen hier uit: null, zodat alle aanmeldingen stoppen", async () => {
@@ -254,6 +266,16 @@ describe("stopResultNotice", () => {
       { kind: "phonesLeft" },
       "error",
       "Je andere toestellen zijn uitgelogd, maar de meldingen stoppen lukte niet. Probeer het opnieuw.",
+    ],
+    [
+      { kind: "phonesStopped" },
+      "success",
+      "De meldingen op je andere telefoons zijn gestopt. Gebruik je zo'n telefoon niet meer, log daar dan zelf uit.",
+    ],
+    [
+      { kind: "phonesFailed" },
+      "error",
+      "De meldingen op je andere telefoons stoppen is niet gelukt. Controleer je verbinding en probeer het opnieuw.",
     ],
   ] as const)("%o", (result, kind, message) => {
     expect(stopResultNotice(result)).toEqual({ kind, message });

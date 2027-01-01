@@ -4,6 +4,7 @@ import {
   keepsWork,
   OPEN_TAP_CONFIRMATION,
   pushTargetPath,
+  TAP_CLOCK_MARGIN_MS,
   TAP_KEEP_MS,
   tapDecision,
   tapFrom,
@@ -109,10 +110,14 @@ describe("tapDecision", () => {
     expect(tapDecision({ ...base, gate: "signedOut", now: NOW + TAP_KEEP_MS + 1 })).toEqual({ do: "drop" });
   });
 
-  it("een tik uit de toekomst is niet geldig: de klok is teruggezet", () => {
-    expect(tapDecision({ ...base, now: NOW })).toEqual({ do: "open", path: tap.path });
-    expect(tapDecision({ ...base, now: NOW - 1 })).toEqual({ do: "drop" });
-    expect(tapDecision({ ...base, gate: "loading", now: NOW - 1 })).toEqual({ do: "drop" });
+  it("een tik uit de toekomst: tot 5 minuten geldig (FC19), daarna is de klok teruggezet", () => {
+    expect(TAP_CLOCK_MARGIN_MS).toBe(300_000);
+    for (const now of [NOW, NOW - 1, NOW - 300_000]) {
+      expect(tapDecision({ ...base, now })).toEqual({ do: "open", path: tap.path });
+      expect(tapDecision({ ...base, gate: "loading", now })).toEqual({ do: "wait" });
+    }
+    expect(tapDecision({ ...base, now: NOW - 300_001 })).toEqual({ do: "drop" });
+    expect(tapDecision({ ...base, gate: "loading", now: NOW - 300_001 })).toEqual({ do: "drop" });
   });
 
   it("een ander account: vervalt, maar pas als duidelijk is wie er is ingelogd", () => {
