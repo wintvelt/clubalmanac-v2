@@ -47,6 +47,7 @@ const PRIVACY: readonly InfoBlock[] = [
       "de groepen en albums die je maakt",
       "de foto's die je deelt, met de plaats waar ze zijn gemaakt als je toestel die opslaat",
       "als je gezichtsherkenning aanzet: de kenmerken van je gezicht, om je op foto's te herkennen",
+      "als je meldingen aanzet: het adres van je telefoon om ze te ontvangen",
     ],
   },
   {
@@ -70,6 +71,7 @@ const PRIVACY: readonly InfoBlock[] = [
       "Locatie van foto's: de GPS-gegevens die je toestel in een foto opslaat, en de plaatsnaam die we daaruit afleiden.",
       "Gebruik: wanneer je de app voor het laatst opende.",
       "Gezichtskenmerken: alleen als je gezichtsherkenning aanzet. Zie Gezichtsherkenning.",
+      "Meldingen: alleen als je ze aanzet. Het adres van je telefoon voor meldingen (push-token), en wanneer je de app daar voor het laatst opende. Zie Meldingen.",
     ],
   },
   {
@@ -80,7 +82,7 @@ const PRIVACY: readonly InfoBlock[] = [
   {
     kind: "paragraph",
     lead: "Waarvoor.",
-    text: "Om je een account te geven, je te laten inloggen, je foto's met je groepen te delen, en je te mailen als dat voor de app nodig is, en om je op foto's te herkennen als je dat aanzet. Er zijn geen advertenties, geen tracking en geen geautomatiseerde besluiten over personen.",
+    text: "Om je een account te geven, je te laten inloggen, je foto's met je groepen te delen, je te mailen als dat voor de app nodig is, je berichten van je groep te sturen als je meldingen aanzet, en je op foto's te herkennen als je dat aanzet. Er zijn geen advertenties, geen tracking en geen geautomatiseerde besluiten over personen.",
   },
   {
     kind: "paragraph",
@@ -94,6 +96,11 @@ const PRIVACY: readonly InfoBlock[] = [
   {
     kind: "paragraph",
     text: "Zet je gezichtsherkenning uit, dan wist de app meteen wat hij van je gezicht weet. Het berekenen gebeurt op een eigen server van de beheerder in Nederland. De foto wordt daar niet bewaard. De kenmerken staan bij Convex in Dublin.",
+  },
+  {
+    kind: "paragraph",
+    lead: "Meldingen.",
+    text: "Meldingen staan uit tot je ze aanzet. Daarna kan de oprichter van je groep je een bericht sturen. De titel, de tekst en soms een foto gaan via Expo en via Apple (iPhone) of Google (Android) naar je telefoon, en staan ook op een vergrendeld scherm. De oprichter ziet hoeveel leden meldingen aan hebben, niet wie. Zet je meldingen uit of log je uit, dan wissen we het adres. Gebruik je de app 180 dagen niet, dan ook. Berichten bewaren we een jaar.",
   },
   {
     kind: "paragraph",
@@ -112,6 +119,8 @@ const PRIVACY: readonly InfoBlock[] = [
       "Clerk: inloggen. Clerk bewaart je e-mailadres en je inlogsessies. Clerk is een Amerikaans bedrijf. De doorgifte buiten de EU valt onder het EU-VS Data Privacy Framework.",
       "Mailjet: het versturen van e-mail, vanuit Frankrijk (EU).",
       "Geoapify: zet de GPS-gegevens van een foto om in een plaatsnaam. Alleen de coördinaten gaan erheen, niet je naam of e-mailadres. Geoapify zit in Cyprus (EU) en gebruikt servers in de EU.",
+      "Expo: geeft meldingen door aan Apple en Google. Expo krijgt het adres van je telefoon en het bericht, niet je naam of e-mailadres. Expo is een Amerikaans bedrijf. De doorgifte valt onder het EU-VS Data Privacy Framework.",
+      "Apple en Google: bezorgen de melding op je telefoon.",
     ],
   },
   {
