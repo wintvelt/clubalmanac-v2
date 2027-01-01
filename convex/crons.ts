@@ -160,4 +160,9 @@ crons.daily(
   {},
 );
 
+// WP59 §A9 (PB1): elk uur het vangnet en opruimen van de pushberichten. Sluit
+// af wat bleef hangen, en haalt oude telefoons, foto's en berichten weg.
+// Verstuurt nooit iets.
+crons.hourly("push sweep", { minuteUTC: 50 }, internal.push.sweep, {});
+
 export default crons;

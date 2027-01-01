@@ -557,6 +557,54 @@ ${SIGNATURE_TEXT}`;
   return { subject, htmlPart, textPart };
 }
 
+// WP59 §A6: een pushbericht kwam nergens aan, of de inrichting van Expo, Apple
+// of Google klopt niet. Alleen het id, de tijd, de aantallen en de codes; geen
+// titel, tekst, naam of adres van een telefoon.
+export function pushProblemTemplate(opts: {
+  messageId: string;
+  stage: string;
+  timestamp: string;
+  counts: { total: number; accepted: number; failed: number; unknown: number };
+  problem: "NOT_CONFIGURED" | "NONE_ACCEPTED" | null;
+  codes: { code: string; count: number }[];
+}): TemplateBlock {
+  const what =
+    opts.problem === "NOT_CONFIGURED"
+      ? "de sleutel van Expo ontbreekt of wordt geweigerd"
+      : opts.problem === "NONE_ACCEPTED"
+        ? "geen enkele telefoon aangenomen"
+        : "de inrichting van Apple of Google klopt niet";
+  const subject = `Pushbericht: ${what} (${opts.stage})`;
+  const { total, accepted, failed, unknown } = opts.counts;
+  const lines = [
+    `Bericht ${opts.messageId}, verstuurd ${opts.timestamp}.`,
+    `Telefoons: ${total}. Aangenomen: ${accepted}, mislukt: ${failed}, onbekend: ${unknown}.`,
+    `Codes: ${opts.codes.length === 0 ? "geen" : opts.codes.map((c) => `${c.code} (${c.count})`).join(", ")}.`,
+  ];
+  const advice =
+    "Het bericht wordt niet opnieuw verstuurd. Wat elke code betekent en wat je kunt doen, staat in docs/conventions/external-services.md, sectie Expo Push (WP59).";
+
+  const htmlPart = `
+<p>Hi Admin,</p>
+<p>Een pushbericht op de ${escapeHtml(opts.stage)} omgeving: ${escapeHtml(what)}.</p>
+<ul>${lines.map((l) => `<li>${escapeHtml(l)}</li>`).join("")}</ul>
+<p>${escapeHtml(advice)}</p>
+${SIGNATURE_HTML}
+`.trim();
+
+  const textPart = `Hi Admin,
+
+Een pushbericht op de ${opts.stage} omgeving: ${what}.
+
+${lines.map((l) => `- ${l}`).join("\n")}
+
+${advice}
+
+${SIGNATURE_TEXT}`;
+
+  return { subject, htmlPart, textPart };
+}
+
 // WP37 A-invariant 22: de dagelijkse R2-check van de filmpjes. Aantallen,
 // foto-id's van filmpjes zonder bestand en de sleutels van wees-objecten;
 // nooit een link of geheim. De check wist niets: de webmaster beslist.

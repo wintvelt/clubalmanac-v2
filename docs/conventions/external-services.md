@@ -67,6 +67,7 @@ Alle templates leven in [`convex/lib/emailTemplates.ts`](../../convex/lib/emailT
 | `problemReport` | `info@` | `WEBMASTER_EMAILS` | "Probleem gemeld op {stage}" | submitter-naam/email, titel, beschrijving |
 | `monitor-drift-alert` (WP10) | `info@` | `WEBMASTER_EMAILS` | "Clubalmanac integriteits-check: drift gedetecteerd (N)" | run-timestamp + per drift-rij `table/id: detail` (counts + IDs). **Géén user-content** (geen namen, emails, comments) — PII-grens invariant 9 |
 | `monitor-heartbeat` (WP10) | `info@` | `WEBMASTER_EMAILS` | "Clubalmanac integriteits-check: maandelijkse heartbeat" | run-timestamp + "monitor draait nog"-tekst. Conditioneel op drift-aanwezigheid: bij gededupte openstaande drift een waarschuwingszinsnede ("openstaande drift" + verwijzing naar dashboard-log) zonder drift-IDs (PII-grens invariant 9 blijft); schone run zonder waarschuwing |
+| `pushProblem` (WP59) | `info@` | `WEBMASTER_EMAILS` | "Pushbericht: … ({stage})" | bericht-id, tijd, aantallen en codes; geen titel, tekst, naam of token. Zie [Expo Push](#expo-push-wp59) |
 
 De drie mails over gemelde foto's gaan niet naar een eigenaar wiens account wordt verwijderd (WP20 N3, getoetst bij het versturen).
 
@@ -164,7 +165,7 @@ Na het zetten van `sk_live_` op prod één keer testen: een wegwerp-account uitn
 
 Webhook-config Clerk dashboard:
 - **URL**: `https://<deployment>.<region>.convex.site/clerk-webhook` (region-suffix verplicht, zelfde discipline als Mailjet — zie [`work-packages/WP5-email.md`](../work-packages/WP5-email.md) §Webhook-auth correctie 2026-05-18)
-- **Events**: minimaal `session.created`. Andere events (`user.created`, `user.deleted`, etc.) worden 200-no-op door handler — geen schade, maar minder webhook-traffic = minder noise
+- **Events**: `session.created`, en sinds WP59 `session.removed` en `session.revoked` (een ingetrokken sessie krijgt geen pushberichten meer). Zet ze aan op dev én prod. Andere events (`user.created`, `user.deleted`, etc.) worden 200-no-op door handler — geen schade, maar minder webhook-traffic = minder noise
 - **Signing**: standard Svix HMAC, geheel door Clerk geleverd. `CLERK_WEBHOOK_SECRET` is uit dashboard gekopieerd, **niet** zelf via `openssl rand -hex 32` gegenereerd zoals bij Mailjet
 - **Verification settings** (Clerk Configure → Email, Phone, Username): email-verification = **required before session**. Default-on; controleer dat 't aan blijft. Onverified-primary-email-pad in handler is defensive safety-net en mag niet getriggerd raken in normale flow
 
@@ -502,6 +503,49 @@ Alleen zolang declaraties open staan, kan een lid er een versturen. Zie [WP49](.
 - **De stand nu**: `GET /claims` geeft hem in het veld `window`. Lees `openUntil` als de bron: dat is de bewaarde einddatum, ook als hij voorbij is. `open` is wat Convex op het moment van het verzoek uitrekent.
 - **Een andere `CLAIMS_GROUP_ID`**: zet eerst dicht, dan wisselen. De stand hoort bij de groep; ga je later terug naar de oude groep, dan telt zijn oude stand weer.
 - **Bij dicht**: een lid krijgt bij versturen `CLAIMS_CLOSED`. Intrekken, concepten, besluiten (`POST /claims/decision`) en opruimen gaan door. Geen nieuwe env-vars.
+
+## Expo Push (WP59)
+
+De oprichter van een groep stuurt een bericht naar de telefoons van de leden. Convex (`convex/push.ts`) stuurt het per telefoon naar de [Expo Push Service](https://docs.expo.dev/push-notifications/sending-notifications) (VS), die het aan Apple en Google geeft. Kosten: € 0. Zie [WP59](../work-packages/WP59-pushberichten.md).
+
+### Env-vars per deployment (dev en prod)
+
+| Env-var | Waarde | Bij ontbreken of fout |
+|---|---|---|
+| `EXPO_ACCESS_TOKEN` | een access token van Expo ([expo.dev → Access tokens](https://expo.dev/settings/access-tokens)), per deployment een eigen | er gaat geen verzoek naar Expo. Het bericht is meteen klaar: alles mislukt, `NOT_CONFIGURED`, en één mail. Geen terugval en niet alsnog verstuurd |
+
+Ook nodig, al gezet voor andere onderdelen: `CLUBALMANAC_STAGE` (alles behalve `prod` zet `[dev] ` voor de titel), `WEBMASTER_EMAILS`, de Mailjet-vars, en `FILMS_S3_*` voor de omslag van een film (ontbreken ze, dan gaat het bericht zonder foto).
+
+### Opzetten (eenmalig, Wouter)
+
+1. Maak in Expo twee access tokens, voor dev en voor prod, en zet ze op de deployments (dashboard → Settings → Environment Variables). Zo'n token kan meer dan berichten sturen: beperk het met *Limit access* tot dit account. Welke rol minstens nodig is, staat niet in de documentatie; controleer het met een proef.
+2. Zet daarna in Expo, op dezelfde pagina, *Enhanced Security for Push Notifications* aan. Zonder kan iedereen met een push-token van een telefoon er berichten heen sturen. Zet hem pas aan als beide tokens staan: daarna weigert Expo elk verzoek zonder geldig token.
+3. Zet in Clerk (dev en prod) de webhook-events `session.removed` en `session.revoked` aan (§Auth: Clerk).
+4. Firebase en de sleutels van Apple en Google: WP60.
+
+**Sleutel wisselen:** maak een nieuw token, zet het op de deployment, stuur een proef, en trek dan pas het oude in. Convex leest de env-var per verzoek. Is het oude te vroeg ingetrokken, dan eindigen berichten die nog op een ontvangstbewijs wachten na 24 uur als *onbekend*, met `NOT_CONFIGURED`.
+
+### Wat een mail betekent
+
+Hooguit één mail per bericht, pas als het bericht klaar is; een proef geeft geen mail. Een bericht gaat nooit vanzelf opnieuw weg. Na herstel stuurt de oprichter zo nodig een nieuw bericht.
+
+| In de mail | Betekenis | Wat te doen |
+|---|---|---|
+| "de sleutel van Expo ontbreekt of wordt geweigerd", `GEEN_SLEUTEL`, `UNAUTHORIZED`, `FORBIDDEN`, `HTTP_401`, `HTTP_403` | `EXPO_ACCESS_TOKEN` ontbreekt of is ingetrokken | nieuwe sleutel zetten, dan een proef |
+| `InvalidCredentials`, `MismatchSenderId` | de sleutels van Apple of Google bij Expo kloppen niet; alle telefoons van die soort missen elk bericht | in Expo onder Credentials herstellen (WP60) |
+| "geen enkele telefoon aangenomen" met `DeviceNotRegistered` | de app is van die telefoons verwijderd of meldingen staan uit | niets; ze zijn afgemeld |
+| idem met `TIMEOUT`, `NETWERKFOUT`, `HTTP_5xx`, `ONLEESBAAR_ANTWOORD` of `GEEN_ONTVANGSTBEWIJS` | storing bij Expo; het bericht kan toch aangekomen zijn | [status.expo.dev](https://status.expo.dev) bekijken, en navragen vóór een nieuw bericht |
+| idem met `TOO_MANY_REQUESTS` | Expo nam het een tijd lang niet aan | later een nieuw bericht |
+| idem met `TE_LAAT` of `SERVER_GESTOPT` | Convex viel uit tijdens het versturen | Logs in het dashboard bekijken (`push:deliver`) |
+| idem zonder codes | elke ontvanger viel tijdens het versturen af (vertrokken of afgemeld) | niets |
+
+De fouttekst van Expo bevat het token van de telefoon; de code leest hem daarom niet en logt alleen de code. `ONBEKENDE_CODE`: Expo gaf een code die niet in `convex/lib/expoPush.ts` staat.
+
+### Goed om te weten
+
+- **Opruimen:** cron `push sweep`, elk uur op minuut 50. Hij sluit berichten af die bleven hangen (binnen 26 uur) en haalt telefoons na 180 dagen, foto's na 24 uur, proeven na 2 dagen en berichten na een jaar weg.
+- **Filmlijst opnieuw gevuld** (`films:replaceAll`): elke film krijgt een nieuw id. Een eerder bericht over een film opent daarna "is er niet", en de foto erbij stopt.
+- **Na een migratie-reset** zijn alle aanmeldingen weg; elke telefoon meldt zich bij de volgende start van de app opnieuw aan.
 
 ## Webapp: app.clubalmanac.com (WP35)
 

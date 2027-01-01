@@ -128,6 +128,15 @@ export const MONITORED_FKS: Array<{
   // (G8), dus een losse verwijzing is drift. De import vult de tabel niet;
   // een reset leegt hem (daarna dicht tot het clubboek hem opnieuw zet).
   { table: "claimWindows", field: "groupId", required: true },
+  // WP59 §A9: pushberichten. Groep weg (G9) en account weg (U21) ruimen op.
+  // `sentBy` en `deviceId` zijn leeg als de oprichter of de aanmelding weg is.
+  // Het doel van een bericht is tekst, geen verwijzing. De import vult deze
+  // tabellen niet; een reset leegt ze (elke telefoon meldt zich opnieuw aan).
+  { table: "pushDevices", field: "userId", required: true },
+  { table: "pushMessages", field: "groupId", required: true },
+  { table: "pushMessages", field: "sentBy", required: false },
+  { table: "pushDeliveries", field: "messageId", required: true },
+  { table: "pushDeliveries", field: "deviceId", required: false },
   // Bewust niet hier (WP38 fix-cyclus 2, cascade-matrix U17 en U18):
   // `videoUploadRequests` en `originalRequests`, dus ook niet in de reset van
   // de migratie-tooling. Het zijn tellers voor een daggrens: een tijdstip per
@@ -182,8 +191,9 @@ const FORMATS_GRACE_MS = 60 * 60 * 1000;
 
 /**
  * De verwezen storage: `photos.storageId`, de twee formaten van elke foto
- * (WP25 A-invariant 15), `users.profilePhotoStorageId` en de foto van een
- * afrekening (`settlements.imageStorageId`, WP41c C1.1). Eén definitie voor
+ * (WP25 A-invariant 15), `users.profilePhotoStorageId`, de foto van een
+ * afrekening (`settlements.imageStorageId`, WP41c C1.1) en de kopie bij een
+ * pushbericht (`pushMessages.photoStorageId`, WP59 §A7). Eén definitie voor
  * de wees-controle hier en `storageInventory` in convex/migration.ts, zodat
  * `prune-storage` en WP10 nooit iets anders verwezen vinden.
  */
@@ -191,6 +201,7 @@ export function referencedStorageIds(
   photos: Doc<"photos">[],
   users: Doc<"users">[],
   settlements: Pick<Doc<"settlements">, "imageStorageId">[],
+  pushMessages: Pick<Doc<"pushMessages">, "photoStorageId">[],
 ): Set<string> {
   const referenced = new Set<string>();
   for (const p of photos) {
@@ -206,7 +217,18 @@ export function referencedStorageIds(
   for (const s of settlements) {
     if (s.imageStorageId) referenced.add(s.imageStorageId);
   }
+  for (const m of pushMessages) {
+    if (m.photoStorageId) referenced.add(m.photoStorageId);
+  }
   return referenced;
+}
+
+/** WP59: de pushberichten met een kopie in storage (hooguit een dag per bericht). */
+export async function pushMessagesWithPhoto(db: QueryCtx["db"]): Promise<Doc<"pushMessages">[]> {
+  return await db
+    .query("pushMessages")
+    .withIndex("by_photoExpiresAt", (q) => q.gt("photoExpiresAt", 0))
+    .collect();
 }
 
 // Stabiele, korte signature (djb2) over de gesorteerde drift-regels. Twee runs
@@ -253,12 +275,18 @@ export async function collectDriftLines(
 
   // ── (2a) Storage-orphans ──────────────────────────────────────────
   // Referentie-set = photos.storageId ∪ photos.formats ∪
-  // users.profilePhotoStorageId ∪ settlements.imageStorageId. Een blob die in
+  // users.profilePhotoStorageId ∪ settlements.imageStorageId ∪
+  // pushMessages.photoStorageId. Een blob die in
   // géén ervan voorkomt is orphan. profilePhotoStorageId meenemen is
   // kritisch: anders is élke profielfoto een vals-positief. Zo ook de
   // formaten (WP25 A-invariant 15) en de foto van een afrekening (WP41c).
   const allSettlements = await ctx.db.query("settlements").collect();
-  const referencedStorage = referencedStorageIds(allPhotos, allUsers, allSettlements);
+  const referencedStorage = referencedStorageIds(
+    allPhotos,
+    allUsers,
+    allSettlements,
+    await pushMessagesWithPhoto(ctx.db),
+  );
   const storageDocs = await ctx.db.system.query("_storage").collect();
   for (const s of storageDocs) {
     if (!referencedStorage.has(s._id)) {

@@ -2,7 +2,8 @@ import { v } from "convex/values";
 import { internalMutation, internalQuery } from "./_generated/server";
 import { formatStorageIds } from "./photos";
 import type { Doc, Id, TableNames } from "./_generated/dataModel";
-import { collectDriftLines, MONITORED_TABLES, referencedStorageIds } from "./monitoring";
+import { collectDriftLines, MONITORED_TABLES, pushMessagesWithPhoto, referencedStorageIds } from "./monitoring";
+import { deletePushPhoto } from "./lib/pushRows";
 import { deleteSettlementImage } from "./lib/settlementImage";
 
 // WP12 — migratie-only Convex-functies (data-import vanuit AWS).
@@ -190,8 +191,8 @@ export const storageInventory = internalQuery({
 
     // WP25 (A-invariant 15): de formaten zijn verwezen storage. Anders wist
     // `prune-storage` na de backfill élk formaat (A-kernvondst 3). Zo ook de
-    // foto van een afrekening (WP41c C1.1).
-    const referenced = referencedStorageIds(photos, users, settlements);
+    // foto van een afrekening (WP41c C1.1) en de kopie bij een pushbericht (WP59).
+    const referenced = referencedStorageIds(photos, users, settlements, await pushMessagesWithPhoto(ctx.db));
 
     const storageDocs = await ctx.db.system.query("_storage").collect();
     const present = new Set(storageDocs.map((s) => s._id as string));
@@ -287,6 +288,8 @@ export const clearTable = internalMutation({
       // WP41c C1.1: een afrekening neemt haar foto mee. De import vult
       // `settlements` niet; na een reset stuurt het clubboek opnieuw.
       if (name === "settlements") await deleteSettlementImage(ctx, doc as Doc<"settlements">);
+      // WP59 §A7: een pushbericht neemt de kopie van zijn foto mee.
+      if (name === "pushMessages") await deletePushPhoto(ctx, doc as Doc<"pushMessages">);
       await ctx.db.delete(doc._id as Id<TableNames>);
     }
     const next = await ctx.db.query(name).take(1);

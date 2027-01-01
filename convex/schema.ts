@@ -2,6 +2,7 @@ import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import { settlementContentFields } from "./lib/settlementShape";
 import { claimStatus } from "./lib/claimShape";
+import { pushProblem, pushTargetKind } from "./lib/pushShape";
 
 // Schema voor Clubalmanac v2.
 // Vertaling van het single-table DynamoDB design (zie docs/migratie-plan-convex.md)
@@ -770,4 +771,95 @@ export default defineSchema({
     .index("by_key", ["key"])
     .index("by_started", ["startedAt"])
     .index("by_succeeded", ["succeededAt"]),
+
+  // ──────────────────────────────────────────────────────────────────
+  // Pushberichten (WP59, convex/push.ts)
+  // ──────────────────────────────────────────────────────────────────
+  // Spec: docs/work-packages/WP59-pushberichten.md §A9. Het token van een
+  // telefoon staat alleen in `pushDevices` (invariant 15).
+
+  // Een telefoon die meldingen krijgt, van wie er het laatst op inlogde
+  // (invariant 4). Het `_id` is het aanmeld-id van de app: een ander account of
+  // een nieuwe sessie geeft een nieuwe rij. `refreshedAt`: de laatste start van
+  // de app; na 180 dagen telt de rij niet meer.
+  pushDevices: defineTable({
+    userId: v.id("users"),
+    pushToken: v.string(),
+    sessionId: v.string(),
+    refreshedAt: v.number(),
+  })
+    .index("by_token", ["pushToken"])
+    .index("by_user_and_refreshedAt", ["userId", "refreshedAt"])
+    .index("by_user_and_session", ["userId", "sessionId"])
+    .index("by_refreshedAt", ["refreshedAt"]),
+
+  // Een bericht of proef (`test`). Het doel is tekst, geen verwijzing: het
+  // bericht overleeft zijn doel. `begunAt`: de telefoons zijn aan de beurt (na
+  // de foto). Zolang `done` false is, komen de aantallen uit `pushDeliveries`;
+  // daarna staan ze in `result`. De foto: `coverPhotoId` is de albumfoto (tekst),
+  // `photoKey` de sleutel van de link, tot `photoExpiresAt`.
+  pushMessages: defineTable({
+    groupId: v.id("groups"),
+    sentBy: v.optional(v.id("users")),
+    test: v.boolean(),
+    requestId: v.optional(v.string()),
+    title: v.string(),
+    body: v.string(),
+    targetKind: pushTargetKind,
+    targetId: v.union(v.string(), v.null()),
+    targetName: v.string(),
+    sentAt: v.number(),
+    begunAt: v.optional(v.number()),
+    done: v.boolean(),
+    result: v.optional(
+      v.object({
+        total: v.number(),
+        accepted: v.number(),
+        failed: v.number(),
+        unknown: v.number(),
+        problem: pushProblem,
+      }),
+    ),
+    // Het eerste ticket; de rondes voor de ontvangstbewijzen tellen vanaf hier.
+    receiptsFrom: v.optional(v.number()),
+    // Expo weigerde de sleutel bij het ophalen van de ontvangstbewijzen.
+    receiptsRefused: v.optional(v.boolean()),
+    photo: v.boolean(),
+    coverPhotoId: v.optional(v.string()),
+    photoKey: v.optional(v.string()),
+    photoStorageId: v.optional(v.id("_storage")),
+    photoExpiresAt: v.optional(v.number()),
+  })
+    .index("by_group_and_test_and_sentAt", ["groupId", "test", "sentAt"])
+    .index("by_group_and_requestId", ["groupId", "requestId"])
+    .index("by_sentBy", ["sentBy"])
+    .index("by_done_and_sentAt", ["done", "sentAt"])
+    .index("by_test_and_sentAt", ["test", "sentAt"])
+    .index("by_photoKey", ["photoKey"])
+    .index("by_photoExpiresAt", ["photoExpiresAt"]),
+
+  // Eén rij per telefoon zolang een bericht loopt; weg als het klaar is.
+  // waiting → asked (vastgelegd vóór het verzoek) → ticket → accepted, failed
+  // of unknown. `deviceId` is leeg als de aanmelding intussen weg is. `code`:
+  // alleen een bekende foutcode, nooit tekst van Expo (§A1.3).
+  pushDeliveries: defineTable({
+    messageId: v.id("pushMessages"),
+    deviceId: v.optional(v.id("pushDevices")),
+    state: v.union(
+      v.literal("waiting"),
+      v.literal("asked"),
+      v.literal("ticket"),
+      v.literal("accepted"),
+      v.literal("failed"),
+      v.literal("unknown"),
+    ),
+    attempts: v.number(),
+    askedAt: v.optional(v.number()),
+    ticketId: v.optional(v.string()),
+    code: v.optional(v.string()),
+    // Mislukt doordat de sleutel van Expo ontbreekt of wordt geweigerd.
+    keyProblem: v.optional(v.boolean()),
+  })
+    .index("by_message", ["messageId"])
+    .index("by_device", ["deviceId"]),
 });
