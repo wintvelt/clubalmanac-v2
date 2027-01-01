@@ -281,7 +281,7 @@ Een bericht zegt niet wie het stuurde (F4). De vier verwijzingen naar tabellen s
 
 - Aanmelden bij elke start en na elke login; het aanmeld-id bewaren. Aanmelden als er al een afmelding klaarstaat: eerst die afmelding, dan aanmelden.
 - Uitloggen: `unregister` vóór `signOut`; lukt dat niet, dan bewaren en later opnieuw. Ook `unregisterForNotificationsAsync` (werkt op het toestel zelf) en de meldingen in het berichtencentrum wissen. Een sessie die vanzelf afliep: niets afmelden.
-- *Andere telefoons stoppen*: de knop alleen tonen als `hasOtherPhones` waar is, met het bewaarde aanmeld-id of `null`. Beëindig eerst de andere sessies van deze gebruiker in Clerk en roep dan `stopOtherPhones` aan, anders meldt een telefoon die nog is ingelogd zich bij de volgende start weer aan. Of dat zo moet, is een open punt voor Wouter: de andere toestellen zijn dan ook uitgelogd.
+- *Andere telefoons stoppen*: de knop alleen tonen als `hasOtherPhones` waar is, met het bewaarde aanmeld-id of `null`. Beëindig eerst de andere sessies van deze gebruiker in Clerk en roep dan `stopOtherPhones` aan, anders meldt een telefoon die nog is ingelogd zich bij de volgende start weer aan. Besluit Wouter 2027-01-01: de andere toestellen worden zo ook uitgelogd, ook een iPad of de webapp. De knop zegt dat vooraf.
 - `DAILY_LIMIT` kan ook de grens van de afzender over al zijn groepen zijn: de tekst noemt geen groep.
 - `done` met `total` 0: niemand was nog te bereiken. Niet tonen als gelukt.
 - `requestId`: een nieuw id zodra het bevestigscherm opengaat, hetzelfde id bij elke tik daarop en bij een herhaling.
