@@ -234,7 +234,7 @@ stopOtherDevices(d: {
   verify(): Promise<boolean>                   // de codestap; false: gestopt
   registrationId(): string | null              // het id van deze telefoon op dit moment
   stopPhones(registrationId: string | null): Promise<unknown>
-}): Promise<{ kind: "done" | "nothing" | "cancelled" | "phonesLeft" } | { kind: "partly"; signedOut: number; left: number }>
+}): Promise<{ kind: "done" | "nothing" | "cancelled" | "phonesLeft" | "phonesStopped" | "phonesFailed" } | { kind: "partly"; signedOut: number; left: number }>
 stopResultNotice(r): { kind: "success" | "error"; message: string } | null
 stopButtonShown(i: { ready: boolean; hasOther: boolean | undefined; unfinished: boolean }): boolean
 ```
@@ -243,9 +243,9 @@ stopButtonShown(i: { ready: boolean; hasOther: boolean | undefined; unfinished: 
 2. Deze telefoon opnieuw aanmelden (`fresh`). Mislukt dat: niets stoppen, `nothing`. Staan meldingen hier uit, dan heeft deze telefoon geen id (`null`).
 3. De sessies vers lezen. Staat de eigen er niet in, dan is de lijst niet te vertrouwen (F3): `nothing`.
 4. Elke andere sessie beëindigen, nooit de eigen. Vraagt Clerk een code, dan één keer de codestap, en dan verder. Gestopt zonder dat er iets is beëindigd: `cancelled`, er is niets veranderd. Mislukt er een, dan gaat hij door met de rest. Daarna leest hij de sessies opnieuw, want een antwoord zonder fout bewijst niets (F3). Wat er dan nog staat, is niet gelukt; een sessie die al weg was wel. Is die tweede lijst niet te vertrouwen, dan telt niets als gelukt.
-5. Pas als alleen de eigen sessie over is: `stopOtherPhones` met het id van dat moment (FC9). Is er nog een toestel over, dan niet: anders verdwijnt de knop terwijl dat toestel zich weer aanmeldt. Uitkomst `partly`. Mislukt alleen deze stap: `phonesLeft`.
+5. Pas als alleen de eigen sessie over is: `stopOtherPhones` met het id van dat moment (FC9). Is er nog een toestel over, dan niet: anders verdwijnt de knop terwijl dat toestel zich weer aanmeldt. Uitkomst `partly`. Mislukt alleen deze stap: `phonesLeft`. Waren er in stap 3 al geen andere sessies: FC17.
 
-Bij `partly` en `phonesLeft` blijven de melding en de knop staan; opnieuw drukken maakt het af. Elke stap heeft een tijdsgrens (FC8). De knop komt pas als deze telefoon klaar is met aanmelden, anders telt hij zichzelf mee.
+Bij `partly`, `phonesLeft` en `phonesFailed` blijven de melding en de knop staan; opnieuw drukken maakt het af. Elke stap heeft een tijdsgrens (FC8). De knop komt pas als deze telefoon klaar is met aanmelden, anders telt hij zichzelf mee.
 
 **De codestap**: een venster met "Vul de code in", het veld, *Verder* en *Annuleren*, zoals de codestap van het inloggen, met dezelfde foutmeldingen. De code gaat naar het e-mailadres van het account.
 
@@ -277,6 +277,8 @@ Bij `partly` en `phonesLeft` blijven de melding en de knop staan; opnieuw drukke
 | `partly` | 2 toestellen uitgelogd, 1 nog niet. Probeer het opnieuw. |
 | `partly`, 0 uitgelogd | Uitloggen is niet gelukt. Controleer je verbinding en probeer het opnieuw. |
 | `phonesLeft` | Je andere toestellen zijn uitgelogd, maar de meldingen stoppen lukte niet. Probeer het opnieuw. |
+| `phonesStopped` | De meldingen op je andere telefoons zijn gestopt. Gebruik je zo'n telefoon niet meer, log daar dan zelf uit. |
+| `phonesFailed` | De meldingen op je andere telefoons stoppen is niet gelukt. Controleer je verbinding en probeer het opnieuw. |
 
 "1 telefoon" en "1 toestel" in het enkelvoud; een aantal van 0 valt weg. "Verstuurd" is groen, "mislukt", "Niet aangekomen" en `NOT_CONFIGURED` zijn rood, de rest is `muted`. De uitkomst zegt nooit "gelezen" of "ontvangen". Bij een groen of rood deel staat altijd tekst. Bij `NOT_CONFIGURED` komt die regel in plaats van "Niet aangekomen", en ook al tijdens het versturen.
 
@@ -366,9 +368,9 @@ pushStorage: SecureBackend
 - **FC1. Bericht sturen is geen "bezig".** Bericht sturen, Tik opent en de lijsten vallen uit `keepsWork`: het concept blijft staan.
 - **FC2. "Niet nu" na een mislukte poging** (ook de terugknop) sluit meteen en roept `turnOff` aan. Zonder poging staat de keuze al op uit. Tijdens het aanzetten doen beide niets. Sluit de pop-up door een tik of link, dan blijft de keuze staan.
 - **FC3. Uitzetten dat niet te bewaren is** geldt voor dat account zolang de app draait, ook na opnieuw inloggen. Elke `enter` probeert het alsnog te bewaren. De schakelaar toont dan de eigen tekst uit §A9.
-- **FC4. Klaar is klaar.** Een tik die opende, verviel, werd vervangen of bij uitloggen werd vergeten, blijft over een herstart bekend; de laatste 20. Dat staat vast vóór de wachtende tik wordt gewist.
+- **FC4. Klaar is klaar.** Een tik die opende, verviel, werd vervangen of bij uitloggen werd vergeten, blijft over een herstart bekend; de laatste 20. Dat staat op het toestel vóór de wachtende tik daar wordt gewist (FC18).
 - **FC5. De pop-up staat buiten het scherm.** Zijn toestand blijft bij een haperende verbinding, met de fout, en hij blijft te zien bij `ready` en `reconnecting`. `show` bewaart eerst "gevraagd" en werkt één keer per account per start. `close` is voor een tik, een link en uitloggen; een late uitkomst opent hem niet weer.
-- **FC6. Eén vraag, voor één tik.** Er staat hooguit één "Bericht openen?". Het antwoord geldt alleen voor de tik waarvoor hij kwam. Kwam er een nieuwere, dan vervalt het antwoord en krijgt die zijn eigen beslissing. "Openen" zonder verbinding blijft staan: zodra het kan, opent de tik zonder nieuwe vraag.
+- **FC6. Eén vraag, voor één tik.** Er staat hooguit één "Bericht openen?". Het antwoord geldt alleen voor de tik waarvoor hij kwam. Kwam er een nieuwere, dan vervalt het antwoord en krijgt die zijn eigen beslissing. "Openen" zonder verbinding blijft staan: zodra het kan, opent de tik zonder nieuwe vraag, zolang je op dat scherm blijft (FC16).
   - Controle B: `check` draait bij elke verandering, ook bij `reconnecting`. De handler blijft dus staan zolang de navigator er staat.
 - **FC7. Een klok die voorliep (Android).** Ligt het moment van aanzetten in de toekomst als er een bericht binnenkomt, dan wordt het nu, op schijf, en daarna geldt de gewone regel. De marge blijft 15 seconden. Blijft de klok voorlopen, dan mist de telefoon berichten tot zijn voorsprong voorbij is: staat in het runbook.
   - Controle B, op de emulator: klok een uur vooruit, aanzetten, klok terug, bericht sturen: het komt aan, ook het tweede. En de gewone gevallen opnieuw: uit, en van vóór het aanzetten.
@@ -383,8 +385,27 @@ pushStorage: SecureBackend
 - **FC13. De waarschuwing blijft na een herstart.** Bewaard wordt de poging met `afterUnknown`; na "Tekst aanpassen" alleen de waarschuwing. Ze verdwijnt als er een bericht weg is, of bij uitloggen.
   - Controle B: elke stap die hier iets aan verandert, wordt bewaard.
 - **FC14. Uitloggen met een onleesbare opslag.** De app onthoudt dat er is uitgelogd, op het toestel en in het geheugen. De eerste keer dat de opslag weer te lezen is, ook zonder login, gaat de bewaarde aanmelding naar de afmeldlijst. Dat gebeurt één keer. Lukten lezen én schrijven niet en stopte de app daarna, dan blijft de aanmelding staan tot iemand inlogt.
-- **FC15. Een tik hoort bij een account.** Dat is het account van de bewaarde aanmelding op deze telefoon; is die er niet, dan wie er is ingelogd; anders vervalt de tik. Is iemand anders ingelogd, dan vervalt hij, zonder vraag. Een tik met een tijd in de toekomst vervalt ook.
+- **FC15. Een tik hoort bij een account.** Dat is het account van de bewaarde aanmelding op deze telefoon; is die er niet, dan wie er is ingelogd; anders vervalt de tik. Is iemand anders ingelogd, dan vervalt hij, zonder vraag. Een tik met een tijd in de toekomst vervalt ook (marge: FC19).
 
-**Bewust niet in deze ronde**: een telefoon die net op afstand is uitgelogd, kan zich nog heel even opnieuw aanmelden, zolang zijn sessietoken geldig is. Dat tegenhouden kan alleen de backend, en dit WP verandert `convex/` niet.
+**Bewust niet**
 
-**Gate, extra**: "Niet nu" na een mislukte poging in vliegtuigstand, daarna internet aan: de schakelaar blijft uit; een tik op de proef vanaf Bericht sturen, en terug: de tekst staat er nog; een tik terwijl er een blad openstaat; op Android een tik, de app door het systeem laten sluiten, en openen via *Recente apps*: er opent niets opnieuw.
+- Een telefoon die net op afstand is uitgelogd, kan zich nog heel even opnieuw aanmelden, zolang zijn sessietoken geldig is. Dat tegenhouden kan alleen de backend, en dit WP verandert `convex/` niet.
+- Een tik achter een open blad wacht tot een uur (FC11): het blad sluiten zou half werk weggooien.
+- Systeemvensters (delen, fotokiezer, datumkiezer) tellen niet mee als open: de app weet niet betrouwbaar wanneer ze dicht zijn.
+- Een bewaarde poging die niet te lezen is, geeft een leeg formulier: er is dan niets om te tonen, en Eerdere berichten laat zien wat weg is.
+- Hapert de verbinding precies tijdens het bewaren van "gevraagd", dan kan de pop-up gemist worden: één keer te weinig is beter dan twee keer, en de schakelaar blijft.
+- Berichten van vóór het herstellen van een voorlopende klok (FC7) vallen één keer weg: ze zijn niet te onderscheiden van berichten van vóór het aanzetten.
+
+**Gate, extra**: "Niet nu" na een mislukte poging in vliegtuigstand, daarna internet aan: de schakelaar blijft uit; een tik op de proef vanaf Bericht sturen, en terug: de tekst staat er nog; een tik terwijl er een blad openstaat; op Android een tik, de app door het systeem laten sluiten, en openen via *Recente apps*: er opent niets opnieuw; uitgelogd op een melding tikken en inloggen: het doel opent; op Android een bevestiging laten openstaan, naar een andere app en terug, en dan antwoorden: het antwoord telt één keer.
+
+## Fix-cyclus 2
+
+> A, 2027-01-01, na de hercontrole. Nieuw: de uitkomsten `phonesStopped` en `phonesFailed` (§A8) en `TAP_CLOCK_MARGIN_MS = 300_000` (`pushTap.ts`). Verder blijven de signatures gelijk.
+
+- **FC16. "Openen" geldt tot je naar een ander scherm gaat.** Het scherm is het pad waar je antwoordde. Ga je weg voordat de tik opent, dan is het antwoord vervallen, ook als je terugkomt. Staat er half werk, dan komt de vraag opnieuw; op een scherm zonder werk opent de tik gewoon.
+- **FC17. "Uitgelogd" alleen als er een andere sessie was.** Was de eerste sessielijst goed en stond er geen andere in, dan is de uitkomst `phonesStopped`, of `phonesFailed` als de laatste stap mislukt. Dat geldt ook bij opnieuw drukken na `phonesLeft`: de tekst klopt dan nog steeds.
+  - Controle B: `phonesFailed` telt als half werk, dus de knop blijft. Is er na `phonesStopped` weer een andere telefoon aangemeld, dan verdwijnt de melding, net als bij `done`.
+- **FC18. Pas wissen als "klaar" op het toestel staat.** Lukt dat bewaren niet, ook omdat de opslag niet te lezen is, dan blijft de wachtende tik op het toestel staan. In deze start geldt hij wel als klaar en opent hij niet meer. Elke volgende `receive`, `finish`, `forget` en `loaded` probeert het opnieuw en wist hem daarna alsnog. Een nieuwere tik mag zijn plek wel innemen.
+  - Bekende rand: stopt de app voordat de opslag weer werkt, dan opent de tik na de herstart nog één keer, binnen zijn uur en alleen bij hetzelfde account.
+  - Controle B: de app roept `loaded` aan bij terugkomst in beeld.
+- **FC19. Vijf minuten marge.** Een tik vervalt pas als zijn tijd meer dan 5 minuten in de toekomst ligt. Het uur erna verandert niet.
