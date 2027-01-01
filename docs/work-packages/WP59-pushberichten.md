@@ -322,3 +322,5 @@ Uit de audit en de red-team; verwerkt in de tekst hierboven.
 - **F6** Het vangnet werkt alles af: §A6.
 - **F7** Foto-stap die stopt, kopie die te laat komt, geweigerde sleutel bij de ontvangstbewijzen: §A6.
 - **F8** Runbook (B): §A10.
+
+**Aanvaard:** wie drie berichten laat mislukken, verbruikt de mails van die dag. Een echt probleem staat dan alleen in het log en bij de oprichter van dat bericht.
