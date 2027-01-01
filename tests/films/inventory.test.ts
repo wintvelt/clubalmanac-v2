@@ -70,12 +70,14 @@ describe("A-invariant 12: inventaris film-paden", () => {
     expect(fns.get("films:checkLinks")?.isAction).toBe(true);
   });
 
-  it("geen publieke mutation of action buiten deze twee neemt een film-id aan", () => {
+  // WP59 §A2 stap 5: een pushbericht wijst een film aan; gate = oprichter, en de
+  // film hoort bij de groep (tests/push/access.test.ts).
+  it("buiten de link-actions nemen alleen push:send en push:sendTest een film-id aan", () => {
     const found = [...allFunctions()]
       .filter(([, fn]) => fn.isPublic === true && /"tableName":"films"/.test(fn.exportArgs?.() ?? ""))
       .map(([name]) => name)
       .sort();
-    expect(found).toEqual(EXPECTED_PUBLIC_FILM_ID_PATHS);
+    expect(found).toEqual([...EXPECTED_PUBLIC_FILM_ID_PATHS, "push:send", "push:sendTest"]);
   });
 });
 

@@ -98,6 +98,15 @@ export const MONITORED_FK_ORACLE: FkOracleEntry[] = [
   { table: "claimWindows", field: "groupId", target: "groups", required: true },
   // WP53 §A2: de samenvatting van de groepjes; groep weg haalt ze mee.
   { table: "clusterSummaries", field: "groupId", target: "groups", required: true },
+  // WP59 §A9: pushberichten. Account weg (U21) en groep weg (G9) ruimen op.
+  // `deviceId` is leeg als de aanmelding weg is. Een bericht zegt niet wie het
+  // stuurde (fix-cyclus 1, F4). De tellingen van de daggrens staan er niet in,
+  // zoals `originalRequests`.
+  // Het doel van een bericht is tekst en staat er dus niet in.
+  { table: "pushDevices", field: "userId", target: "users", required: true },
+  { table: "pushMessages", field: "groupId", target: "groups", required: true },
+  { table: "pushDeliveries", field: "messageId", target: "pushMessages", required: true },
+  { table: "pushDeliveries", field: "deviceId", target: "pushDevices", required: false },
 ];
 
 /**
@@ -132,6 +141,9 @@ export const MONITORED_TABLE_ORACLE: string[] = [
   "expenseClaims",
   "claimWindows",
   "clusterSummaries",
+  "pushDevices",
+  "pushMessages",
+  "pushDeliveries",
 ];
 
 /**
@@ -143,6 +155,8 @@ export const MONITORED_TABLE_ORACLE: string[] = [
  * WP45: declaraties bestonden niet in v1.
  * WP49: de stand van de declaraties zet het clubboek; na een reset is hij leeg
  * (dicht) tot het clubboek hem opnieuw zet.
+ * WP59: pushberichten bestonden niet in v1; na een reset meldt elke telefoon zich
+ * bij de volgende start van de app opnieuw aan.
  */
 export const NOT_LOADED_BY_IMPORT = [
   "uploadIdempotency",
@@ -160,6 +174,9 @@ export const NOT_LOADED_BY_IMPORT = [
   "expenseClaims",
   "claimWindows",
   "clusterSummaries",
+  "pushDevices",
+  "pushMessages",
+  "pushDeliveries",
 ];
 
 /** De FK's op tabellen die de import wél vult. */

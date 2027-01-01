@@ -40,20 +40,19 @@ Uitzondering: queries zonder trigger (puur read-tests) leven bij de query-owner.
 
 | Domain | Rules | Status |
 |---|---|---|
-| Users | 19 | ✅ U3-U4, U7-U19; ❌ U1, U2, U5 eliminated, U6 geschrapt |
-| Groups | 8 | ✅ G1-G8 |
-| Users | 20 | ✅ U3-U4, U7-U20; ❌ U1, U2, U5 eliminated, U6 geschrapt |
-| Groups | 7 | ✅ G1-G7 |
-| Albums | 3 | ✅ A1-A3 |
+| Users | 21 | ✅ U3-U4, U7-U21; ❌ U1, U2, U5 eliminated, U6 geschrapt |
+| Groups | 9 | ✅ G1-G9 |
+| Albums | 4 | ✅ A1-A4 |
 | Photos | 13 | ✅ P1-P3, P5-P13; ❌ P4 geschrapt |
-| Album-photos (publications) | 4 | ✅ AP1, AP2, AP4; ❌ AP3 geschrapt |
+| Album-photos (publications) | 5 | ✅ AP1, AP2, AP4, AP5; ❌ AP3 geschrapt |
 | Ratings | 1 | ❌ R1 (WP19a) |
-| Memberships | 6 | ✅ M1-M6 |
+| Memberships | 7 | ✅ M1-M7 |
 | Flagging | 3 | ✅ FL1, FL2, FL3 |
 | Invites | 2 | ✅ IB1 (WP5 bounce-webhook), IB2 (WP9 natural-expiry cron) |
 | Uploads | 1 | ✅ UI1 (cyclus 1 architectuur rewrite + audit-cyclus-1 reservation-pattern hardening, 7d/30min cleanup; WP37: video-uploads na 1d, met hun object in R2) |
 | Monitoring | 4 | ✅ MON1 (WP10 integrity-check — detect-only, geen cascade), MON2 (WP37 R2-check — detect-only), MON3 (WP38 R2-check originelen — detect-only), MON4 (WP55 controle van de verwijzingen in stappen — detect-only) |
 | Filmproject | 3 | ✅ FP1-FP3 (WP38: terugtrekken en verwijderen, een jaar, vanzelf afronden) |
+| Pushberichten | 3 | ✅ PB1-PB3 (WP59: vangnet en opruimen, telefoon weg, sessie ingetrokken) |
 | Gezichtsherkenning | 8 | ✅ FC1-FC3, FG1-FG4, FS1 (WP43, WP53 de samenvatting van de groepjes, WP55 de controle op het vangnet: toestemming uit, kenmerken na 30 dagen weg, de kring, de schakelaar per groep uit en aan, het vangnet) |
 
 ## Cascade rules
@@ -82,6 +81,7 @@ Uitzondering: queries zonder trigger (puur read-tests) leven bij de query-owner.
 | U18 | (nieuw, WP38) | US delete | Zijn originelen in filmprojecten, met object en open upload in R2 | 3 (extern) | Fase *foto's* via `internalRemovePhoto` (P11) voor de originelen van zijn filmpjes; fase *originelen* (`filmOriginals.by_owner`, vóór de lidmaatschappen) voor de rest. Beide plannen `internal.filmProjects.deleteOriginalObjects`. De fase *originelen* wist ook zijn rijen in `originalRequests` (de daggrens). Originelen van anderen blijven. Uitzondering op WP10 (zie U17): `originalRequests` staat niet in `MONITORED_FKS` en niet in de reset van de migratie-tooling. De markering `photos.originalBlockedAt` (teruggetrokken of verwijderd, fix-cyclus 2) is een tijdstip op het filmpje en gaat met het filmpje mee; geen verwijzing | `tests/filmProject/cascade.test.ts` | ✅ |
 | U19 | (nieuw, WP45 besluit 4) | US delete | Al zijn declaraties (`expenseClaims`), elke status en elke groep, ook verzonden en in een groep die hij eerder verliet. Declaraties van anderen blijven. Wat het clubboek al boekte, blijft daar; de declaratie verdwijnt zonder opruimen uit `GET /claims` | 3 | Fase *declaraties* in `convex/accountDeletion.ts` (`expenseClaims.by_member_group_and_status` op `memberId`, vóór de lidmaatschappen). MON1 bewaakt `expenseClaims.memberId` | `tests/expenseClaims/cascade.test.ts`, `tests/expenseClaims/integrity.test.ts` | ✅ |
 | U20 | (nieuw, WP43) | US delete | Zijn toestemming voor gezichtsherkenning, alle beslissingen over hem (ook die een oprichter nam), en de koppeling en kenmerken van zijn gezichten. Zijn gezichten op andermans foto's blijven als plek zonder lid en zonder kenmerken. Beslissingen die hij als oprichter over anderen nam, blijven: er staat geen verwijzing naar hem in (A6). Zijn eigen foto's nemen hun gezichten mee via P12 | 3 | WP29 fase *gezichten* (vóór de foto's): `removeFacesOfAccount` (lib/faceCascade) via `faceConsents.by_user`, `photoPeople.by_user`, `faces.by_user` (met hun rij in `faceEmbeddings`) en zijn planning in `faceJobs` (geplande stappen geannuleerd), in stappen van 500 | `tests/faces/cascade.test.ts` (U19) | ✅ |
+| U21 | (nieuw, WP59) | US delete | Zijn aangemelde telefoons (`pushDevices`) weg; vanaf de eerste stap (`users.deletion`) krijgt geen ervan nog een bericht, ook niet als het versturen al loopt. Berichten die hij als oprichter stuurde blijven; er staat geen verwijzing naar hem in, ook niet als hij zonder accountverwijdering vertrekt. Zijn telling voor de daggrens weg. Van een bericht dat nog loopt valt een onverstuurde telefoon af; een verstuurde telt gewoon mee | 3 | Eigen fases in `convex/accountDeletion.ts`; de controle vlak vóór elk verzoek kijkt naar `users.deletion`. MON1 bewaakt `pushDevices.userId`; de telling niet (zoals `originalRequests`, U18) | `tests/push/cascade.test.ts` | ✅ |
 
 ### Trigger: Groups
 
@@ -95,6 +95,7 @@ Uitzondering: queries zonder trigger (puur read-tests) leven bij de query-owner.
 | G6 | (nieuw, WP41) | GB delete | De afrekeningen uit het clubboek van de groep (`settlements`), met hun foto's in storage (WP41c); die van andere groepen blijven. Account verwijderen raakt ze niet (geen koppeling met een gebruiker) | 3 | `deleteGroupCascade` via `settlements.by_group`, ook bij M2-e. MON1 bewaakt `settlements.groupId` | `tests/settlements/cascade.test.ts`, `tests/settlements/integrity.test.ts`, `tests/settlements/image.test.ts` | ✅ |
 | G7 | (nieuw, WP45) | GB delete | De declaraties van de groep (`expenseClaims`), elke status, ook van wie eerder vertrok; die van andere groepen blijven. Ze verdwijnen zonder opruimen uit `GET /claims` | 3 | `deleteGroupCascade` via `expenseClaims.by_group_and_submittedAt`, ook bij M2-e. MON1 bewaakt `expenseClaims.groupId` | `tests/expenseClaims/cascade.test.ts`, `tests/expenseClaims/integrity.test.ts` | ✅ |
 | G8 | (nieuw, WP49) | GB delete | De stand van de declaraties van de groep (`claimWindows`: open tot een datum of dicht), ook als hij dicht staat; die van andere groepen blijft. Uit de groep gaan en account verwijderen raken hem niet (geen koppeling met een gebruiker) | 3 | `deleteGroupCascade` via `deleteWindowOfGroup` (`claimWindows.by_group`), ook bij M2-e. MON1 bewaakt `claimWindows.groupId` | `tests/expenseClaims/cascade.test.ts`, `tests/expenseClaims/integrity.test.ts` | ✅ |
+| G9 | (nieuw, WP59) | GB delete | De pushberichten van de groep (ook proeven), met hun afleverrijen en de kopie van de foto in storage. De fotolink geeft meteen 404. Loopt er een bericht, dan gaat er niets meer weg; wat Expo al had, komt aan. De telefoons blijven: die horen bij het lid. Berichten van andere groepen blijven. De telling per afzender en die van de mails blijven ook: anders zet een nieuwe groep de daggrens terug | 3 | `deleteGroupCascade`, ook bij M2-e. Een foto die op dat moment nog gemaakt wordt, blijft niet als wees achter. MON1 bewaakt `pushMessages.groupId` en `pushDeliveries.messageId` | `tests/push/cascade.test.ts`, `tests/push/photo.test.ts` | ✅ |
 
 ### Trigger: Albums
 
@@ -103,6 +104,7 @@ Uitzondering: queries zonder trigger (puur read-tests) leven bij de query-owner.
 | A1 | `albumDelToAlbumPhoto` | GA delete | Delete albumPhotos (publicaties), met groepscover (AP4; WP28 invariant 5) | 3 | Cascade in `albums.remove` (alleen de oprichter, WP28 besluit 5), daarna `afterUnpublish` | `tests/albums/crud.test.ts` (describe `albums.remove > cascade albumPhotos`), `tests/groups/beheerCascade.test.ts` | ✅ |
 | A2 | (nieuw, niet uit AWS) | GA delete | Delete `albumLastSeen` records voor deze album | 3 | Cascade in `albums.remove` via `deleteAlbumLastSeenByAlbum` helper (by_album index) | `tests/albums/lastSeenCascade.test.ts` | ✅ |
 | A3 | (WP38 besluit 27) | GA delete | Een album mag altijd weg, ook met een open filmproject in de groep: een project hangt niet aan een album. De inzendingen blijven. Oude rijen met `albumId` (alleen dev) verliezen die verwijzing (geen losse verwijzing, WP10) | 3 | `detachProjectsFromAlbum` (lib/filmOriginals) in `albums.remove` | `tests/filmProject/cascade.test.ts` + `tests/filmProject/integrity.test.ts` | ✅ |
+| A4 | (nieuw, WP59) | GA delete | Niets weg: een pushbericht over het album blijft in de lijst van de oprichter, met de naam van toen. De tik opent "is er niet" (WP60). De fotolink stopt via AP5. Hetzelfde voor een film (`films.replaceAll` geeft elke film een nieuw id) en een afrekening | 1 | Het doel staat als tekst in `pushMessages`, niet als verwijzing, dus buiten `MONITORED_FKS` | `tests/push/cascade.test.ts` | ✅ |
 
 ### Trigger: Photos
 
@@ -130,6 +132,7 @@ Uitzondering: queries zonder trigger (puur read-tests) leven bij de query-owner.
 | AP2 | `groupPhotoDelToMember` | GP delete | Remove entry from `seenPics` arrays | 1 | Eliminated. Live count query corrigeert vanzelf bij delete. Geen cascade nodig | `tests/albums/unreadCount.test.ts` (describe `AP2`) | ✅ |
 | AP3 | `groupPhotoDelToRating` | GP delete | Clear ratings van users die door de unpublication geen access meer hebben tot de photo | 3 (selectief) | Geschrapt in WP19a: er zijn geen ratings meer | n.v.t. | ❌ |
 | AP4 | `groupPhotoDelToCover` | GP delete | Clear album cover indien die foto niet meer in dat album staat. Plus: clear `group.coverPhotoId` indien die foto in geen album van de groep meer staat (matcht AWS regel 20-31) | 3 (selectief) | `afterUnpublish` in `convex/lib/unpublish.ts`, langs elke weg (WP28 A-invariant 3): `albums.removePhoto`, `albums.remove`, M1, `groups.remove`, M2-e; een album of groep die zelf al weg is, slaat de check over | `tests/albumPhotos/delete.test.ts` (album-cover + describe `AP4 group-cover cleanup`), `tests/groups/beheerCascade.test.ts`, `tests/readWhitelist/coverAccess.test.ts` | ✅ |
+| AP5 | (nieuw, WP59) | GP delete, PO delete, foto gemeld | De fotolink van een pushbericht over dat album geeft vanaf dat moment 404, langs elke weg waarop de foto uit het album gaat (M1, P3, A1, G4). Het bericht zelf blijft | 1 | Geen cascade: de route controleert bij elk verzoek. De kopie gaat met PB1 | `tests/push/photo.test.ts` | ✅ |
 
 ### Trigger: Ratings
 
@@ -147,6 +150,7 @@ Uitzondering: queries zonder trigger (puur read-tests) leven bij de query-owner.
 | M4 | (nieuw, WP28 invariant 4, A-invariant 10 en 13) | UM delete, en een admin die lid wordt | Uitnodigingen die vervallen worden verwijderd (WP28 A-keuze 2, zoals intrekken). (a) Open uitnodigingen aan het adres van wie verdwijnt, voor die groep. (b) Open uitnodigingen die hij zelf voor die groep verstuurde; ook als hij alleen zijn admin-rol verliest. Een later herstelde admin-rol laat ze niet herleven. Uitnodigingen voor andere groepen blijven | 3 | In `internalRemoveMember`: (a) `invites.by_email` op het genormaliseerde adres (`normalizeEmail`), filter op groupId en `pending`; (b) `expireInvitesBy` via `invites.by_invitedBy`, ook vanuit `groups.updateMemberRole` bij admin → lid. Daarnaast weigert `isGroupInviteStillValid` (`INVITE_INVALID`) een uitnodiging van wie geen admin is, in `invites.accept` en S1 | `tests/invites/exLid.test.ts`, `tests/invites/createGate.test.ts`, `tests/invites/fixInviterRights.test.ts` | ✅ |
 | M5 | (nieuw, WP38 besluit 12) | UM delete | Zijn originelen in de filmprojecten van die groep, met object en open upload in R2 | 3 (extern) | In `internalRemoveMember` via `removeOriginalsOfMemberInGroup` (`filmOriginals.by_group_and_owner`) | `tests/filmProject/cascade.test.ts` (besluit 12: zelf vertrekken en eruit gezet) | ✅ |
 | M6 | (nieuw, WP45 besluit 3) | UM delete | Zijn concepten (`draft`) in die groep. Verzonden declaraties blijven voor het clubboek (ook besluiten); hij ziet ze niet meer en kan niet intrekken (`NOT_MEMBER`). Komt hij terug, dan ziet hij ze weer (A-keuze 13) | 3 (selectief) | In `internalRemoveMember` via `deleteDraftsOfMemberInGroup` (`expenseClaims.by_member_group_and_status`). Geldt voor zelf vertrekken, eruit gezet worden en de lidmaatschappen bij account verwijderen | `tests/expenseClaims/cascade.test.ts` | ✅ |
+| M7 | (nieuw, WP59) | UM delete | Een lopend pushbericht van die groep gaat niet meer naar hem; een onverstuurde telefoon valt af. Zijn telefoons blijven aangemeld voor zijn andere groepen. Wisselt de oprichter, dan loopt een bericht door en ziet de nieuwe oprichter de berichten | 1 | Geen cascade: de controle vlak vóór elk verzoek (ook een herhaling) kijkt naar het lidmaatschap | `tests/push/send.test.ts` | ✅ |
 
 ### Trigger: Flagging (scheduled / appeal flow)
 
@@ -185,6 +189,14 @@ Uitzondering: queries zonder trigger (puur read-tests) leven bij de query-owner.
 | FP1 | (nieuw, WP38 besluit 5 en 9) | inzender trekt terug; oprichter verwijdert één of alle | De inzending meteen weg (uit elke lijst), object en open upload in R2 daarna. Het filmpje in het album blijft | 3 (extern) | `filmProjects.withdraw`, `removeOriginal`, `removeAll` via `removeOriginalRows` → `internal.filmProjects.deleteOriginalObjects` (afbreken en wissen los van elkaar geprobeerd: mislukt het een, dan gebeurt het ander toch; best-effort) | `tests/filmProject/cascade.test.ts` | ✅ |
 | FP2 | (nieuw, WP38 A-invariant 11, besluit 13, 15, 18) | Daily cron | Een origineel een jaar na binnenkomst weg (rij en object); een inzending onderweg bij een project dat hem niet meer aanneemt (14 dagen na sluiten) weg met zijn halve upload; een project voorbij de einddatum dicht; een gesloten project zonder originelen weg na een jaar en 14 dagen (uit de groep is hij meteen); één herinnering aan de oprichter 30 dagen vóór de eerste originelen weggaan, pas als verstuurd gemarkeerd als de mail weg is (mislukt hij, dan de volgende ronde opnieuw; twee rondes vlak na elkaar geven één mail) | 3 (extern) | Cron `"film originals expiry"` 05:30 UTC → `internal.filmProjects.expireOriginals`; daarnaast sluit `closeIfDue` het project op de einddatum zelf. Vangnet in R2: lifecycle-regel (365 dagen, halve uploads na 7 dagen) | `tests/filmProject/cascade.test.ts` (een jaar) | ✅ |
 | FP3 | (nieuw, WP38 A-invariant 9) | Hourly cron | Inzendingen waarvan alle delen in R2 staan, afronden zonder de app | 3 (extern) | Cron `"film originals complete"` elk uur (:20) → `internal.filmProjects.completeUploaded` | `tests/filmProject/originals.test.ts` | ✅ |
+
+### Trigger: Pushberichten (WP59)
+
+| # | Oude handler | Trigger event | Effect | Cat | Convex aanpak | Test locatie | Status |
+|---|---|---|---|---|---|---|---|
+| PB1 | (nieuw, WP59) | Hourly cron | Vangnet en opruimen: een bericht dat bleef hangen wordt afgesloten (onverstuurd na een uur: mislukt; verstuurd zonder uitkomst na 24 uur: onbekend), nooit opnieuw verstuurd; ook als er meer open staan dan één ronde aankan. Aanmeldingen die 180 dagen niet zijn ververst weg. De kopie van een foto waarvan de link verlopen is weg. Tellingen die niet meer tellen weg. Berichten ouder dan een jaar weg, proeven na 2 dagen | 3 | Cron `"push sweep"` op minuut 50 → `internal.push.sweep` | `tests/push/outcome.test.ts`, `tests/push/cascade.test.ts`, `tests/push/photo.test.ts` + `tests/crons/registration.test.ts` | ✅ |
+| PB2 | (nieuw, WP59) | ticket of ontvangstbewijs `DeviceNotRegistered` | De aanmelding van die telefoon weg, tenzij hij na het versturen is ververst | 3 (extern) | Bij het verwerken van het antwoord van Expo | `tests/push/outcome.test.ts` | ✅ |
+| PB3 | (nieuw, WP59) | Clerk `session.removed` of `session.revoked` | De aanmeldingen met die sessie van die gebruiker weg. Een sessie die vanzelf afloopt (prod: elke 7 dagen) telt niet; `session.ended` en andere types doen niets | 3 | `/clerk-webhook`. Gewoon uitloggen loopt via `push.unregister`, ook later zonder login | `tests/push/devices.test.ts` | ✅ |
 
 ### Trigger: Gezichtsherkenning (WP43)
 

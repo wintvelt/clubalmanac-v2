@@ -18,6 +18,7 @@ import { clerkSubjectHash } from "./lib/accountState";
 import { detachProjectsFromAlbum, removeOriginalsOfOwner } from "./lib/filmOriginals";
 import { deleteClaimsOfMember } from "./expenseClaims";
 import { removeFacesOfAccount } from "./lib/faceCascade";
+import { deletePushCountsOfUser, deletePushDevicesOfUser } from "./lib/pushRows";
 
 // WP29 — account verwijderen. Spec: docs/work-packages/WP29-account-verwijderen.md
 // §Advies open vraag 2 en §A-invarianten.
@@ -454,7 +455,15 @@ const visitsPhase: Phase = async (ctx, user) => {
   return rows.length > 0;
 };
 
+/** WP59 (U21): zijn telefoons. Eerst: `users.deletion` hield berichten al tegen. */
+const pushDevicesPhase: Phase = async (ctx, user) => await deletePushDevicesOfUser(ctx, user._id, ROWS_PER_STEP);
+
+/** WP59 (U21): zijn telling voor de daggrens. Zijn berichten blijven: er staat niet in wie ze stuurde. */
+const pushCountsPhase: Phase = async (ctx, user) => await deletePushCountsOfUser(ctx, user._id, ROWS_PER_STEP);
+
 const PHASES: Phase[] = [
+  pushDevicesPhase,
+  pushCountsPhase,
   profilePhase,
   facesPhase,
   photosPhase,

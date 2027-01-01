@@ -12,6 +12,7 @@ import { internal } from "./_generated/api";
 import { activeUserBySubject } from "./lib/accountState";
 import { getWebmasterEmails } from "./lib/auth";
 import { filmLinkCheckFailedTemplate } from "./lib/emailTemplates";
+import { filmsS3Config } from "./lib/filmsS3";
 import { INFO_SENDER, sendMailjetMessage } from "./lib/mailjet";
 import { filmListItem } from "./lib/shapes";
 import { presignS3Get, type PresignedLink, type S3Credentials } from "./lib/s3Presign";
@@ -42,34 +43,6 @@ export const COVER_LINK_SECONDS = 15 * 60;
 const CHECK_LINK_SECONDS = 60;
 
 const KIND = v.union(v.literal("trailer"), v.literal("film"));
-
-const ENV_NAMES = {
-  accessKeyId: "FILMS_S3_ACCESS_KEY_ID",
-  secretAccessKey: "FILMS_S3_SECRET_ACCESS_KEY",
-  region: "FILMS_S3_REGION",
-  bucket: "FILMS_S3_BUCKET",
-} as const;
-
-/**
- * De S3-config uit de env. Fail-loud: ontbreekt er één of is hij leeg, dan een
- * fout met `FILMS_S3_CONFIG_MISSING:` en de namen (nooit de waarden).
- */
-function filmsS3Config(): S3Credentials {
-  const missing: string[] = [];
-  const read = (name: string): string => {
-    const value = process.env[name];
-    if (value === undefined || value.trim() === "") missing.push(name);
-    return value?.trim() ?? "";
-  };
-  const creds: S3Credentials = {
-    accessKeyId: read(ENV_NAMES.accessKeyId),
-    secretAccessKey: read(ENV_NAMES.secretAccessKey),
-    region: read(ENV_NAMES.region),
-    bucket: read(ENV_NAMES.bucket),
-  };
-  if (missing.length > 0) throw new Error(`FILMS_S3_CONFIG_MISSING: ${missing.join(", ")} niet gezet`);
-  return creds;
-}
 
 // --- lijst -------------------------------------------------------------------
 

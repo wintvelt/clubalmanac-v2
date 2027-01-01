@@ -116,8 +116,11 @@ http.route({
 //   2. `verifyWebhook` throwt op missing/invalid Svix-headers of signature-
 //      mismatch → 401, geen state-mutatie.
 //   3. Event-type filter: alleen `session.created` triggert onboarding-flow.
-//      Andere types (user.created/updated/deleted, session.ended/etc.) →
-//      200 no-op (anders disablet Clerk de webhook bij blijvende 5xx).
+//      `session.removed` en `session.revoked` (WP59 PB3) melden de telefoons
+//      van die sessie af. Andere types (user.created/updated/deleted,
+//      session.ended/etc.) → 200 no-op (anders disablet Clerk de webhook bij
+//      blijvende 5xx). `session.ended` bewust niet: of die ook komt als een
+//      sessie vanzelf afloopt, is niet gedocumenteerd.
 //   4. Payload-shape extractie:
 //        - data.user === null → 200 no-op
 //        - lege email_addresses → 200 no-op
@@ -172,6 +175,12 @@ http.route({
       event = await verifyWebhook(request, { signingSecret: secret });
     } catch {
       return new Response(null, { status: 401 });
+    }
+
+    if (event.type === "session.removed" || event.type === "session.revoked") {
+      const { id: sessionId, user_id: subject } = event.data;
+      if (sessionId && subject) await ctx.runMutation(internal.push.endSession, { subject, sessionId });
+      return new Response(null, { status: 200 });
     }
 
     if (event.type !== "session.created") {
@@ -560,6 +569,7 @@ const PROFILE_PREFIX = "/beeld/profiel/";
 const INVITE_PREFIX = "/beeld/uitnodiging/";
 const ORIGINAL_POSTER_PREFIX = "/beeld/inzending/";
 const SETTLEMENT_PREFIX = "/beeld/afrekening/";
+const PUSH_PREFIX = "/beeld/push/";
 
 const NOT_FOUND = () => new Response("Niet gevonden", { status: 404 });
 const BAD_FORMAT = () => new Response("Onbekend formaat", { status: 400 });
@@ -860,6 +870,28 @@ async function settlementImageRoute(ctx: ImageRouteCtx, request: Request): Promi
   });
   return await cleanOriginalResponse(ctx, storageId, "private, no-cache", { Vary: "Authorization" });
 }
+
+// WP59 §A7: de foto bij een pushbericht, op een willekeurige sleutel. De
+// telefoon haalt hem op zonder login, en Expo, Apple en Google zien de link.
+//   GET /beeld/push/<sleutel>
+//     404 alle andere gevallen, één antwoord byte voor byte: onbekend, kapot,
+//         verlopen (24 uur na de tik), bericht of groep weg, de foto niet meer
+//         in dat album of gemeld, de film weg
+//     200 de kopie (JPEG, hooguit 512 px, zonder metadata). `no-store`: bij elk
+//         ophalen geldt de regel opnieuw.
+// Geen CORS en geen OPTIONS: niet voor een browser.
+const PUSH_KEY = /^[A-Za-z0-9_-]{43}$/;
+
+http.route({
+  pathPrefix: PUSH_PREFIX,
+  method: "GET",
+  handler: httpAction(async (ctx, request) => {
+    const key = new URL(request.url).pathname.slice(PUSH_PREFIX.length);
+    if (!PUSH_KEY.test(key)) return NOT_FOUND();
+    const storageId = await ctx.runQuery(internal.push.photoByKey, { key });
+    return await imageResponse(ctx, storageId, "private, no-store");
+  }),
+});
 
 // WP17d besluit 2 en 4 (A-invariant 8, 9 en 10): een origineel gaat nooit
 // ongewijzigd naar buiten. Een JPEG gaat zonder metadata en zonder wat na het

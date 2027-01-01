@@ -35,6 +35,7 @@ import { removeOriginalsOfMemberInGroup, removeProjectsOfGroup } from "./lib/fil
 import { deleteSettlementImage } from "./lib/settlementImage";
 import { afterLeave, afterSwitch } from "./lib/faceCascade";
 import { removeSummariesOfGroup } from "./lib/clusterSummaries";
+import { deletePushOfGroup } from "./lib/pushRows";
 import { deleteClaimsOfGroup, deleteDraftsOfMemberInGroup, deleteWindowOfGroup } from "./expenseClaims";
 
 const ROLE = v.union(v.literal("admin"), v.literal("member"));
@@ -383,7 +384,7 @@ export const remove = mutation({
 // publicaties (WP28 A-invariant 3). Photos blijven (eigendom van users, niet
 // groups); de filmbestanden in S3 ook, alleen de rijen gaan weg. De originelen
 // van de filmprojecten gaan wel weg, ook in R2 (WP38 A-invariant 12).
-// [Cascade matrix G3, G4, G5, G6, A1, A2, AP4, M2-e]
+// [Cascade matrix G3, G4, G5, G6, G9, A1, A2, AP4, M2-e]
 export async function deleteGroupCascade(
   ctx: MutationCtx,
   groupId: Id<"groups">,
@@ -450,6 +451,9 @@ export async function deleteGroupCascade(
   await deleteClaimsOfGroup(ctx, groupId);
   // WP49 (G8): de stand van de declaraties (open of dicht) van de groep.
   await deleteWindowOfGroup(ctx, groupId);
+  // WP59 (G9): de pushberichten en proeven, met de kopie van hun foto. Wat nog
+  // niet verstuurd is, gaat niet meer weg. De telefoons horen bij het lid.
+  await deletePushOfGroup(ctx, groupId);
 
   await ctx.db.delete(groupId);
 
