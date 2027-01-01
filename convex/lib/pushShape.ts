@@ -12,9 +12,14 @@ export const TITLE_MAX = 50;
 export const BODY_MAX = 200;
 export const REQUEST_ID_MAX = 100;
 export const SESSION_ID_MAX = 100;
-/** Invariant 12: per groep in 24 uur, glijdend; proeven tellen apart. */
-export const MESSAGES_PER_DAY = 5;
-export const TESTS_PER_DAY = 20;
+/** Invariant 12: in 24 uur, glijdend; proeven tellen apart. Per groep: */
+export const MESSAGES_PER_GROUP = 5;
+export const TESTS_PER_GROUP = 20;
+/** Per afzender, over al zijn groepen: */
+export const MESSAGES_PER_SENDER = 10;
+export const TESTS_PER_SENDER = 20;
+/** Mails aan de webmaster, over alle groepen. */
+export const MAILS_PER_DAY = 3;
 export const DAILY_WINDOW_MS = DAY;
 export const LIST_MAX = 50;
 

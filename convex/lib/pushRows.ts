@@ -3,7 +3,7 @@ import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { internal } from "../_generated/api";
 import { isPublishedInAlbum } from "./photoAccess";
 import { CREDENTIAL_CODES } from "./expoPush";
-import { ASKED_STALE_MS, RECEIPT_WINDOW_MS, SEND_WINDOW_MS } from "./pushShape";
+import { ASKED_STALE_MS, DAILY_WINDOW_MS, MAILS_PER_DAY, RECEIPT_WINDOW_MS, SEND_WINDOW_MS } from "./pushShape";
 
 // WP59: de rijen van de pushberichten, gedeeld door convex/push.ts en elk
 // wis-pad (groups, accountDeletion, migration). Hier en niet in push.ts, zodat
@@ -28,14 +28,24 @@ export function countDeliveries(rows: Doc<"pushDeliveries">[]): PushCounts {
 /**
  * Een aanmelding weg (invariant 4). Van een lopend bericht valt een telefoon
  * die nog niet aan de beurt was af; wat al verstuurd is, telt gewoon mee.
+ *
+ * Met `renewedAs` (zelfde telefoon, zelfde account, §A3) gaat wat nog wacht naar
+ * de nieuwe aanmelding, en ook een verzoek dat nu loopt: na een 429 mag dat
+ * opnieuw. Een ticket niet, want dat bericht is al weg.
  */
-export async function deletePushDevice(ctx: MutationCtx, deviceId: Id<"pushDevices">): Promise<void> {
+export async function deletePushDevice(
+  ctx: MutationCtx,
+  deviceId: Id<"pushDevices">,
+  renewedAs?: Id<"pushDevices">,
+): Promise<void> {
   const rows = await ctx.db
     .query("pushDeliveries")
     .withIndex("by_device", (q) => q.eq("deviceId", deviceId))
     .collect();
   for (const row of rows) {
-    if (row.state === "waiting") await dropDelivery(ctx, row);
+    if (renewedAs && row.state === "waiting") await ctx.db.patch(row._id, { deviceId: renewedAs });
+    else if (renewedAs && row.state === "asked") await ctx.db.patch(row._id, { deviceId: renewedAs, renewed: true });
+    else if (row.state === "waiting") await dropDelivery(ctx, row);
     else await ctx.db.patch(row._id, { deviceId: undefined });
   }
   await ctx.db.delete(deviceId);
@@ -51,20 +61,44 @@ export async function deletePushDevicesOfUser(ctx: MutationCtx, userId: Id<"user
   return devices.length > 0;
 }
 
-/** U21: zijn berichten blijven, zonder verwijzing naar hem (invariant 14). */
-export async function forgetPushSender(ctx: MutationCtx, userId: Id<"users">, limit: number): Promise<boolean> {
-  const messages = await ctx.db
-    .query("pushMessages")
-    .withIndex("by_sentBy", (q) => q.eq("sentBy", userId))
-    .take(limit);
-  for (const m of messages) await ctx.db.patch(m._id, { sentBy: undefined });
-  return messages.length > 0;
-}
-
 /** Deze telefoon krijgt het bericht niet meer en telt niet mee (§A6, Wie). */
 export async function dropDelivery(ctx: MutationCtx, row: Doc<"pushDeliveries">): Promise<void> {
   await ctx.db.delete(row._id);
   await ctx.scheduler.runAfter(0, internal.push.settle, { messageId: row.messageId });
+}
+
+// ── De tellingen (§A4) ────────────────────────────────────────────────
+
+/**
+ * Telt één bericht, proef of mail mee en geeft `true`, of `false` als er in 24
+ * uur al `max` waren (dan telt hij niet). Lezen en schrijven in één transactie:
+ * van gelijktijdige aanroepen gaan er nooit meer door.
+ */
+export async function takePushCount(
+  ctx: MutationCtx,
+  counter: Pick<Doc<"pushCounts">, "what" | "userId">,
+  max: number,
+): Promise<boolean> {
+  const now = Date.now();
+  const recent = await ctx.db
+    .query("pushCounts")
+    .withIndex("by_user_and_what_and_at", (q) =>
+      q.eq("userId", counter.userId).eq("what", counter.what).gt("at", now - DAILY_WINDOW_MS),
+    )
+    .take(max);
+  if (recent.length >= max) return false;
+  await ctx.db.insert("pushCounts", { ...counter, at: now });
+  return true;
+}
+
+/** U21: de tellingen van een account; waar als er iets weg ging. */
+export async function deletePushCountsOfUser(ctx: MutationCtx, userId: Id<"users">, limit: number): Promise<boolean> {
+  const counts = await ctx.db
+    .query("pushCounts")
+    .withIndex("by_user_and_what_and_at", (q) => q.eq("userId", userId))
+    .take(limit);
+  for (const c of counts) await ctx.db.delete(c._id);
+  return counts.length > 0;
 }
 
 // ── Afsluiten ─────────────────────────────────────────────────────────
@@ -73,9 +107,26 @@ const isOpen = (r: Doc<"pushDeliveries">): boolean =>
   r.state === "waiting" || r.state === "asked" || r.state === "ticket";
 
 /**
+ * §A6, `NOT_CONFIGURED`: de sleutel ontbreekt of is geweigerd, en geen enkele
+ * telefoon is aangenomen of heeft een ticket waarvan de uitkomst nog kan komen.
+ * Eén weigering tussen geslaagde telefoons is dus geen sleutelprobleem. Na een
+ * geweigerde ronde voor de ontvangstbewijzen (`receiptsRefused`) kan zo'n
+ * uitkomst niet komen, tot er weer een ronde lukt.
+ */
+export function hasKeyProblem(
+  message: Pick<Doc<"pushMessages">, "receiptsRefused">,
+  rows: Doc<"pushDeliveries">[],
+): boolean {
+  if (rows.some((r) => r.state === "accepted")) return false;
+  if (rows.some((r) => r.state === "ticket")) return message.receiptsRefused === true;
+  return rows.some((r) => r.keyProblem);
+}
+
+/**
  * Sluit een bericht af als elke telefoon een uitkomst heeft: de aantallen
  * vastleggen, de rijen per telefoon weg en zo nodig één mail aan de webmaster.
- * `done` gaat één keer om, dus er is hooguit één mail per bericht.
+ * `done` gaat één keer om, dus er is hooguit één mail per bericht. Viel elke
+ * telefoon af (`total` 0), dan is er niets mislukt.
  */
 export async function settleMessage(ctx: MutationCtx, messageId: Id<"pushMessages">): Promise<void> {
   const message = await ctx.db.get(messageId);
@@ -84,9 +135,9 @@ export async function settleMessage(ctx: MutationCtx, messageId: Id<"pushMessage
   if (rows.some(isOpen)) return;
 
   const counts = countDeliveries(rows);
-  const problem = rows.some((r) => r.keyProblem)
+  const problem = hasKeyProblem(message, rows)
     ? ("NOT_CONFIGURED" as const)
-    : counts.accepted === 0
+    : counts.total > 0 && counts.accepted === 0
       ? ("NONE_ACCEPTED" as const)
       : null;
   await ctx.db.patch(messageId, { done: true, result: { ...counts, problem } });
@@ -95,13 +146,18 @@ export async function settleMessage(ctx: MutationCtx, messageId: Id<"pushMessage
   if (message.test || (problem === null && !rows.some((r) => CREDENTIAL_CODES.has(r.code ?? "")))) return;
   const perCode = new Map<string, number>();
   for (const r of rows) if (r.code !== undefined) perCode.set(r.code, (perCode.get(r.code) ?? 0) + 1);
-  await ctx.scheduler.runAfter(0, internal.push.mailWebmaster, {
+  const report = {
     messageId,
     sentAt: message.sentAt,
     counts,
     problem,
     codes: [...perCode].map(([code, count]) => ({ code, count })),
-  });
+  };
+  // Eerst de mail tellen, dan pas plannen: ook als er veel tegelijk klaar zijn.
+  const mail = await takePushCount(ctx, { what: "mail" }, MAILS_PER_DAY);
+  const line = `[push] bericht ${messageId}, verstuurd ${new Date(message.sentAt).toISOString()}: ${problem ?? "fout in de inrichting"}, ${JSON.stringify({ counts, codes: report.codes })}`;
+  console.warn(mail ? line : `${line}; geen mail, er waren er al ${MAILS_PER_DAY} in 24 uur`);
+  if (mail) await ctx.scheduler.runAfter(0, internal.push.mailWebmaster, report);
 }
 
 /**

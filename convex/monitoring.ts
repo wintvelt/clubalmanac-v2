@@ -129,20 +129,19 @@ export const MONITORED_FKS: Array<{
   // een reset leegt hem (daarna dicht tot het clubboek hem opnieuw zet).
   { table: "claimWindows", field: "groupId", required: true },
   // WP59 §A9: pushberichten. Groep weg (G9) en account weg (U21) ruimen op.
-  // `sentBy` en `deviceId` zijn leeg als de oprichter of de aanmelding weg is.
-  // Het doel van een bericht is tekst, geen verwijzing. De import vult deze
-  // tabellen niet; een reset leegt ze (elke telefoon meldt zich opnieuw aan).
+  // `deviceId` is leeg als de aanmelding weg is. Het doel van een bericht is
+  // tekst, geen verwijzing, en wie het stuurde staat er niet in. De import vult
+  // deze tabellen niet; een reset leegt ze (elke telefoon meldt zich opnieuw aan).
   { table: "pushDevices", field: "userId", required: true },
   { table: "pushMessages", field: "groupId", required: true },
-  { table: "pushMessages", field: "sentBy", required: false },
   { table: "pushDeliveries", field: "messageId", required: true },
   { table: "pushDeliveries", field: "deviceId", required: false },
-  // Bewust niet hier (WP38 fix-cyclus 2, cascade-matrix U17 en U18):
-  // `videoUploadRequests` en `originalRequests`, dus ook niet in de reset van
-  // de migratie-tooling. Het zijn tellers voor een daggrens: een tijdstip per
-  // aanroep, zonder inhoud, alleen geteld voor hun eigen user. Account
-  // verwijderen wist ze, en een rij van een user die niet meer bestaat doet
-  // niets. `photos.originalBlockedAt` is een tijdstip, geen verwijzing.
+  // Bewust niet hier (WP38 fix-cyclus 2, cascade-matrix U17, U18 en U21):
+  // `videoUploadRequests`, `originalRequests` en `pushCounts`, dus ook niet in
+  // de reset van de migratie-tooling. Het zijn tellers voor een daggrens: een
+  // tijdstip per aanroep, zonder inhoud, alleen geteld voor hun eigen user.
+  // Account verwijderen wist ze, en een rij van een user die niet meer bestaat
+  // doet niets. `photos.originalBlockedAt` is een tijdstip, geen verwijzing.
 ];
 
 // Tabellen waarvan de scan een aggregate of een storage-referentie herrekent

@@ -793,14 +793,13 @@ export default defineSchema({
     .index("by_user_and_session", ["userId", "sessionId"])
     .index("by_refreshedAt", ["refreshedAt"]),
 
-  // Een bericht of proef (`test`). Het doel is tekst, geen verwijzing: het
-  // bericht overleeft zijn doel. `begunAt`: de telefoons zijn aan de beurt (na
+  // Een bericht of proef (`test`). Hij zegt niet wie hem stuurde (A-keuze 8). Het
+  // doel is tekst, geen verwijzing: het bericht overleeft zijn doel. `begunAt`: de telefoons zijn aan de beurt (na
   // de foto). Zolang `done` false is, komen de aantallen uit `pushDeliveries`;
   // daarna staan ze in `result`. De foto: `coverPhotoId` is de albumfoto (tekst),
   // `photoKey` de sleutel van de link, tot `photoExpiresAt`.
   pushMessages: defineTable({
     groupId: v.id("groups"),
-    sentBy: v.optional(v.id("users")),
     test: v.boolean(),
     requestId: v.optional(v.string()),
     title: v.string(),
@@ -822,7 +821,8 @@ export default defineSchema({
     ),
     // Het eerste ticket; de rondes voor de ontvangstbewijzen tellen vanaf hier.
     receiptsFrom: v.optional(v.number()),
-    // Expo weigerde de sleutel bij het ophalen van de ontvangstbewijzen.
+    // De laatste ronde voor de ontvangstbewijzen strandde op de sleutel (weg of
+    // geweigerd); een ronde die lukt, zet hem weer uit.
     receiptsRefused: v.optional(v.boolean()),
     photo: v.boolean(),
     coverPhotoId: v.optional(v.string()),
@@ -832,7 +832,6 @@ export default defineSchema({
   })
     .index("by_group_and_test_and_sentAt", ["groupId", "test", "sentAt"])
     .index("by_group_and_requestId", ["groupId", "requestId"])
-    .index("by_sentBy", ["sentBy"])
     .index("by_done_and_sentAt", ["done", "sentAt"])
     .index("by_test_and_sentAt", ["test", "sentAt"])
     .index("by_photoKey", ["photoKey"])
@@ -857,9 +856,25 @@ export default defineSchema({
     askedAt: v.optional(v.number()),
     ticketId: v.optional(v.string()),
     code: v.optional(v.string()),
-    // Mislukt doordat de sleutel van Expo ontbreekt of wordt geweigerd.
+    // Geen uitkomst of mislukt doordat de sleutel van Expo ontbreekt of is
+    // geweigerd. Of het hele bericht daar last van heeft: `hasKeyProblem`.
     keyProblem: v.optional(v.boolean()),
+    // De aanmelding is vernieuwd terwijl het verzoek liep (§A3): "bestaat niet
+    // meer" gaat dan over de vorige.
+    renewed: v.optional(v.boolean()),
   })
     .index("by_message", ["messageId"])
     .index("by_device", ["deviceId"]),
+
+  // De glijdende tellingen per 24 uur (§A4): berichten en proeven per afzender,
+  // en de mails aan de webmaster (zonder `userId`). Los van de berichten: een
+  // groep verwijderen zet ze niet terug. Zoals `originalRequests` niet in
+  // MONITORED_FKS; weg met het account (U21) of zodra ze niet meer tellen (PB1).
+  pushCounts: defineTable({
+    what: v.union(v.literal("message"), v.literal("test"), v.literal("mail")),
+    userId: v.optional(v.id("users")),
+    at: v.number(),
+  })
+    .index("by_user_and_what_and_at", ["userId", "what", "at"])
+    .index("by_at", ["at"]),
 });

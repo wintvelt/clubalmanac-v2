@@ -27,8 +27,10 @@ import {
   deliveriesOf,
   dropDelivery,
   filmOf,
+  hasKeyProblem,
   pushPhotoAllowed,
   settleMessage,
+  takePushCount,
 } from "./lib/pushRows";
 import {
   DAILY_WINDOW_MS,
@@ -36,7 +38,8 @@ import {
   LIST_MAX,
   MAX_DEVICES_PER_USER,
   MESSAGE_KEEP_MS,
-  MESSAGES_PER_DAY,
+  MESSAGES_PER_GROUP,
+  MESSAGES_PER_SENDER,
   PHOTO_GIVE_UP_MS,
   PHOTO_LINK_MS,
   pushMessageView,
@@ -52,7 +55,8 @@ import {
   SEND_WINDOW_MS,
   SESSION_ID_MAX,
   TEST_KEEP_MS,
-  TESTS_PER_DAY,
+  TESTS_PER_GROUP,
+  TESTS_PER_SENDER,
   tokenForms,
   validPushBody,
   validPushTitle,
@@ -72,7 +76,8 @@ import {
 //    (invariant 7).
 // 4. `pollReceipts` haalt in rondes de ontvangstbewijzen op.
 // 5. `settleMessage` sluit af als elke telefoon een uitkomst heeft. `sweep`
-//    (elk uur) geeft wat bleef hangen een uitkomst; hij verstuurt nooit iets.
+//    (elk uur) gaat langs elk open bericht en geeft wat bleef hangen een
+//    uitkomst; hij verstuurt nooit iets.
 //
 // De rijen per telefoon en niet het bericht dragen de stand: zo zitten
 // gelijktijdige verzoeken elkaar niet in de weg.
@@ -92,6 +97,7 @@ export const register = mutation({
     requireLength(sessionId, SESSION_ID_MAX, "SESSION_INVALID");
     const now = Date.now();
 
+    const previous: Doc<"pushDevices">[] = [];
     for (const sameDevice of tokenForms(pushToken)) {
       const known = await ctx.db
         .query("pushDevices")
@@ -102,11 +108,12 @@ export const register = mutation({
         await ctx.db.patch(known._id, { refreshedAt: now });
         return known._id;
       }
-      // Hieronder een nieuwe rij, dus een nieuw aanmeld-id: een late afmelding
-      // van de vorige login raakt hem niet, en een lopend bericht ook niet.
-      await deletePushDevice(ctx, known._id);
+      previous.push(known);
     }
+    // Een nieuwe rij, dus een nieuw aanmeld-id: een late afmelding van de vorige
+    // login raakt hem niet. Een lopend bericht volgt alleen hetzelfde account.
     const id = await ctx.db.insert("pushDevices", { userId: user._id, pushToken, sessionId, refreshedAt: now });
+    for (const old of previous) await deletePushDevice(ctx, old._id, old.userId === user._id ? id : undefined);
 
     const mine = await ctx.db
       .query("pushDevices")
@@ -128,6 +135,42 @@ export const unregister = mutation({
   handler: async (ctx, { registrationId }) => {
     const id = ctx.db.normalizeId("pushDevices", registrationId);
     if (id && (await ctx.db.get(id))) await deletePushDevice(ctx, id);
+    return null;
+  },
+});
+
+/**
+ * De eigen aanmeldingen behalve die van deze telefoon. Een onbekend of kapot id
+ * en dat van een ander account tellen als `null`, zonder verschil (§A3).
+ */
+function othersThan(ctx: QueryCtx, mine: Doc<"pushDevices">[], registrationId: string | null): Doc<"pushDevices">[] {
+  const here = registrationId === null ? null : ctx.db.normalizeId("pushDevices", registrationId);
+  return mine.filter((d) => d._id !== here);
+}
+
+const registrationArg = { registrationId: v.union(v.string(), v.null()) };
+
+/** Is er iets te stoppen? Alleen ja of nee: geen aantal of toestel. */
+export const hasOtherPhones = query({
+  args: registrationArg,
+  returns: v.boolean(),
+  handler: async (ctx, { registrationId }) => {
+    const user = await requireCurrentUser(ctx);
+    return othersThan(ctx, await activeDevices(ctx, user._id, Date.now()).collect(), registrationId).length > 0;
+  },
+});
+
+/** Stopt al zijn andere telefoons, ook een waarvan de sessie al voorbij is. */
+export const stopOtherPhones = mutation({
+  args: registrationArg,
+  returns: v.null(),
+  handler: async (ctx, { registrationId }) => {
+    const user = await requireCurrentUser(ctx);
+    const mine = await ctx.db
+      .query("pushDevices")
+      .withIndex("by_user_and_refreshedAt", (q) => q.eq("userId", user._id))
+      .collect();
+    for (const d of othersThan(ctx, mine, registrationId)) await deletePushDevice(ctx, d._id);
     return null;
   },
 });
@@ -240,7 +283,7 @@ async function createMessage(
   }
   if (devices.length === 0) refusePush("NO_RECIPIENTS");
 
-  const limit = kind.test ? TESTS_PER_DAY : MESSAGES_PER_DAY;
+  const limit = kind.test ? TESTS_PER_GROUP : MESSAGES_PER_GROUP;
   const today = await ctx.db
     .query("pushMessages")
     .withIndex("by_group_and_test_and_sentAt", (q) =>
@@ -248,10 +291,12 @@ async function createMessage(
     )
     .take(limit);
   if (today.length >= limit) refusePush("DAILY_LIMIT");
+  // Een nieuwe groep begint op nul; de afzender niet (§A1.13).
+  const sender = { what: kind.test ? ("test" as const) : ("message" as const), userId: user._id };
+  if (!(await takePushCount(ctx, sender, kind.test ? TESTS_PER_SENDER : MESSAGES_PER_SENDER))) refusePush("DAILY_LIMIT");
 
   const messageId = await ctx.db.insert("pushMessages", {
     groupId: group._id,
-    sentBy: user._id,
     ...kind,
     title,
     body,
@@ -322,7 +367,7 @@ async function messageView(ctx: QueryCtx, m: Doc<"pushMessages">): Promise<Infer
     ...shared,
     status: sending ? "sending" : "checking",
     ...countDeliveries(rows),
-    problem: rows.some((r) => r.keyProblem) ? "NOT_CONFIGURED" : null,
+    problem: hasKeyProblem(m, rows) ? "NOT_CONFIGURED" : null,
   };
 }
 
@@ -510,7 +555,7 @@ export const claim = internalMutation({
     }
 
     const attempt = row.attempts + 1;
-    await ctx.db.patch(deliveryId, { state: "asked", attempts: attempt, askedAt: now });
+    await ctx.db.patch(deliveryId, { state: "asked", attempts: attempt, askedAt: now, renewed: undefined });
     // Een bericht van een andere omgeving is zo te herkennen (§A5).
     const prefix = process.env.CLUBALMANAC_STAGE === "prod" ? "" : "[dev] ";
     return {
@@ -529,7 +574,7 @@ export const claim = internalMutation({
 
 /** PB2: Expo zegt dat de telefoon niet meer bestaat. Opnieuw aangemeld na `since`: hij blijft (A1.11). */
 async function forgetGoneDevice(ctx: MutationCtx, row: Doc<"pushDeliveries">, code: string): Promise<void> {
-  if (code !== "DeviceNotRegistered" || !row.deviceId) return;
+  if (code !== "DeviceNotRegistered" || !row.deviceId || row.renewed) return;
   const device = await ctx.db.get(row.deviceId);
   if (device && device.refreshedAt <= (row.askedAt ?? 0)) await deletePushDevice(ctx, device._id);
 }
@@ -677,7 +722,10 @@ export const recordReceipts = internalMutation({
 
 // ── Mail aan de webmaster (invariant 8) ───────────────────────────────
 
-/** Alleen het id, de tijd, de aantallen en de codes: geen titel, tekst, naam of token. */
+/**
+ * Alleen het id, de tijd, de aantallen en de codes: geen titel, tekst, naam of
+ * token. `settleMessage` zet hetzelfde in het log en bewaakt het aantal mails.
+ */
 export const mailWebmaster = internalAction({
   args: {
     messageId: v.id("pushMessages"),
@@ -688,7 +736,6 @@ export const mailWebmaster = internalAction({
   },
   returns: v.null(),
   handler: async (_ctx, { messageId, sentAt, counts, problem, codes }) => {
-    console.warn(`[push] bericht ${messageId}: ${problem ?? "fout in de inrichting"}, ${JSON.stringify({ counts, codes })}`);
     const webmasters = getWebmasterEmails();
     if (webmasters.length === 0) {
       console.log("[push] geen WEBMASTER_EMAILS geconfigureerd, geen mail");
@@ -724,21 +771,45 @@ const SWEEP_MESSAGES = 100;
 const SWEEP_ROWS = 200;
 
 /**
+ * Het vangnet: langs elk open bericht, in stukken. De plek in de lijst gaat mee
+ * naar het volgende stuk, dus berichten die nog gewoon lopen houden de rest niet
+ * tegen.
+ */
+export const closeOpen = internalMutation({
+  args: { cursor: v.union(v.string(), v.null()) },
+  returns: v.null(),
+  handler: async (ctx, { cursor }) => {
+    const open = await ctx.db
+      .query("pushMessages")
+      .withIndex("by_done_and_sentAt", (q) => q.eq("done", false))
+      .paginate({ cursor, numItems: SWEEP_MESSAGES });
+    for (const m of open.page) await ctx.scheduler.runAfter(0, internal.push.closeStale, { messageId: m._id });
+    if (!open.isDone) await ctx.scheduler.runAfter(0, internal.push.closeOpen, { cursor: open.continueCursor });
+    return null;
+  },
+});
+
+/** Eén bericht per transactie: een groot of kapot bericht raakt de andere niet. */
+export const closeStale = internalMutation({
+  args: { messageId: v.id("pushMessages") },
+  returns: v.null(),
+  handler: async (ctx, { messageId }) => {
+    const message = await ctx.db.get(messageId);
+    if (message && !message.done) await closeStaleDeliveries(ctx, message, Date.now());
+    return null;
+  },
+});
+
+/**
  * Elk uur (cron `push sweep`), en veilig om vaker te draaien. Verstuurt nooit
- * iets. Alles gaat oudste eerst en in stukken; bleef er meer over, dan loopt hij
- * meteen nog eens.
+ * iets. Ruimt eerst op, oudste eerst en in stukken; bleef er meer over, dan loopt
+ * hij meteen nog eens. Daarna het vangnet.
  */
 export const sweep = internalMutation({
   args: {},
   returns: v.null(),
   handler: async (ctx) => {
     const now = Date.now();
-
-    const running = await ctx.db
-      .query("pushMessages")
-      .withIndex("by_done_and_sentAt", (q) => q.eq("done", false))
-      .take(SWEEP_MESSAGES);
-    for (const m of running) await closeStaleDeliveries(ctx, m, now);
 
     const devices = await ctx.db
       .query("pushDevices")
@@ -755,7 +826,13 @@ export const sweep = internalMutation({
       await ctx.db.patch(m._id, { photoStorageId: undefined, photoKey: undefined, photoExpiresAt: undefined });
     }
 
-    let more = devices.length === SWEEP_ROWS || photos.length === SWEEP_ROWS;
+    const counts = await ctx.db
+      .query("pushCounts")
+      .withIndex("by_at", (q) => q.lte("at", now - DAILY_WINDOW_MS))
+      .take(SWEEP_ROWS);
+    for (const c of counts) await ctx.db.delete(c._id);
+
+    let more = [devices, photos, counts].some((rows) => rows.length === SWEEP_ROWS);
     for (const [test, keep] of [
       [false, MESSAGE_KEEP_MS],
       [true, TEST_KEEP_MS],
@@ -768,6 +845,7 @@ export const sweep = internalMutation({
       more ||= old.length === SWEEP_ROWS;
     }
     if (more) await ctx.scheduler.runAfter(0, internal.push.sweep, {});
+    else await ctx.scheduler.runAfter(0, internal.push.closeOpen, { cursor: null });
     return null;
   },
 });
