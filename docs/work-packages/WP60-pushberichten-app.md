@@ -181,6 +181,7 @@ DEFAULT_TAP = "expo.modules.notifications.actions.DEFAULT" · TAP_KEEP_MS = 3_60
 - **De keuze van Home** (thuisgroep openen) gaat niet over het doel heen.
 - **Bezig met iets** (`keepsWork`: toevoegen, een nieuwe groep, album, uitnodiging, declaratie of filmproject, bewerken, draaien, locatie, account verwijderen, ideeën, probleem melden): eerst de vraag uit §A9 (FC6). Bericht sturen hoort er niet bij (FC1). *Annuleren* laat de tik vervallen. Bij *Openen* sluit een modaal scherm eerst.
 - **Al op dat scherm**: niets.
+- **Terug** na een tik: naar de groep, op de tab van het doel (FC20).
 - **Doel weg of geen lid meer**: de schermen die er al zijn ("Deze film is niet beschikbaar", "Deze afrekening is er niet", "Je bent geen lid van deze groep").
 - **Is de app open**, dan komt de melding gewoon als banner met geluid, zonder teller. De app springt nergens heen zonder tik. Zonder aanmelding op deze telefoon (na uitloggen) toont hij niets.
 
@@ -409,6 +410,44 @@ pushStorage: SecureBackend
   - Bekende rand: stopt de app voordat de opslag weer werkt, dan opent de tik na de herstart nog één keer, binnen zijn uur en alleen bij hetzelfde account.
   - Controle B: de app roept `loaded` aan bij terugkomst in beeld.
 - **FC19. Vijf minuten marge.** Een tik vervalt pas als zijn tijd meer dan 5 minuten in de toekomst ligt. Het uur erna verandert niet.
+
+## Fix-cyclus 3
+
+> A, 2027-01-02, na de gate (Wouter, iPhone, build 121): terug van een film of evenement ging naar het scherm dat toevallig openstond.
+
+```ts
+// groupRoutes.ts
+type BackTab = "albums" | "films" | "geld"
+groupTabPath(groupId: string, tab: BackTab): string                     // /groep/<g>?tab=<tab>
+// tapRoute.ts (nieuw)
+type StackRoute = { name: string; params?: object }                     // de Home-stack, van onder naar boven
+type TapStep = { do: "switchTab"; groupId: string; tab: BackTab } | { do: "push"; path: string }
+tapSteps(path: string, stack: readonly StackRoute[]): TapStep[]
+backTabFrom(param: unknown): BackTab | null
+resolveBackTab(i: { requested: BackTab; hasFilms: boolean | undefined; hasSettlements: boolean | undefined; hasClaims: boolean | undefined }):
+  { tab: GroupTabKey; moneyTab: MoneyTabKey | null } | null              // undefined: laadt nog; null: nog niet te zeggen
+// homeGroup.ts
+homeStackMove(stack: readonly StackRoute[], target: HomeButtonTarget): { dismiss: number; push: string | null }
+```
+
+- **FC20. Terug gaat naar de groep.** Onder het doel ligt de groepspagina: een film of trailer op Films, een evenement op Geld bij Afrekeningen, een album op Albums. Dat geldt voor de terugknop, terugvegen (behalve bij een film, die heeft dat niet, WP21) en de terugknop van Android. Een bericht met de groep als doel opent zoals nu.
+  - **Ligt de pagina van die groep al bovenop** in de Home-stack, dan wisselt die van tab en komt er geen tweede bij. Een modaal scherm dat eerst sluit, telt niet mee.
+  - **Anders** komt er een nieuwe groepspagina bovenop wat er lag, ook als dezelfde groep dieper ligt. Er gaat niets uit de stack, want daar kan een half ingevuld scherm tussen staan.
+  - **Een tweede keer terug** gaat dus naar het eerdere scherm. Lag er niets (koude start), dan naar Mijn groepen.
+- **FC21. De tab uit de route geldt één keer.** De groepspagina neemt hem over en haalt hem uit haar route: daarna telt de keuze van het lid, en een volgende tik met dezelfde tab werkt weer. Zonder tab verandert er niets. Een andere waarde dan de drie telt als geen tab.
+  - Zolang niet vaststaat of de tab bestaat, toont de pagina laden, niet eerst Albums. Kiest het lid intussen zelf, dan geldt dat.
+  - Bestaat de tab niet (het doel was de laatste film), dan Albums. Zijn er geen afrekeningen maar wel declaraties, dan Geld.
+- **FC22. De Home-knop telt vanaf onder.** Er kan nu een tweede groepspagina in de stack liggen, en `dismissTo` stopt bij de bovenste, ook van een andere groep. Home haalt daarom een aantal schermen weg: tot Mijn groepen met daarop de thuisgroep, of tot Mijn groepen.
+- **Doel weg of geen lid**: de meldingen blijven zoals ze zijn. Terug gaat naar de groepspagina; die zegt zelf dat je geen lid bent. De knop "Mijn groepen" daar gaat dan echt naar Mijn groepen, niet één scherm terug.
+
+**Controle B**
+
+- De stappen van `tapSteps` na elkaar, met de app open, op de achtergrond en afgesloten, en vanuit Profiel. Koude start: precies Mijn groepen, groep, doel. De groepspagina flitst niet in beeld.
+- `switchTab` wijzigt de groepspagina zelf, ook als die niet in beeld is, en niet het scherm dat op dat moment voor is.
+- `PushRunner.tsx` en `TabBar.tsx` geven de stack van de Home-tab door, ook vanuit een andere tab.
+- Een album verwijderen na een tik: terug op de groep, met de melding.
+
+**Gate, extra**: tik op een film, een evenement en een album, met de app open en afgesloten: terug gaat naar Films, Geld (Afrekeningen) en Albums. Vanuit Bericht sturen: twee keer terug, en de tekst staat er nog. Daarna de Home-knop.
 
 ## Uitkomst van audit en red-team
 
