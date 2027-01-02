@@ -280,12 +280,12 @@ describe("het aantal per dag (invariant 12)", () => {
     await expectCode(send(t, w), "DAILY_LIMIT"); // het tweede telt nog
   });
 
-  it("proeven tellen apart: 20 per dag, en ze kosten geen bericht", async () => {
+  it("proeven tellen apart: 40 per dag, en ze kosten geen bericht", async () => {
     const t = newT();
     const w = await seedWorld(t);
     await seedPhones(t);
     new Net();
-    for (let i = 0; i < 20; i++) await as.olga(t).mutation(pushApi.sendTest, testArgs(w));
+    for (let i = 0; i < 40; i++) await as.olga(t).mutation(pushApi.sendTest, testArgs(w));
     await expectCode(as.olga(t).mutation(pushApi.sendTest, testArgs(w)), "DAILY_LIMIT");
     for (let i = 0; i < 5; i++) await send(t, w);
     await expectCode(send(t, w), "DAILY_LIMIT");
@@ -348,8 +348,7 @@ describe("het aantal per afzender, over al zijn groepen (fix-cyclus 1, F3)", () 
     for (let i = 0; i < 10; i++) {
       const g = await ownGroup(t, w, `Wegwerp ${i}`);
       await sendIn(t, w, g);
-      await testIn(t, w, g);
-      await testIn(t, w, g);
+      for (let j = 0; j < 4; j++) await testIn(t, w, g);
       await as.olga(t).mutation(api.groups.remove, { groupId: g });
     }
     const last = await ownGroup(t, w, "Nog een");
@@ -370,9 +369,9 @@ describe("het aantal per afzender, over al zijn groepen (fix-cyclus 1, F3)", () 
     await as.adam(t).mutation(pushApi.send, sendArgs(w));
   });
 
-  it("20 proeven over al zijn groepen; ze kosten geen bericht, en andersom", async () => {
+  it("40 proeven over al zijn groepen; ze kosten geen bericht, en andersom", async () => {
     const { t, w, a, b } = await opened();
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 20; i++) {
       await testIn(t, w, a);
       await testIn(t, w, b);
     }
