@@ -4,6 +4,7 @@ import {
   pushAvailable,
   SERVER_WAIT_MS,
   SIGN_OUT_WAIT_MS,
+  type PushDevice,
   type PushPermission,
 } from "../src/lib/pushDevice";
 
@@ -38,6 +39,7 @@ function world(options: { permission?: PushPermission; answer?: PushPermission }
     failWrites: false,
     failReads: false,
     token: TOKEN,
+    beforeToken: undefined as undefined | (() => Promise<void>),
     beforeRegister: undefined as undefined | (() => Promise<void>),
     beforeUnregister: undefined as undefined | (() => Promise<void>),
     onStop: undefined as undefined | (() => Promise<void>),
@@ -95,6 +97,7 @@ function world(options: { permission?: PushPermission; answer?: PushPermission }
       },
       async token() {
         calls.push("token");
+        await w.beforeToken?.();
         if (!w.online) throw new Error(`geen token voor ${w.token}`);
         return w.token;
       },
@@ -566,6 +569,118 @@ describe("de pop-up: gevraagd of niet (invariant 2)", () => {
     await next.enter(ANNA);
     expect(next.state().on).toBe(true);
     expect(w.registered.size).toBe(1);
+  });
+});
+
+// Fix-cyclus 4, FC23.
+describe("het token komt te laat of niet: vanzelf opnieuw", () => {
+  const HOUR = 3_600_000;
+  const MAX_RETRIES = 5;
+  const late = () => new Promise<void>((resolve) => setTimeout(resolve, SERVER_WAIT_MS + 1_000));
+  const fails = async () => {
+    throw new Error("geen token");
+  };
+  const ways = [
+    ["aanzetten", "turnOn"],
+    ["inloggen", "enter"],
+  ] as const;
+
+  /** Ingelogd of aangezet met `beforeToken`; daarna doet de test niets meer. */
+  async function started(how: "turnOn" | "enter", beforeToken: () => Promise<void>) {
+    vi.useFakeTimers();
+    let { w, restart, device } = await turnedOn();
+    if (how === "turnOn") await device.turnOff();
+    else {
+      await device.signOut();
+      device = restart();
+    }
+    w.calls.length = 0;
+    w.beforeToken = beforeToken;
+    void (how === "turnOn" ? device.turnOn() : device.enter(ANNA_LATER));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(w.calledWith("token")).toHaveLength(1);
+    return { w, device };
+  }
+
+  describe.each(ways)("na %s", (_name, how) => {
+    it.each([
+      ["te laat", late],
+      ["niet", fails],
+    ])("het eerste token komt %s, het volgende wel: aangemeld", async (_case, first) => {
+      const { w, device } = await started(how, first);
+      w.beforeToken = undefined;
+      expect(device.state().on).toBe(false);
+      await vi.advanceTimersByTimeAsync(HOUR);
+      expect(device.state().on).toBe(true);
+      expect(w.registered.size).toBe(1);
+    });
+
+    it.each([
+      ["nooit een token", () => fails],
+      ["elke keer net te laat", () => late],
+      ["om en om te laat en niet", (n: number) => (n % 2 ? late : fails)],
+      ["nooit een antwoord", () => never<void>],
+    ])("%s: hooguit 5 nieuwe pogingen", async (_case, answer) => {
+      let n = 0;
+      const { w } = await started(how, () => answer(++n)());
+      await vi.advanceTimersByTimeAsync(HOUR);
+      expect(w.calledWith("token").length).toBeLessThanOrEqual(1 + MAX_RETRIES);
+    });
+  });
+
+  it("een gelukte aanmelding begint weer bij nul", async () => {
+    let n = 0;
+    // De eerste keer en vier nieuwe pogingen mislukken, de vijfde lukt.
+    const { w, device } = await started("enter", async () => {
+      if (++n < 1 + MAX_RETRIES) await fails();
+    });
+    await vi.advanceTimersByTimeAsync(HOUR);
+    expect(device.state().on).toBe(true);
+    w.calls.length = 0;
+    w.beforeToken = fails;
+    await device.enter(ANNA_LATER);
+    await vi.advanceTimersByTimeAsync(HOUR);
+    const again = w.calledWith("token").length;
+    // Meer dan die ene die er zonder nieuwe telling over was.
+    expect(again).toBeGreaterThan(2);
+    expect(again).toBeLessThanOrEqual(1 + MAX_RETRIES);
+  });
+
+  it.each([
+    ["opnieuw inloggen", async (d: PushDevice) => d.signOut().then(() => d.enter(ANNA))],
+    ["uitzetten en weer aanzetten", async (d: PushDevice) => d.turnOff().then(() => d.turnOn())],
+    ["nog een keer aanzetten", async (d: PushDevice) => d.turnOn()],
+  ])("de pogingen waren op; %s geeft nieuwe", async (_case, again) => {
+    const { w, device } = await started("enter", fails);
+    await vi.advanceTimersByTimeAsync(HOUR);
+    w.calls.length = 0;
+    await again(device);
+    await vi.advanceTimersByTimeAsync(HOUR);
+    const tries = w.calledWith("token").length;
+    expect(tries).toBeGreaterThan(1);
+    expect(tries).toBeLessThanOrEqual(1 + MAX_RETRIES);
+  });
+
+  describe.each([
+    ["uitloggen", "signOut"],
+    ["uitzetten", "turnOff"],
+  ] as const)("na %s volgt geen poging meer", (_name, leave) => {
+    it.each([
+      ["een nieuwe poging stond klaar", fails, 1],
+      ["het token was nog onderweg, binnen de grens", late, 1],
+      ["het token was nog onderweg, na de grens", late, SERVER_WAIT_MS + 1],
+    ])("%s", async (_case, beforeToken, after) => {
+      const { w, device } = await started("enter", beforeToken);
+      await vi.advanceTimersByTimeAsync(after);
+      // Vanaf hier zou elke poging lukken.
+      w.beforeToken = undefined;
+      w.calls.length = 0;
+      await device[leave]();
+      await vi.advanceTimersByTimeAsync(HOUR);
+      expect(w.calledWith("token")).toEqual([]);
+      expect(w.registered.size).toBe(0);
+      expect(device.state().on).toBe(false);
+    });
   });
 });
 
