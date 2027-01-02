@@ -456,6 +456,9 @@ homeStackMove(stack: readonly StackRoute[], target: HomeButtonTarget): { dismiss
 - **FC23. Na uitloggen zonder internet werkt aanmelden weer in dezelfde start.** Uitloggen in vliegtuigstand, internet aan, weer inloggen zonder dat de app opnieuw start: de telefoon meldde zich niet aan, ook niet bij terugkomst in beeld. De schakelaar stond op uit terwijl de keuze `aan` was. Na een herstart ging het goed, en uitloggen met internet ook.
   - Is er weer internet, dan meldt `enter` of `turnOn` deze telefoon aan, hoe het stil zetten eerder ook afliep.
   - Blijft gelden: na uitloggen komt er niets meer binnen, ook geen bericht dat bij Firebase wachtte, en een late afmelding haalt het nieuwe token niet weg.
+  - Ook zonder herstart of terugkomst in beeld: komt het token te laat of niet, dan probeert de app het vanzelf opnieuw. Hooguit 5 keer per keer inloggen of aanzetten, in beide gevallen: een verbinding die steeds net te traag is, geeft geen eindeloze reeks. Een gelukte aanmelding begint weer bij nul. Na uitloggen of uitzetten volgt er geen poging meer.
+  - Een afmelding die blijft lopen, telt mee: een nieuw token wordt pas gevraagd als elke eerdere afmelding klaar is, ook bij twee vragen tegelijk. De volgorde staat in `lib/pushToken.ts`.
+  - Oorzaak (gemeten door B): zonder goede verbinding komt de afmelding bij Google soms pas na 10 tot 30 seconden terug, en de vraag aan Expo had op Android geen grens. Die vraag doet de app op Android nu zelf (`data/push.ts`): loop hem na bij een upgrade van expo-notifications.
   - Controle B, op de emulator: bovenstaande stappen, met een proef die aankomt; en uitloggen zonder internet met een wachtend bericht, ook met opnieuw inloggen.
 
 ## Uitkomst van audit en red-team
