@@ -181,7 +181,7 @@ Altijd `accepted + failed + unknown ≤ total`; bij `done` zijn ze gelijk. Een t
 | `title` | 1 tot 50 tekens, één regel | past op een vergrendeld scherm |
 | `body` | 1 tot 200 tekens, regeleinden mogen | ongeveer vier regels; met foto en doel ruim onder 4096 bytes, ook met alleen emoji |
 | Berichten | 5 per groep en 10 per afzender, per 24 uur (glijdend) | ruim voor een club, een rem op een vergissing en op misbruik |
-| Proeven | 20 per groep en 20 per afzender, per 24 uur (glijdend), apart geteld | genoeg om een tekst bij te schaven |
+| Proeven | 40 per groep en 40 per afzender, per 24 uur (glijdend), apart geteld | genoeg om een tekst bij te schaven en te testen (20 was te krap, besluit Wouter 2027-01-02) |
 | Mails aan de webmaster | 3 per 24 uur (glijdend), over alle groepen | een storing raakt elk bericht; de eerste mails zeggen genoeg |
 | Bewaren | 1 jaar na versturen | besluit Wouter 2 |
 
