@@ -18,6 +18,8 @@ type Props = {
   // WP39 besluit 7: grijs zoals uit, maar wel te tikken (bv. "Kies eerst een
   // album", dat het kiesscherm opent). Alleen voor een hoofdknop.
   muted?: boolean;
+  // WP60: alleen de oprichter heeft deze knop; een gele sleutel achter de tekst.
+  founder?: boolean;
 };
 
 export function Button({
@@ -29,6 +31,7 @@ export function Button({
   busyTitle,
   disabled = false,
   muted = false,
+  founder = false,
 }: Props) {
   const { colors } = useTheme();
   const inactive = busy || disabled;
@@ -39,10 +42,11 @@ export function Button({
   const fg = grey ? colors.muted : cta ? colors.onCta : colors.primary;
   // WP33 invariant 6: krimpt bij indrukken; uit of bezig krimpt hij niet (B4).
   const press = usePressMotion("button");
+  const label = busy ? (busyTitle ?? title) : title;
   return (
     <AnimatedPressable
       accessibilityRole="button"
-      accessibilityLabel={busy ? (busyTitle ?? title) : title}
+      accessibilityLabel={founder ? `${label}, alleen de oprichter` : label}
       accessibilityState={{ disabled: inactive, busy }}
       disabled={inactive}
       onPress={press.withRelease(onPress)}
@@ -66,9 +70,12 @@ export function Button({
         ) : (
           icon && <Icon name={icon} size={22} color={fg} />
         )}
-        <Text variant="button" style={{ color: fg }}>
-          {busy ? (busyTitle ?? title) : title}
+        <Text variant="button" style={{ color: fg, textAlign: "center" }}>
+          {label}
         </Text>
+        {founder && (
+          <Icon name="key" size={18} color={grey ? colors.muted : cta ? colors.founderKeyOnCta : colors.founderKey} />
+        )}
       </View>
     </AnimatedPressable>
   );

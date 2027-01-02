@@ -6,7 +6,15 @@ import { Text } from "./Text";
 
 type RowProps = {
   title: string;
-  onPress: () => void;
+  // WP60: kleiner onder de titel, bv. "Trailer · 2026".
+  subtitle?: string | null;
+  // Zonder: een rij met een eigen knop erin (`accessory`), zoals een schakelaar.
+  onPress?: () => void;
+  // WP60: gekozen uit een lijst; rechts een vinkje in plaats van de pijl.
+  selected?: boolean;
+  // WP60: achter het label voor de schermlezer, bv. "alleen de oprichter".
+  hint?: string;
+  disabled?: boolean;
   icon?: IconName;
   // Gevaarlijke rij (Account verwijderen): in `danger`, in een eigen blok.
   danger?: boolean;
@@ -18,20 +26,34 @@ type RowProps = {
   accessory?: ReactNode;
 };
 
-export function ListRow({ title, onPress, icon, danger = false, chevron = !danger, value, accessory }: RowProps) {
+export function ListRow({
+  title,
+  subtitle,
+  onPress,
+  icon,
+  danger = false,
+  selected,
+  chevron = onPress !== undefined && !danger && selected === undefined,
+  value,
+  accessory,
+  hint,
+  disabled = false,
+}: RowProps) {
   const { colors } = useTheme();
   const tint = danger ? colors.danger : colors.primary;
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={value ? `${title}, ${value}` : undefined}
-      onPress={onPress}
-      style={({ pressed }) => [styles.row, pressed && { backgroundColor: colors.line }]}
-    >
+  const body = (
+    <>
       {icon && <Icon name={icon} color={tint} />}
-      <Text variant="listRow" style={[styles.title, danger && { color: colors.danger }]}>
-        {title}
-      </Text>
+      <View style={styles.title}>
+        <Text variant="listRow" style={danger && { color: colors.danger }}>
+          {title}
+        </Text>
+        {subtitle ? (
+          <Text variant="albumMeta" color="muted">
+            {subtitle}
+          </Text>
+        ) : null}
+      </View>
       {accessory}
       {value ? (
         <Text variant="meta" color="muted">
@@ -39,6 +61,24 @@ export function ListRow({ title, onPress, icon, danger = false, chevron = !dange
         </Text>
       ) : null}
       {chevron && <Icon name="chevron" size={20} color={colors.muted} />}
+      {selected && <Icon name="selected" color={colors.primary} />}
+    </>
+  );
+  if (!onPress) return <View style={styles.row}>{body}</View>;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={[title, subtitle, value, hint].filter(Boolean).join(", ")}
+      accessibilityState={{ disabled, ...(selected === undefined ? {} : { selected }) }}
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.row,
+        pressed && { backgroundColor: colors.line },
+        disabled && styles.disabled,
+      ]}
+    >
+      {body}
     </Pressable>
   );
 }
@@ -69,6 +109,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.l,
     paddingVertical: space.s,
   },
-  title: { flex: 1 },
+  title: { flex: 1, gap: space.xs },
+  disabled: { opacity: 0.5 },
   separator: { height: StyleSheet.hairlineWidth, marginLeft: space.l },
 });

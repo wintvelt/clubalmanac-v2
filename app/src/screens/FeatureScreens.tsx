@@ -2,7 +2,7 @@ import { useMutation } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { router, useLocalSearchParams } from "expo-router";
 import { useRef, useState, type ReactNode } from "react";
-import { Alert, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { showActionMenu } from "../components/ActionMenu";
 import { Button } from "../components/Button";
 import { Icon } from "../components/Icon";
@@ -16,6 +16,7 @@ import { EmptyState, LoadingState } from "../components/States";
 import { Text } from "../components/Text";
 import { TextField } from "../components/TextField";
 import { api } from "../convexApi";
+import { showAlert } from "../data/alert";
 import { successTap } from "../data/haptics";
 import { useLiveQuery } from "../data/useLiveQuery";
 import {
@@ -50,14 +51,14 @@ function submitPath(type: FeatureType): string {
 
 function confirm(title: string, message: string, button: string): Promise<boolean> {
   return new Promise((resolve) => {
-    Alert.alert(
+    showAlert(
       title,
       message,
       [
         { text: "Annuleren", style: "cancel", onPress: () => resolve(false) },
         { text: button, style: "destructive", onPress: () => resolve(true) },
       ],
-      { cancelable: true, onDismiss: () => resolve(false) },
+      () => resolve(false),
     );
   });
 }

@@ -1,6 +1,6 @@
 import { useAuth } from "@clerk/expo";
 import type { FunctionReturnType } from "convex/server";
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, Stack, useLocalSearchParams, useNavigation } from "expo-router";
 import { useEffect, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import type { Id } from "../../../convex/_generated/dataModel";
@@ -10,7 +10,8 @@ import { Icon } from "../components/Icon";
 import { LinkButton } from "../components/LinkButton";
 import { AnimatedPressable, FadeIn, PressShade, TileZoom, useArrivals, usePressMotion } from "../components/Motion";
 import { ProfileAvatar } from "../components/Photo";
-import { ListSection } from "../components/ListRow";
+import { FounderKey } from "../components/FounderButton";
+import { ListRow, ListSection } from "../components/ListRow";
 import { Notice } from "../components/Notice";
 import { QueryBoundary } from "../components/QueryBoundary";
 import { Screen } from "../components/Screen";
@@ -34,7 +35,7 @@ import { groupFaceView } from "../lib/faces";
 import { groupHasClaims, moneyChoice, moneyTabs, shownMoneyTab, type MoneyTabKey } from "../lib/claims";
 import { groupHasFilms } from "../lib/films";
 import { groupHasSettlements, groupTabs, type GroupTabKey } from "../lib/settlements";
-import { albumPath, editGroupPath, newAlbumPath, personPath } from "../lib/groupRoutes";
+import { albumPath, editGroupPath, newAlbumPath, personPath, sendMessagePath, type BackTab } from "../lib/groupRoutes";
 import {
   albumsByYear,
   displayYear,
@@ -45,12 +46,14 @@ import {
   unreadBadge,
   yearOf,
 } from "../lib/groups";
+import { backTabFrom, resolveBackTab } from "../lib/tapRoute";
 import { radius, size, space, useTheme } from "../theme";
 import { FilmProjectBanners, StartFilmProjectButton } from "./FilmProjectParts";
 import { FilmsTab } from "./FilmsTab";
 import { ClaimsTab } from "./ClaimsTab";
 import { SettlementsTab } from "./SettlementsTab";
-import { AlbumCoverTile, backToMyGroups, CoverHeader, LoadError } from "./GroupParts";
+import { toMyGroups } from "./AlbumParts";
+import { AlbumCoverTile, CoverHeader, LoadError } from "./GroupParts";
 import { WideSide, WideSplit } from "./WideSide";
 import { useMemberActions } from "./MemberActions";
 import { SortFacesRow } from "./FaceScreens";
@@ -72,7 +75,7 @@ type Tab = GroupTabKey;
 // Geen lid (meer), of de groep bestaat niet: de NOT_MEMBER-fout van de
 // backend, opgevangen door de grens hieronder (invarianten 5 en 9).
 export function GroupScreen() {
-  const { groupId } = useLocalSearchParams<{ groupId: string }>();
+  const { groupId, tab } = useLocalSearchParams<{ groupId: string; tab?: string }>();
   const id = String(groupId) as Id<"groups">;
   // WP28b A-invariant 23: na verlaten of verwijderen geen "geen lid" tussendoor.
   const departing = useDeparting(id);
@@ -83,12 +86,28 @@ export function GroupScreen() {
         departing ? <Departing /> : <GroupFailed groupId={id} error={error} reset={reset} />
       }
     >
-      <GroupContent groupId={id} />
+      <GroupContent groupId={id} routeTab={backTabFrom(tab)} />
     </QueryBoundary>
   );
 }
 
-function GroupContent({ groupId }: { groupId: Id<"groups"> }) {
+// WP60 FC21: de tab uit de route geldt één keer. De pagina neemt hem over en
+// haalt hem uit haar eigen route, ook als het doel erboven ligt.
+function useRequestedTab(routeTab: BackTab | null) {
+  const navigation = useNavigation();
+  const [requested, setRequested] = useState(routeTab);
+  const [seen, setSeen] = useState(routeTab);
+  if (seen !== routeTab) {
+    setSeen(routeTab);
+    if (routeTab) setRequested(routeTab);
+  }
+  useEffect(() => {
+    if (routeTab) navigation.setParams({ tab: undefined } as never);
+  }, [routeTab, navigation]);
+  return [requested, () => setRequested(null)] as const;
+}
+
+function GroupContent({ groupId, routeTab }: { groupId: Id<"groups">; routeTab: BackTab | null }) {
   // WP17a: met de cover (en zijn draaiing) voor de kop.
   const group = useLiveQuery(api.groups.getWithCover, { groupId });
   // WP28b: je rol voor de knoppen (groups.listMine, vondst 1).
@@ -114,11 +133,34 @@ function GroupContent({ groupId }: { groupId: Id<"groups"> }) {
   const claimsEnabled = useLiveQuery(api.expenseClaims.isEnabled, { groupId });
   const hasClaims = groupHasClaims(claimsEnabled);
   const [moneyTab, setMoneyTab] = useState<MoneyTabKey | null>(null);
+  // WP60 FC21: een bewaarde lijst kan oud zijn (de app lag op de achtergrond).
+  // Dat een tab er niet is, staat pas vast met een verse lijst.
+  const filmsKnown = useLiveQuery(api.films.list, {}, { retain: false }) !== undefined;
+  const settlementsKnown = useLiveQuery(api.settlements.listByGroup, { groupId }, { retain: false }) !== undefined;
+  const claimsKnown = useLiveQuery(api.expenseClaims.isEnabled, { groupId }, { retain: false }) !== undefined;
+  const [requested, doneRequested] = useRequestedTab(routeTab);
+  const resolved =
+    requested &&
+    resolveBackTab({
+      requested,
+      hasFilms: hasFilms || filmsKnown ? hasFilms : undefined,
+      hasSettlements: hasSettlements || settlementsKnown ? hasSettlements : undefined,
+      hasClaims: hasClaims || claimsKnown ? hasClaims : undefined,
+    });
+  if (resolved) {
+    doneRequested();
+    setTab(resolved.tab);
+    if (resolved.moneyTab) setMoneyTab(resolved.moneyTab);
+  }
+  const selectTab = (next: Tab) => {
+    doneRequested();
+    setTab(next);
+  };
   // F5: verdwijnt een subtab, dan vervalt de keuze (afgeleide state, tijdens het renderen).
   const keptMoneyTab = moneyChoice(moneyTab, { hasSettlements, hasClaims });
   if (keptMoneyTab !== moneyTab) setMoneyTab(keptMoneyTab);
   const tabs = groupTabs({ hasFilms, hasSettlements, hasClaims });
-  const shownTab: Tab = tabs.some((t) => t.key === tab) ? tab : "albums";
+  const shownTab: Tab | null = requested ? null : tabs.some((t) => t.key === tab) ? tab : "albums";
   const subtabs = moneyTabs({ hasSettlements, hasClaims });
   const shownMoney = shownMoneyTab({ hasSettlements, hasClaims, selected: keptMoneyTab });
   // WP38c (38c-3): de oprichter ziet "Filmproject starten" (in de app, zonder
@@ -131,7 +173,9 @@ function GroupContent({ groupId }: { groupId: Id<"groups"> }) {
   if (group === null) return departing ? <Departing /> : <NotMember groupId={groupId} />;
 
   const content =
-    shownTab === "albums" ? (
+    shownTab === null ? (
+      <LoadingState label="Laden…" />
+    ) : shownTab === "albums" ? (
       <AlbumsTab groupId={groupId} canCreate={rights?.createAlbum ?? false} />
     ) : shownTab === "films" ? (
       <FilmsTab groupId={groupId} films={(films ?? []).filter((f) => f.groupId === groupId)} />
@@ -174,7 +218,7 @@ function GroupContent({ groupId }: { groupId: Id<"groups"> }) {
               </View>
             )}
             {group !== undefined && <FilmProjectBanners groupId={groupId} isFounder={isFounder} />}
-            {group !== undefined && <SegmentedTabs tabs={tabs} selected={shownTab} onSelect={setTab} />}
+            {group !== undefined && <SegmentedTabs tabs={tabs} selected={shownTab} onSelect={selectTab} />}
           </WideSide>
         }
       >
@@ -217,7 +261,7 @@ function GroupContent({ groupId }: { groupId: Id<"groups"> }) {
           </View>
           <FilmProjectBanners groupId={groupId} isFounder={isFounder} />
           {notice && <Notice kind="success" message={notice} />}
-          <SegmentedTabs tabs={tabs} selected={shownTab} onSelect={setTab} />
+          <SegmentedTabs tabs={tabs} selected={shownTab} onSelect={selectTab} />
           {content}
         </>
       )}
@@ -258,7 +302,7 @@ function NotMember({ groupId }: { groupId: Id<"groups"> }) {
         title="Je bent geen lid van deze groep"
         message="Misschien ben je uit de groep gehaald, of bestaat de groep niet meer."
       />
-      <Button title="Naar Mijn groepen" icon="groups" onPress={backToMyGroups} />
+      <Button title="Naar Mijn groepen" icon="groups" onPress={toMyGroups} />
     </Screen>
   );
 }
@@ -399,7 +443,19 @@ function MembersTab({
 
   return (
     <View style={styles.years}>
-      {faces.sortFaces && <SortFacesRow groupId={groupId} />}
+      {/* WP60: de oprichter stuurt hier een bericht aan de leden. */}
+      {iAmFounder && (
+        <ListSection>
+          <ListRow
+            title="Bericht sturen"
+            icon="bell"
+            hint="alleen de oprichter"
+            accessory={<FounderKey />}
+            onPress={() => router.push(sendMessagePath(groupId))}
+          />
+          {faces.sortFaces && <SortFacesRow groupId={groupId} />}
+        </ListSection>
+      )}
       <Text variant="meta" color="muted">
         {members.length === 1 ? "1 lid" : `${members.length} leden`}
       </Text>
@@ -417,7 +473,7 @@ function MembersTab({
           <ListSection>
             {section.members.map((m) => {
               const name = memberName(m);
-              const meta = [m.isFounder && "Oprichter", m.isMe && "Jij", `Lid sinds ${yearOf(m.membership.joinedAt)}`]
+              const meta = [m.isMe && "Jij", `Lid sinds ${yearOf(m.membership.joinedAt)}`]
                 .filter(Boolean)
                 .join(" · ");
               const actions = viewer
@@ -434,6 +490,7 @@ function MembersTab({
                   <MemberRow
                     name={name}
                     meta={meta}
+                    founder={m.isFounder}
                     user={m.user}
                     hint={faces.memberPhotos ? "Opent de foto's met dit lid" : undefined}
                     onPress={onPress}
@@ -460,18 +517,20 @@ type MemberUser = FunctionReturnType<typeof api.groups.listMembers>[number]["use
 function MemberRow({
   name,
   meta,
+  founder,
   user,
   hint = "Opent de acties voor dit lid",
   onPress,
 }: {
   name: string | null;
   meta: string;
+  founder: boolean;
   user: MemberUser;
   hint?: string;
   onPress?: () => void;
 }) {
   const { colors } = useTheme();
-  const label = `${name ?? "Naam onbekend"}, ${meta}`;
+  const label = `${name ?? "Naam onbekend"}, ${founder ? "Oprichter, " : ""}${meta}`;
   const body = (
     <>
       <ProfileAvatar
@@ -488,6 +547,7 @@ function MemberRow({
           {meta}
         </Text>
       </View>
+      {founder && <FounderKey />}
       {onPress && <Icon name="chevron" size={20} color={colors.muted} />}
     </>
   );

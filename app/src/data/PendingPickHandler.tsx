@@ -2,6 +2,7 @@ import { router } from "expo-router";
 import { useEffect } from "react";
 import { setAddHandoff } from "./pickHandoff";
 import { takePendingPick } from "./pendingPick";
+import { setPickChecked } from "./screenBusy";
 
 // WP42c invariant 8, A36: na de start (ingelogd en klaar) één keer kijken of
 // Android een keuze bewaarde terwijl de app dicht ging. Een keuze voor het
@@ -17,7 +18,8 @@ export function PendingPickHandler() {
         const { albumId } = action;
         router.push(albumId ? { pathname: "/toevoegen", params: { albumId } } : "/toevoegen");
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(setPickChecked);
   }, []);
   return null;
 }

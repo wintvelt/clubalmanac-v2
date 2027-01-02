@@ -10,3 +10,8 @@ expo-env.d.ts
 
 # Typecheck-output (npm run typecheck = tsc -b)
 .tsbuild/
+
+# WP60: de gegevens van Firebase (Android). De build krijgt een pad via
+# GOOGLE_SERVICES_JSON; `eas env:pull` zet het bestand in .eas/.
+google-services.json
+.eas/

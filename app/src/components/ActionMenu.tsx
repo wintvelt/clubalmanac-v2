@@ -1,4 +1,5 @@
 import { ActionSheetIOS } from "react-native";
+import { dialogOpened } from "../data/screenBusy";
 
 // WP42 A1: één ingang voor de menu's met opties (foto, lid, profielfoto,
 // cover, status). Op iOS is dit precies het actieblad van iOS, met dezelfde
@@ -17,13 +18,23 @@ export type ActionMenuOptions = {
   destructiveButtonIndex?: number;
 };
 
+// WP60: zolang een menu open is, wachten de vraag om meldingen en een tik.
+let closed: (() => void) | null = null;
+
 /** Toont het menu; `onSelect` krijgt de index, of `cancelButtonIndex` bij sluiten zonder keuze. */
 export function showActionMenu(options: ActionMenuOptions, onSelect: (index: number) => void): void {
-  ActionSheetIOS.showActionSheetWithOptions(options, onSelect);
+  closed?.();
+  closed = dialogOpened();
+  const done = closed;
+  ActionSheetIOS.showActionSheetWithOptions(options, (index) => {
+    done();
+    onSelect(index);
+  });
 }
 
 /** Sluit een open menu zonder keuze. */
 export function dismissActionMenu(): void {
+  closed?.();
   ActionSheetIOS.dismissActionSheet();
 }
 

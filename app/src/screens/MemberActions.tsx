@@ -1,9 +1,9 @@
 import { useAuth } from "@clerk/expo";
 import { useMutation } from "convex/react";
 import { useRef, useState } from "react";
-import { Alert } from "react-native";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { showActionMenu } from "../components/ActionMenu";
+import { askConfirmation } from "../data/confirm";
 import { api } from "../convexApi";
 import { clearDeparting, markDeparting, setNotice } from "../data/adminState";
 import { successTap } from "../data/haptics";
@@ -30,7 +30,7 @@ export function useMemberActions(groupId: Id<"groups">, groupName: string) {
   async function run(action: MemberAction, target: MemberTarget) {
     if (inFlight.current) return;
     const confirmation = memberConfirmation(action, target.name);
-    if (confirmation && !(await ask(confirmation))) return;
+    if (confirmation && !(await askConfirmation(confirmation))) return;
     inFlight.current = true;
     setBusy(true);
     setStatus(null);
@@ -91,18 +91,4 @@ export function useMemberActions(groupId: Id<"groups">, groupName: string) {
   }
 
   return { status, busy, openMenu };
-}
-
-function ask(c: { title: string; message: string; button: string; destructive: boolean }): Promise<boolean> {
-  return new Promise((resolve) => {
-    Alert.alert(
-      c.title,
-      c.message,
-      [
-        { text: "Annuleren", style: "cancel", onPress: () => resolve(false) },
-        { text: c.button, style: c.destructive ? "destructive" : "default", onPress: () => resolve(true) },
-      ],
-      { cancelable: true, onDismiss: () => resolve(false) },
-    );
-  });
 }

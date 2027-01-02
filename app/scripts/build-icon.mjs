@@ -49,7 +49,8 @@ const svg = (defs, body) =>
 // `node scripts/build-icon.mjs android` (laat de iOS-bestanden staan). Een
 // voorgrond (kaartje en eend, verkleind tot binnen de veilige cirkel van 66
 // op 108 dp), een achtergrond (het verloop) en een eenkleurige laag voor
-// "thema-iconen". PNG's met alfa via sharp (staat in de root).
+// "thema-iconen". PNG's met alfa via sharp (staat in de root). WP60: en het
+// icoon bij een melding, 96 × 96 en helemaal wit (Android kleurt het zelf).
 if (process.argv[2] === "android") {
   const { default: sharp } = await import("sharp");
   const SHRINK = 'transform="translate(50 50) scale(0.62) translate(-50 -50)"';
@@ -69,7 +70,12 @@ if (process.argv[2] === "android") {
   for (const [name, content] of Object.entries(android)) {
     await sharp(Buffer.from(content)).resize(1024, 1024).png().toFile(join(OUT, name));
   }
-  console.log(`${Object.keys(android).join(", ")} geschreven in ${OUT}`);
+  const notification = svg(
+    "",
+    `<g transform="translate(50 50) scale(1.16) translate(-50 -51)"><g ${TILT} fill="#FFFFFF">${CARD}${DUCK}</g></g>`,
+  );
+  await sharp(Buffer.from(notification)).resize(96, 96).png().toFile(join(OUT, "android-notification.png"));
+  console.log(`${Object.keys(android).join(", ")}, android-notification.png geschreven in ${OUT}`);
   process.exit(0);
 }
 

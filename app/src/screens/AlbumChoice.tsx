@@ -1,10 +1,11 @@
 import type { FunctionReturnType } from "convex/server";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { Icon } from "../components/Icon";
 import { ListSection } from "../components/ListRow";
+import { Modal } from "../components/Modal";
 import { QueryBoundary } from "../components/QueryBoundary";
 import { EmptyState, LoadingState } from "../components/States";
 import { Text } from "../components/Text";

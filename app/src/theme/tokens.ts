@@ -33,6 +33,8 @@ export type ColorTokens = {
   // WP38 (feedback na besluit 27): de gele sleutel achter de tekst op een knop
   // die alleen de oprichter heeft. Goud, ≥ 3:1 op bg en surface.
   founderKey: string;
+  // WP60: dezelfde sleutel op een hoofdknop (`cta`).
+  founderKeyOnCta: string;
   // WP48: de statuspillen van een declaratie (A-keuze 9). Verzonden lichtblauw,
   // Verwerkt groen, Afgewezen rood, Ingetrokken grijs; tekst op de pil ≥ 4,5:1.
   pillSent: string;
@@ -72,6 +74,7 @@ export const colors: Record<ColorScheme, ColorTokens> = {
     washStart: "#F7FEE7",
     washEnd: "#E0F2FE",
     founderKey: "#A16207",
+    founderKeyOnCta: "#FACC15",
     pillSent: "#E0F2FE",
     onPillSent: "#075985",
     pillDone: "#DCFCE7",
@@ -107,6 +110,7 @@ export const colors: Record<ColorScheme, ColorTokens> = {
     washStart: "#14240A",
     washEnd: "#082F49",
     founderKey: "#FACC15",
+    founderKeyOnCta: "#1C0A02",
     pillSent: "#0C4A6E",
     onPillSent: "#E0F2FE",
     pillDone: "#14532D",

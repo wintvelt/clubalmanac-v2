@@ -5,6 +5,13 @@ export function groupPath(groupId: string): string {
   return `/groep/${encodeURIComponent(groupId)}`;
 }
 
+// WP60 FC20: de groep onder het doel van een melding, op de tab van dat doel.
+export type BackTab = "albums" | "films" | "geld";
+
+export function groupTabPath(groupId: string, tab: BackTab): string {
+  return `${groupPath(groupId)}?tab=${tab}`;
+}
+
 export function albumPath(groupId: string, albumId: string): string {
   return `${groupPath(groupId)}/album/${encodeURIComponent(albumId)}`;
 }
@@ -157,4 +164,19 @@ export function sortFacesPath(groupId: string): string {
 // WP50 besluit 1: het toestemmingsscherm in Profiel.
 export function consentPath(): string {
   return "/profiel/gezichtsherkenning";
+}
+
+// WP60 §A7: een bericht sturen (alleen de oprichter), onder de groep.
+export function sendMessagePath(groupId: string): string {
+  return `${groupPath(groupId)}/bericht`;
+}
+
+export type TargetList = "films" | "evenementen" | "albums";
+
+export function messageTargetPath(groupId: string, all?: TargetList): string {
+  return `${sendMessagePath(groupId)}/doel${all ? `/${all}` : ""}`;
+}
+
+export function sentMessagesPath(groupId: string): string {
+  return `${groupPath(groupId)}/berichten`;
 }

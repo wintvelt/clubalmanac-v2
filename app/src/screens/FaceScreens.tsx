@@ -13,7 +13,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { Alert, FlatList, StyleSheet, Switch, useWindowDimensions, View } from "react-native";
+import { FlatList, StyleSheet, Switch, useWindowDimensions, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { Button } from "../components/Button";
@@ -31,6 +31,7 @@ import { EmptyState, LoadingState } from "../components/States";
 import { Text } from "../components/Text";
 import { VideoBadge } from "../components/VideoPlayer";
 import { api } from "../convexApi";
+import { showAlert } from "../data/alert";
 import { useMyGroups } from "../data/homeGroupState";
 import { useLiveQuery } from "../data/useLiveQuery";
 import {
@@ -65,15 +66,14 @@ type Status = { kind: "error" | "success" | "info"; title: string; message?: str
 
 function confirm(title: string, message: string, verb: string): Promise<boolean> {
   return new Promise((resolve) => {
-    Alert.alert(
+    showAlert(
       title,
       message,
       [
         { text: "Annuleren", style: "cancel", onPress: () => resolve(false) },
         { text: verb, style: "destructive", onPress: () => resolve(true) },
       ],
-      // WP42 A2: op Android sluit terug of ernaast tikken de vraag, als Annuleren.
-      { cancelable: true, onDismiss: () => resolve(false) },
+      () => resolve(false),
     );
   });
 }
@@ -717,15 +717,14 @@ function MemberActionsHeaderContent({
  */
 export function SortFacesRow({ groupId }: { groupId: Id<"groups"> }) {
   const row = (value: string | null) => (
-    <ListSection>
-      <ListRow
-        title="Gezichten indelen"
-        icon="groups"
-        accessory={<FounderKey />}
-        value={value}
-        onPress={() => router.push(sortFacesPath(groupId))}
-      />
-    </ListSection>
+    <ListRow
+      title="Gezichten indelen"
+      icon="face"
+      hint="alleen de oprichter"
+      accessory={<FounderKey />}
+      value={value}
+      onPress={() => router.push(sortFacesPath(groupId))}
+    />
   );
   return (
     <QueryBoundary fallback={() => row(null)}>

@@ -4,7 +4,7 @@ import { useMutation } from "convex/react";
 import { ConvexError } from "convex/values";
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useRef, useState, type ReactNode } from "react";
-import { Alert, Platform, StyleSheet, View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { showActionMenu } from "../components/ActionMenu";
 import { AndroidDayField } from "../components/AndroidDayField";
@@ -20,6 +20,7 @@ import { Text } from "../components/Text";
 import { TextField } from "../components/TextField";
 import { api } from "../convexApi";
 import { clearDeparting, markDeparting, setNotice, useDeparting } from "../data/adminState";
+import { showAlert } from "../data/alert";
 import { successTap } from "../data/haptics";
 import { forgetLastGroup } from "../data/lastGroup";
 import { useMyGroups } from "../data/homeGroupState";
@@ -56,14 +57,14 @@ import { LoadError, type CoverPhoto } from "./GroupParts";
 
 function confirm(c: Confirmation): Promise<boolean> {
   return new Promise((resolve) => {
-    Alert.alert(
+    showAlert(
       c.title,
       c.message,
       [
         { text: "Annuleren", style: "cancel", onPress: () => resolve(false) },
         { text: c.button, style: c.destructive ? "destructive" : "default", onPress: () => resolve(true) },
       ],
-      { cancelable: true, onDismiss: () => resolve(false) },
+      () => resolve(false),
     );
   });
 }

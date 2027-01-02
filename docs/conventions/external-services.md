@@ -246,7 +246,7 @@ Een build op de server zelf kost geen EAS-tegoed. In `app/`:
 
 - Omgeving: `JAVA_HOME=/opt/homebrew/opt/openjdk@17`, `ANDROID_HOME=/opt/homebrew/share/android-commandlinetools` en beide `bin`/`platform-tools` in `PATH`; staat sinds 2026-11-26 in `~/.zprofile` op de server (geldt voor nieuwe terminals). Zonder stopt `eas build` bij *Run gradlew* met *Unable to locate a Java Runtime*. De eerste build haalt de NDK, build-tools en Gradle-caches op (~4–6 GB).
 - **Dev, alleen de emulator** (B9, A12): `eas build -p android --profile dev --local --output ../builds/<naam>.apk`, dan `adb install -r ../builds/<naam>.apk`. Profiel `dev` maakt voor Android een APK (`distribution: internal`); die kan niet naar Play.
-- **Prod, voor de leden**: `eas build -p android --profile production --local --output ../builds/<naam>.aab`. Controle vóór de upload: in `base/assets/index.android.bundle` van de AAB staat de prod-URL van Convex en een `pk_live_`-sleutel. Zonder `GOOGLE_MAPS_ANDROID_API_KEY` in de EAS-omgeving `production` stopt de build al bij het lezen van de config (`app/app.config.ts`). Uploaden: zie §Android-app hieronder.
+- **Prod, voor de leden**: `eas build -p android --profile production --local --output ../builds/<naam>.aab`. Controle vóór de upload: in `base/assets/index.android.bundle` van de AAB staat de prod-URL van Convex en een `pk_live_`-sleutel. Zonder `GOOGLE_MAPS_ANDROID_API_KEY` in de EAS-omgeving `production`, of zonder `GOOGLE_SERVICES_JSON` in de shell (§Expo Push), stopt de build al bij het lezen van de config (`app/app.config.ts`). Uploaden: zie §Android-app hieronder.
 - **Zonder EAS** (alleen voor ontwikkelen): `npx expo prebuild -p android --clean`, dan in `app/android/` `./gradlew assembleDebug -PreactNativeArchitectures=arm64-v8a`. Leest `app/.env.local`. Draait er al een Metro op 8081 (een andere sessie), geef de build een eigen poort: `-PreactNativeDevServerPort=8082`, Metro met `npx expo start --port 8082`, en `adb reverse tcp:8082 tcp:8082`. Zonder dat haalt de emulator de bundel van de Metro op 8081, met de code van een andere map.
 - **Release-builds** worden door R8 verkleind. Zonder de keep-regel voor Room die `app/app.config.ts` in `proguard-rules.pro` zet, crasht de app bij de start (WorkManager, via `react-native-maps`). Na een upgrade van `react-native-maps` of WorkManager: een release-build op de emulator starten.
 - **Originelen** (WP42c): de uploader in `clubalmanac-video` gebruikt WorkManager 2.9.1, dezelfde versie als `react-native-maps`. R8 heeft daarvoor keep-regels nodig (`modules/clubalmanac-video/android/proguard-rules.pro`); zonder faalt elke taak in een release-build met *Could not create Input Merger*. Na een upgrade van WorkManager: een release-build op de emulator een origineel laten versturen.
@@ -262,7 +262,7 @@ Een build op de server zelf kost geen EAS-tegoed. In `app/`:
 - **Ondertekening**: EAS beheert de upload-sleutel (EAS-managed; EAS maakt hem bij de eerste Android-build, Wouter beantwoordt die vraag zelf); Play App Signing ondertekent wat de leden krijgen. De SHA-1 daarvan staat in de Play Console onder *Beveiligd met Play → Play Store-beveiliging → App-ondertekening van Play beheren*, kolom *Klassieke sleutel* (de oude plek *App-integriteit* verwijst daarheen). Elke AAB upload je met de hand in de Play Console (*Testen en releasen → Testen → Interne tests → Nieuwe release maken*); een update komt bij de testers via de Play Store, zonder opnieuw aanmelden. `eas.json` §submit `production` heeft voor Android de track `internal`; `eas submit` vraagt een serviceaccount van Google, met de hand uploaden kan altijd.
 - **Testers**: mailinglijst *Android-leden* op de interne track; een tester opent de opt-in-link op de telefoon met het Google-account van de lijst. Vlak na de eerste release gaf Play een paar uur *Something went wrong on our end*; dat ging vanzelf over.
 - **Vóór de interne track**: de app aanmaken met de pakketnaam, de lijst testers en de eerste AAB. Data safety, privacyverklaring, de webpagina om een account te laten verwijderen, de winkelvermelding en de keuring zijn pas nodig voor productie (WP42 §Play).
-- **Rechten** (A9): als enige gevaarlijke recht `ACCESS_MEDIA_LOCATION`, voor de plaats van gekozen foto's en filmpjes (B4, spike S1; WP42b). De app vraagt het alleen vanaf Android 15 (API 35); daaronder opent de kiezer met dat recht de app Bestanden (API 30, 33) of haalt de fotokiezer de plaats toch weg (API 34), dus daar geen vraag (fix-ronde 42a). De fotokiezer geeft daar geen plaats; opent op een toestel zonder fotokiezer de app Bestanden, dan komt de plaats wel mee. Geen `READ_MEDIA_*`, dus geen verklaring voor foto- en videorechten. `READ_EXTERNAL_STORAGE` en `WRITE_EXTERNAL_STORAGE` staan in het manifest tot API 32 (`maxSdkVersion="32"`, uit `expo-image-picker`); de app vraagt ze nooit. Wat bibliotheken er verder bij zetten en niet nodig is, staat geblokkeerd in `app/app.json` (`android.blockedPermissions`). `WAKE_LOCK` blijft (de videospeler en WorkManager gebruiken het). `RECEIVE_BOOT_COMPLETED` mag sinds WP42c (B19): WorkManager zet na een herstart de taken van de originelen opnieuw klaar. Geen recht voor een foreground service of meldingen.
+- **Rechten** (A9): als enige gevaarlijke recht `ACCESS_MEDIA_LOCATION`, voor de plaats van gekozen foto's en filmpjes (B4, spike S1; WP42b). De app vraagt het alleen vanaf Android 15 (API 35); daaronder opent de kiezer met dat recht de app Bestanden (API 30, 33) of haalt de fotokiezer de plaats toch weg (API 34), dus daar geen vraag (fix-ronde 42a). De fotokiezer geeft daar geen plaats; opent op een toestel zonder fotokiezer de app Bestanden, dan komt de plaats wel mee. Geen `READ_MEDIA_*`, dus geen verklaring voor foto- en videorechten. `READ_EXTERNAL_STORAGE` en `WRITE_EXTERNAL_STORAGE` staan in het manifest tot API 32 (`maxSdkVersion="32"`, uit `expo-image-picker`); de app vraagt ze nooit. Wat bibliotheken er verder bij zetten en niet nodig is, staat geblokkeerd in `app/app.json` (`android.blockedPermissions`). `WAKE_LOCK` blijft (de videospeler en WorkManager gebruiken het). `RECEIVE_BOOT_COMPLETED` mag sinds WP42c (B19): WorkManager zet na een herstart de taken van de originelen opnieuw klaar. `POST_NOTIFICATIONS` sinds WP60: de app vraagt het alleen na een tik op "Aanzetten" of de schakelaar. De rechten voor een teller op het icoon (uit `expo-notifications`) staan geblokkeerd: de app gebruikt geen teller. Geen recht voor een foreground service.
 - **Back-up** staat uit (`android.allowBackup: false`, A10). Bij overzetten naar een nieuwe telefoon gaat de sleutelopslag (sessie, thuisgroep, laatste album) niet mee; de nieuwe telefoon start uitgelogd.
 - **Uitnodigingsmail en webapp**: de Play-link pas als de app in Play te koop is, in een eigen cyclus (B8). De webapp zegt sinds WP42c al "op je iPhone of Android-telefoon" (K6, akkoord Wouter).
 
@@ -521,7 +521,7 @@ Ook nodig, al gezet voor andere onderdelen: `CLUBALMANAC_STAGE` (alles behalve `
 1. Maak in Expo twee access tokens, voor dev en voor prod, en zet ze op de deployments (dashboard → Settings → Environment Variables). Zo'n token kan meer dan berichten sturen: beperk het met *Limit access* tot dit account. Welke rol minstens nodig is, staat niet in de documentatie; controleer het met een proef.
 2. Zet daarna in Expo, op dezelfde pagina, *Enhanced Security for Push Notifications* aan. Zonder kan iedereen met een push-token van een telefoon er berichten heen sturen. Zet hem pas aan als beide tokens staan: daarna weigert Expo elk verzoek zonder geldig token.
 3. Zet in Clerk (dev en prod) de webhook-events `session.removed` en `session.revoked` aan (§Auth: Clerk).
-4. Firebase en de sleutels van Apple en Google: WP60.
+4. Firebase en de sleutels van Apple en Google: zie *De app* hieronder.
 
 **Sleutel wisselen:** maak een nieuw token, zet het op de deployment, stuur een proef, en trek dan pas het oude in. Convex leest de env-var per verzoek. Is het oude te vroeg ingetrokken, dan krijgt een bericht dat nog op zijn ontvangstbewijzen wacht `NOT_CONFIGURED`, tenzij er al een telefoon is aangenomen. Zet je binnen 23 uur na het versturen een goede sleutel, dan komt de uitkomst bij de volgende ronde (tot 5 uur later) alsnog en verdwijnt de melding. Anders worden die telefoons *onbekend*.
 
@@ -535,13 +535,43 @@ Hooguit één mail per bericht, pas als het bericht klaar is. Geen mail bij een 
 |---|---|---|
 | "de sleutel van Expo ontbreekt of wordt geweigerd" (met `GEEN_SLEUTEL`, `UNAUTHORIZED`, `FORBIDDEN`, `HTTP_401` of `HTTP_403`) | `EXPO_ACCESS_TOKEN` ontbreekt of is ingetrokken; geen enkele telefoon kwam erdoor | een proef sturen. Lukt die niet: nieuwe sleutel zetten, dan nog een proef |
 | zo'n code bij een paar telefoons, in een mail met een andere kop | Expo weigerde alleen die telefoons, bv. een vreemd token; de sleutel werkt | niets |
-| `InvalidCredentials`, `MismatchSenderId` | de sleutels van Apple of Google bij Expo kloppen niet; alle telefoons van die soort missen elk bericht | in Expo onder Credentials herstellen (WP60) |
+| `InvalidCredentials`, `MismatchSenderId` | de sleutels van Apple of Google bij Expo kloppen niet; alle telefoons van die soort missen elk bericht | in Expo onder Credentials herstellen (zie *De app*) |
 | "geen enkele telefoon aangenomen" met `DeviceNotRegistered` | de app is van die telefoons verwijderd of meldingen staan uit | niets; ze zijn afgemeld |
 | idem met `TIMEOUT`, `NETWERKFOUT`, `HTTP_5xx`, `ONLEESBAAR_ANTWOORD` of `GEEN_ONTVANGSTBEWIJS` | storing bij Expo; het bericht kan toch aangekomen zijn | [status.expo.dev](https://status.expo.dev) bekijken, en navragen vóór een nieuw bericht |
 | idem met `TOO_MANY_REQUESTS` | Expo nam het een tijd lang niet aan | later een nieuw bericht |
 | idem met `TE_LAAT` of `SERVER_GESTOPT` | Convex viel uit tijdens het versturen | Logs in het dashboard bekijken (`push:deliver`) |
 
 De fouttekst van Expo bevat het token van de telefoon; de code leest hem daarom niet en logt alleen de code. `ONBEKENDE_CODE`: Expo gaf een code die niet in `convex/lib/expoPush.ts` staat.
+
+### De app (WP60)
+
+**Eenmalig (Wouter):**
+
+1. **Firebase**: een project met de Android-app `com.clubalmanac.app`. `google-services.json` staat op de server in `~/.config/clubalmanac/google-services.json`, buiten de repo.
+2. **Google bij Expo**: in Firebase een sleutel voor een service-account maken (*Cloud Messaging API (V1)*) en uploaden in Expo → project → Credentials → Android → `com.clubalmanac.app` → *FCM V1 service account key*. Dit is een geheim; gooi het gedownloade bestand daarna weg.
+3. **Apple bij Expo**: bij de eerste iOS-build met meldingen vraagt `eas build` om in te loggen bij Apple. Zeg ja op een push-sleutel (Apple geeft er hooguit twee per account; een bestaande mag). EAS maakt dan ook de App ID van de foto-extensie, `com.wintvelt.clubalmanac-app.meldingen`, met een eigen profiel.
+4. **EAS-env-var** `GOOGLE_SERVICES_JSON`: een bestandsvariabele, *sensitive*, in `development` en `production`. Alleen nodig voor een build in de cloud.
+
+**Lokaal bouwen voor Android.** `eas build --local` haalt bestandsvariabelen niet op. Zet het pad dus in de shell, absoluut:
+
+```
+GOOGLE_SERVICES_JSON=$HOME/.config/clubalmanac/google-services.json eas build -p android --profile production --local --output ../builds/<naam>.aab
+```
+
+- Zonder het bestand stopt een build voor de leden meteen. Andere builds starten gewoon, zonder meldingen, pop-up en schakelaar.
+- Kwijt? Download het opnieuw in Firebase. Of `eas env:pull --environment production --path .eas/pull.env`: altijd met `--path`, want anders schrijft EAS over `app/.env.local` heen.
+
+**Privacyformulieren**, bij de eerste versie met meldingen:
+
+- **App Store Connect → App-privacy**: *Identifiers → Device ID*, gekoppeld aan de gebruiker, doel *App Functionality*, niet voor tracking.
+- **Play Console → Data safety** (pas nodig voor productie): *Device or other IDs* en *Messages → Other in-app messages*. Verzameld ja, gedeeld nee (Expo en Google verwerken voor ons), optioneel, doel *App functionality*, versleuteld onderweg, verwijderen kan.
+
+**Zo werkt het op de telefoon:**
+
+- **Uitloggen of uitzetten op Android** werkt ook zonder internet: een eigen service (`app/modules/clubalmanac-push/`) gooit daarna elk bericht weg, ook met de app dicht en na een herstart. Hij gooit ook weg wat is verstuurd vóór het aanzetten. Zet niet in plaats daarvan de ontvanger van Firebase uit: dan houdt Google Play het bericht vast en geeft het minuten later alsnog af, ook aan wie er dan is ingelogd. De afmelding bij Convex gaat alsnog weg bij de volgende start. Na een upgrade van `expo-notifications`: dit nalopen.
+- **Klok op Android:** loopt de klok van een telefoon voor en blijft dat zo, dan gooit de service na het aanzetten berichten weg tot die voorsprong voorbij is. Klaagt een lid dat er niets komt: datum en tijd op automatisch zetten, en meldingen uit en weer aan.
+- **Foto op iOS** komt uit een eigen extensie (`app/plugins/`). De iOS-simulator start die niet bij `simctl push`; controleer de foto op een iPhone.
+- **Het push-token** bewaart de app zelf nergens en staat in geen log. Op iOS krijgt `getExpoPushTokenAsync` daarom een eigen `baseUrl`: zonder bewaart `expo-notifications` het token zelf en meldt het de telefoon na uitloggen weer aan. Op Android doet de app dezelfde vraag zelf (`data/push.ts`), met een grens van 30 seconden. Controleer allebei na een upgrade van dat pakket.
 
 ### Goed om te weten
 

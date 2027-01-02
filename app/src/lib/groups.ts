@@ -75,8 +75,11 @@ type MemberInput = {
   user: { name?: string } | null;
 };
 
+// WP60 besluit 2: de oprichter staat apart, ook al is zijn rol admin.
+type SectionRole = "founder" | Role;
+
 export type MemberSection<M> = {
-  role: Role;
+  role: SectionRole;
   members: (M & { isMe: boolean; isFounder: boolean })[];
 };
 
@@ -86,8 +89,8 @@ export function memberName(m: MemberInput): string | null {
   return name ? name : null;
 }
 
-// Groep → Leden: eerst Admins, dan Leden; een lege sectie valt weg. Binnen een
-// sectie op naam, leden zonder naam onderaan.
+// Groep → Leden: de oprichter, dan Admins, dan Leden; een lege sectie valt weg.
+// Binnen een sectie op naam, leden zonder naam onderaan.
 export function memberSections<M extends MemberInput>(
   members: readonly M[],
   who: { meId: string | null; founderId: string | null },
@@ -103,12 +106,14 @@ export function memberSections<M extends MemberInput>(
     }
     return compareIds(a.membership.userId, b.membership.userId);
   };
-  const roles: Role[] = ["admin", "member"];
+  const sectionOf = (m: M): SectionRole =>
+    m.membership.userId === who.founderId ? "founder" : m.membership.role;
+  const roles: SectionRole[] = ["founder", "admin", "member"];
   return roles
     .map((role) => ({
       role,
       members: members
-        .filter((m) => m.membership.role === role)
+        .filter((m) => sectionOf(m) === role)
         .sort(byName)
         .map((m) => ({
           ...m,
@@ -183,7 +188,8 @@ export function myGroupRole(input: { role: Role; createdBy: string; me: string |
   return { label: roleLabel(input.role), founderKey: false };
 }
 
-export function sectionTitle(role: Role): string {
+export function sectionTitle(role: SectionRole): string {
+  if (role === "founder") return "Oprichter";
   return role === "admin" ? "Admins" : "Leden";
 }
 

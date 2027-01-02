@@ -52,6 +52,12 @@ const IONICONS = {
   calendar: "calendar",
   // Geen internet (LoadingState).
   offline: "cloud-offline",
+  // WP60: meldingen, en wat er in Leden en Instellingen bij kwam.
+  bell: "notifications",
+  face: "happy",
+  history: "time",
+  phone: "phone-portrait",
+  selected: "checkmark",
 } as const;
 
 export type IconName = keyof typeof IONICONS;

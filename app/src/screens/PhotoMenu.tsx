@@ -1,7 +1,7 @@
 import { useMutation } from "convex/react";
 import { router } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Alert, Pressable, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { dismissActionMenu, showActionMenu } from "../components/ActionMenu";
 import { Icon } from "../components/Icon";
@@ -9,6 +9,7 @@ import { Notice } from "../components/Notice";
 import { SmallButton } from "../components/SmallButton";
 import { Text } from "../components/Text";
 import { api } from "../convexApi";
+import { showAlert } from "../data/alert";
 import { successTap } from "../data/haptics";
 import { useLiveQuery } from "../data/useLiveQuery";
 import { locationPath, myLocationPath, myRotatePath, rotatePath } from "../lib/groupRoutes";
@@ -140,18 +141,14 @@ export function menuActions(
   return photo.isVideo ? actions.filter((a) => a !== "rotate" && a !== "profilePhoto") : actions;
 }
 
-// WP42 A2: op Android sluit terug of ernaast tikken de vraag, als Annuleren.
-const CANCELABLE = { cancelable: true } as const;
-
 function confirm(title: string, message: string, verb: string, onConfirm: () => void) {
-  Alert.alert(
+  showAlert(
     title,
     message,
     [
       { text: "Annuleren", style: "cancel" },
       { text: verb, style: "destructive", onPress: onConfirm },
     ],
-    CANCELABLE,
   );
 }
 
@@ -248,14 +245,13 @@ export function usePhotoMenu({
         void run();
         return;
       }
-      Alert.alert(
+      showAlert(
         photo.isVideo ? "Filmpje delen?" : "Foto delen?",
         notice,
         [
           { text: "Annuleren", style: "cancel" },
           { text: "Delen", onPress: () => void run() },
         ],
-        CANCELABLE,
       );
     },
     [ctx, sharePhoto, onFeedback],
@@ -292,7 +288,7 @@ export function usePhotoMenu({
           // openbaar is; bij de foto van een ander ook van wie hij is, en dat
           // die er geen bericht van krijgt (besluit 5).
           const notice = profilePhotoNotice({ isMe: ctx?.me === photo.ownerId, name: photo.ownerName });
-          Alert.alert(
+          showAlert(
             notice.title,
             notice.message,
             [
@@ -302,7 +298,6 @@ export function usePhotoMenu({
                 onPress: () => void attempt(() => setProfilePhoto({ photoId }), SUCCESS.profilePhoto),
               },
             ],
-            CANCELABLE,
           );
           return;
         }

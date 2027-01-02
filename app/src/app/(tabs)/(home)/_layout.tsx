@@ -1,5 +1,6 @@
 import { Stack } from "expo-router";
 import { filmScreenOptions } from "../../../lib/films";
+import { useStackAnimationPaused } from "../../../navigation/stackAnimation";
 import { CloseButton, photoDetailRouteOptions, useStackScreenOptions } from "../../../navigation/stackOptions";
 
 // WP16 §Routes: Mijn groepen → Groep → Album → Foto (WP17a) → Draaien (WP17b).
@@ -11,8 +12,10 @@ import { CloseButton, photoDetailRouteOptions, useStackScreenOptions } from "../
 export const unstable_settings = { anchor: "index" };
 
 export default function Layout() {
+  const screenOptions = useStackScreenOptions();
+  const still = useStackAnimationPaused();
   return (
-    <Stack screenOptions={useStackScreenOptions()}>
+    <Stack screenOptions={still ? { ...screenOptions, animation: "none" } : screenOptions}>
       <Stack.Screen name="index" options={{ title: "Mijn groepen", headerShown: false }} />
       <Stack.Screen name="groep/[groupId]/index" options={{ title: "Groep", headerShown: false }} />
       <Stack.Screen name="groep/[groupId]/album/[albumId]/index" options={{ title: "Album", headerShown: false }} />
@@ -33,6 +36,11 @@ export default function Layout() {
       <Stack.Screen name="groep/[groupId]/bewerken" options={{ title: "Bewerk groep" }} />
       {/* WP50: gezichtsherkenning. De titel van "Foto's met …" zet het scherm zelf. */}
       <Stack.Screen name="groep/[groupId]/gezichten" options={{ title: "Gezichten indelen" }} />
+      {/* WP60: berichten sturen, alleen de oprichter. "Alle …" zet zijn titel zelf. */}
+      <Stack.Screen name="groep/[groupId]/bericht/index" options={{ title: "Bericht sturen" }} />
+      <Stack.Screen name="groep/[groupId]/bericht/doel/index" options={{ title: "Tik opent" }} />
+      <Stack.Screen name="groep/[groupId]/bericht/doel/[lijst]" options={{ title: "Tik opent" }} />
+      <Stack.Screen name="groep/[groupId]/berichten" options={{ title: "Eerdere berichten" }} />
       <Stack.Screen name="groep/[groupId]/persoon/[userId]/index" options={{ title: "Foto's" }} />
       <Stack.Screen name="groep/[groupId]/persoon/[userId]/foto/[photoId]" options={photoDetailRouteOptions} />
       <Stack.Screen name="groep/[groupId]/album/[albumId]/bewerken" options={{ title: "Bewerk album" }} />

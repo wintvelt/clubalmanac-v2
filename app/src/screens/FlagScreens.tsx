@@ -1,7 +1,7 @@
 import { useMutation } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { useRef, useState, type ReactNode } from "react";
-import { Alert, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { Button } from "../components/Button";
 import { FadeIn, useArrivals } from "../components/Motion";
 import { Notice } from "../components/Notice";
@@ -12,6 +12,7 @@ import { Screen } from "../components/Screen";
 import { EmptyState, LoadingState } from "../components/States";
 import { Text } from "../components/Text";
 import { api } from "../convexApi";
+import { showAlert } from "../data/alert";
 import { successTap } from "../data/haptics";
 import { useLiveQuery } from "../data/useLiveQuery";
 import { ORIGINAL_GOES_TOO, deleteMessage } from "../lib/photoActions";
@@ -29,14 +30,14 @@ type Status = { kind: "error" | "success"; text: string } | null;
 
 function confirm(title: string, message: string, button: string, destructive = true): Promise<boolean> {
   return new Promise((resolve) => {
-    Alert.alert(
+    showAlert(
       title,
       message,
       [
         { text: "Annuleren", style: "cancel", onPress: () => resolve(false) },
         { text: button, style: destructive ? "destructive" : "default", onPress: () => resolve(true) },
       ],
-      { cancelable: true, onDismiss: () => resolve(false) },
+      () => resolve(false),
     );
   });
 }

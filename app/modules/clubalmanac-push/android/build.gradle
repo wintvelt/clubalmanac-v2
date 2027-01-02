@@ -1,0 +1,24 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+// WP60: berichten van Firebase tegenhouden als dit toestel uit staat.
+group = 'com.clubalmanac'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.clubalmanacpush"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+}
+
+dependencies {
+  // De service van expo-notifications 58.1.12 en zijn versie van Firebase,
+  // alleen om te compileren. Bij een upgrade: beide gelijk houden aan dat pakket
+  // (anders stopt de build), en uitloggen zonder internet nalopen.
+  compileOnly "host.exp.exponent:expo.modules.notifications:58.1.12"
+  compileOnly "com.google.firebase:firebase-messaging:25.0.1"
+}
