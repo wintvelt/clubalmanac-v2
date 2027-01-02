@@ -94,7 +94,7 @@ export function createPushDevice(deps: {
   let attempts = 0;
   let adopted = 0;
   // Het systeem gaf geen token, of pas na de grens: dan vanzelf opnieuw, ook als
-  // de app in beeld blijft.
+  // de app in beeld blijft. Geteld per keer inloggen of aanzetten.
   let misses = 0;
   let retry: ReturnType<typeof setTimeout> | undefined;
   // Uitgezet zonder dat het te bewaren was: geldt zolang de app draait.
@@ -250,6 +250,7 @@ export function createPushDevice(deps: {
     const asked = phone.token();
     let late = false;
     const again = (ms: number) => {
+      if (!current() || ++misses > MAX_RETRIES) return;
       clearTimeout(retry);
       retry = setTimeout(() => {
         if (session && current() && attempt > adopted) void enter(session);
@@ -257,7 +258,7 @@ export function createPushDevice(deps: {
     };
     asked.then(
       () => late && again(0),
-      () => current() && ++misses <= MAX_RETRIES && again(RETRY_MS),
+      () => again(RETRY_MS),
     );
     const pushToken = await within(asked, SERVER_WAIT_MS);
     late = pushToken === TIMED_OUT;
@@ -304,6 +305,7 @@ export function createPushDevice(deps: {
   function enter(s: PushSession): Promise<void> {
     if (s.sessionId === signedOut) return Promise.resolve();
     if (session?.userId !== s.userId) ready = false;
+    if (session?.sessionId !== s.sessionId) misses = 0;
     session = { ...s };
     changed();
     const mine = epoch;
@@ -363,6 +365,7 @@ export function createPushDevice(deps: {
         }
         if (mine !== epoch) return "off";
         if (!(await emptyList())) return "failed";
+        misses = 0;
         if (await registered(mine)) return "on";
         return mine === epoch ? "failed" : "off";
       } catch {
@@ -375,7 +378,6 @@ export function createPushDevice(deps: {
 
   async function turnOff(): Promise<PushOutcome> {
     epoch++;
-    misses = 0;
     const userId = session?.userId;
     // Meteen, zodat wat intussen loopt het ook ziet.
     if (userId) unsavedOff.add(userId);
@@ -389,7 +391,6 @@ export function createPushDevice(deps: {
 
   async function signOut(deletedUserId?: string): Promise<void> {
     epoch++;
-    misses = 0;
     signedOut = session?.sessionId ?? signedOut;
     session = null;
     ready = false;

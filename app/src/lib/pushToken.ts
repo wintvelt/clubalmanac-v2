@@ -20,7 +20,7 @@ export type PushSystem<T> = {
 
 export function createPushToken<T>(system: PushSystem<T>): { token(): Promise<string>; stop(): Promise<void> } {
   const { gate } = system;
-  // Hoe vaak dit toestel stil werd gezet, en of dat nog loopt.
+  // Hoe vaak dit toestel stil werd gezet, en alle keren die nog lopen.
   let stops = 0;
   let stopping: Promise<unknown> = Promise.resolve();
 
@@ -33,7 +33,7 @@ export function createPushToken<T>(system: PushSystem<T>): { token(): Promise<st
   }
 
   async function prepare(still: () => void): Promise<void> {
-    await stopping.catch(() => {});
+    await stopping;
     await forgetting;
     await system.channel();
     if (!gate || (await gate.isReceiving())) return;
@@ -77,7 +77,7 @@ export function createPushToken<T>(system: PushSystem<T>): { token(): Promise<st
         if (!gate) throw error;
       });
     })();
-    stopping = work;
+    stopping = Promise.allSettled([stopping, work]);
     return work;
   }
 
