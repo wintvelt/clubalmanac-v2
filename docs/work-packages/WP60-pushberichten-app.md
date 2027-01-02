@@ -467,4 +467,9 @@ homeStackMove(stack: readonly StackRoute[], target: HomeButtonTarget): { dismiss
 - **Hercontrole** (op 2c7b17b): audit akkoord; 19 mutatie-checks, alle gevangen door de tests. FC7 (Kotlin) en de bedrading van de schermen zijn alleen gelezen. Red-team niets hoogs; één nieuw punt op de grens van laag en middel (FC16, kwam door FC6) en vier lage. Vier punten in fix-cyclus 2, de rest staat bij "Bewust niet".
 - **Fix-cyclus 2** is door regie nagelezen, zonder nieuwe ronde: vijf kleine bestanden, regels vast in tests.
 - **Fix-cyclus 3** (op c9d461b): audit akkoord, geen "moet". Twee punten bewust niet: valt het internet weg na een tik op een evenement, dan staat er na terug "Laden…" tot er weer verbinding is; en het openen zonder beweging duurt een vaste seconde. De volgorde van de stappen in `PushRunner.tsx` en `TabBar.tsx` heeft geen test: loop de gate-stappen van FC20 en FC22 na bij een upgrade van expo-router.
+- **Fix-cyclus 4** (op c0249c5): audit akkoord, geen "moet". Drie punten bewust niet, alle bij een trage verbinding:
+  - Zijn de 5 pogingen op voordat het internet terug is, dan kan de telefoon pas bij de volgende terugkomst in beeld aangemeld raken.
+  - De pop-up kan "lukt nu niet" tonen terwijl de aanmelding even later toch lukt; "Niet nu" zet meldingen dan weer uit.
+  - Duurt het token elke keer langer dan 10 seconden, dan lukt aanmelden niet.
+  - Gate op de emulator (Android, build 17, 2027-01-02): uitloggen in vliegtuigstand, internet aan, inloggen in dezelfde start: schakelaar aan, één aanmelding op dev, proef binnen 5 seconden binnen. Het wachtende bericht na offline uitloggen is door B gecontroleerd op een debug-build van 89cb4fb, niet opnieuw op build 17. Op een iPhone is deze wijziging nog niet gelopen: doen vóór de release van 2.0.6.
 - Alleen op een toestel vast te stellen: aflevering via Apple en Google, de foto op iOS, en de dunne laag rond vensters en dialogen (`data/alert.ts`, `components/Modal.tsx`).
