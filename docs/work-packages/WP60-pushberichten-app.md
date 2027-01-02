@@ -449,9 +449,19 @@ homeStackMove(stack: readonly StackRoute[], target: HomeButtonTarget): { dismiss
 
 **Gate, extra**: tik op een film, een evenement en een album, met de app open en afgesloten: terug gaat naar Films, Geld (Afrekeningen) en Albums. Vanuit Bericht sturen: twee keer terug, en de tekst staat er nog. Daarna de Home-knop.
 
+## Fix-cyclus 4
+
+> Regie, 2027-01-02, gevonden in de gate op de emulator (Android, build 16).
+
+- **FC23. Na uitloggen zonder internet werkt aanmelden weer in dezelfde start.** Uitloggen in vliegtuigstand, internet aan, weer inloggen zonder dat de app opnieuw start: de telefoon meldde zich niet aan, ook niet bij terugkomst in beeld. De schakelaar stond op uit terwijl de keuze `aan` was. Na een herstart ging het goed, en uitloggen met internet ook.
+  - Is er weer internet, dan meldt `enter` of `turnOn` deze telefoon aan, hoe het stil zetten eerder ook afliep.
+  - Blijft gelden: na uitloggen komt er niets meer binnen, ook geen bericht dat bij Firebase wachtte, en een late afmelding haalt het nieuwe token niet weg.
+  - Controle B, op de emulator: bovenstaande stappen, met een proef die aankomt; en uitloggen zonder internet met een wachtend bericht, ook met opnieuw inloggen.
+
 ## Uitkomst van audit en red-team
 
 - **Ronde 1** (op 9101dc2): niets blokkerends. Audit twee "moet" en vijf "mag", red-team zes middel en negen laag. Alles in fix-cyclus 1, behalve de telefoon die zich na uitloggen op afstand nog even kan aanmelden (akkoord Wouter).
 - **Hercontrole** (op 2c7b17b): audit akkoord; 19 mutatie-checks, alle gevangen door de tests. FC7 (Kotlin) en de bedrading van de schermen zijn alleen gelezen. Red-team niets hoogs; één nieuw punt op de grens van laag en middel (FC16, kwam door FC6) en vier lage. Vier punten in fix-cyclus 2, de rest staat bij "Bewust niet".
 - **Fix-cyclus 2** is door regie nagelezen, zonder nieuwe ronde: vijf kleine bestanden, regels vast in tests.
+- **Fix-cyclus 3** (op c9d461b): audit akkoord, geen "moet". Twee punten bewust niet: valt het internet weg na een tik op een evenement, dan staat er na terug "Laden…" tot er weer verbinding is; en het openen zonder beweging duurt een vaste seconde. De volgorde van de stappen in `PushRunner.tsx` en `TabBar.tsx` heeft geen test: loop de gate-stappen van FC20 en FC22 na bij een upgrade van expo-router.
 - Alleen op een toestel vast te stellen: aflevering via Apple en Google, de foto op iOS, en de dunne laag rond vensters en dialogen (`data/alert.ts`, `components/Modal.tsx`).
