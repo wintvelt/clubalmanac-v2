@@ -1,3 +1,4 @@
+import { requireNativeModule } from "expo";
 import Constants from "expo-constants";
 import * as Notifications from "expo-notifications";
 import { useSyncExternalStore } from "react";
@@ -6,6 +7,7 @@ import { isReceiving, setReceiving } from "../../modules/clubalmanac-push";
 import { createPushDevice, pushAvailable, type PushPermission } from "../lib/pushDevice";
 import { createPushPopup } from "../lib/pushPopup";
 import { readRegistration } from "../lib/pushStore";
+import { createPushToken } from "../lib/pushToken";
 import { createTaps } from "../lib/pushTaps";
 import { pushStorage } from "./pushStorage";
 
@@ -57,50 +59,62 @@ async function makeChannel(): Promise<void> {
 
 // Het token dat het systeem het laatst gaf, alleen in het geheugen.
 let deviceToken: string | null = null;
-// Hoe vaak dit toestel stil werd gezet, en of dat nog loopt.
-let stops = 0;
-let stopping: Promise<unknown> = Promise.resolve();
 
-async function token(): Promise<string> {
-  const before = stops;
-  await stopping.catch(() => {});
-  await makeChannel();
-  if (android && !(await isReceiving())) {
-    // Firebase bewaart berichten voor een toestel zonder internet. Met een nieuw
-    // token vervallen die: anders komen ze bij het volgende account alsnog.
-    await Notifications.unregisterForNotificationsAsync();
-    if (before !== stops) throw new Error("Intussen stil gezet.");
-    await setReceiving(true);
+const EXPO_API = "https://exp.host/--/api/v2/";
+const EXPO_WAIT_MS = 30_000;
+
+async function expoToken(devicePushToken: Notifications.DevicePushToken): Promise<string> {
+  const projectId: string | undefined = Constants.expoConfig?.extra?.eas?.projectId;
+  if (!android) {
+    // Met een eigen `baseUrl` (hier de gewone) houdt expo-notifications het token
+    // niet zelf bij. Anders meldt het toestel zich na uitloggen bij de volgende
+    // start weer aan.
+    const { data } = await Notifications.getExpoPushTokenAsync({ devicePushToken, projectId, baseUrl: EXPO_API });
+    return data;
   }
-  if (before !== stops) throw new Error("Intussen stil gezet.");
-  const devicePushToken = await Notifications.getDevicePushTokenAsync();
-  deviceToken = JSON.stringify(devicePushToken.data);
-  // Met een eigen `baseUrl` (hier de gewone) houdt expo-notifications het token
-  // niet zelf bij. Anders meldt het toestel zich na uitloggen bij de volgende
-  // start weer aan, en staat het token op Android leesbaar op schijf.
-  const { data } = await Notifications.getExpoPushTokenAsync({
-    devicePushToken,
-    projectId: Constants.expoConfig?.extra?.eas?.projectId,
-    baseUrl: "https://exp.host/--/api/v2/",
-  });
-  return data;
+  // Dezelfde vraag als getExpoPushTokenAsync. Op Android kent die geen grens, en
+  // hij gebruikt een verbinding opnieuw die dood kan zijn: dan lukt het pas na
+  // een herstart. Daarom een grens, en elke keer een eigen verbinding.
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), EXPO_WAIT_MS);
+  try {
+    const deviceId = await requireNativeModule<{ getInstallationIdAsync(): Promise<string> }>(
+      "NotificationsServerRegistrationModule",
+    ).getInstallationIdAsync();
+    const response = await fetch(`${EXPO_API}push/getExpoPushToken`, {
+      method: "POST",
+      headers: { "content-type": "application/json", connection: "close" },
+      body: JSON.stringify({
+        type: "fcm",
+        deviceId: deviceId.toLowerCase(),
+        development: false,
+        appId: Constants.expoConfig?.android?.package,
+        deviceToken: devicePushToken.data,
+        projectId,
+      }),
+      signal: abort.signal,
+    });
+    const answer = response.ok ? await response.json() : null;
+    const data: unknown = answer?.data?.expoPushToken;
+    if (typeof data !== "string") throw new Error("Geen token van Expo.");
+    return data;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
-/** Dit toestel toont niets meer, ook zonder internet en met de app dicht. */
-function stop(): Promise<void> {
-  stops++;
-  deviceToken = null;
-  const work = (async () => {
-    // Op Android mislukt het afmelden zonder internet; de module houdt alles tegen.
-    if (android) await setReceiving(false);
-    await Notifications.dismissAllNotificationsAsync();
-    await Notifications.unregisterForNotificationsAsync().catch((error: unknown) => {
-      if (!android) throw error;
-    });
-  })();
-  stopping = work;
-  return work;
-}
+const phone = createPushToken<Notifications.DevicePushToken>({
+  channel: makeChannel,
+  gate: android ? { isReceiving, setReceiving } : null,
+  dismiss: () => Notifications.dismissAllNotificationsAsync(),
+  forget: () => Notifications.unregisterForNotificationsAsync(),
+  deviceToken: async () => {
+    const devicePushToken = await Notifications.getDevicePushTokenAsync();
+    deviceToken = JSON.stringify(devicePushToken.data);
+    return devicePushToken;
+  },
+  expoToken,
+});
 
 export const pushDevice = createPushDevice({
   store: pushStorage,
@@ -118,8 +132,11 @@ export const pushDevice = createPushDevice({
       });
       return permission();
     },
-    token,
-    stop,
+    token: phone.token,
+    stop: () => {
+      deviceToken = null;
+      return phone.stop();
+    },
   },
 });
 

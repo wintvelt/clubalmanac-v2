@@ -35,6 +35,8 @@ export type PushDevice = {
 
 export const SERVER_WAIT_MS = 10_000;
 export const SIGN_OUT_WAIT_MS = 5_000;
+const RETRY_MS = 15_000;
+const MAX_RETRIES = 5;
 // Ruim binnen de 2048 bytes van de opslag.
 const MAX_UNREGISTER = 30;
 
@@ -91,6 +93,10 @@ export function createPushDevice(deps: {
   // Van twee aanmeldingen telt het antwoord op de laatste.
   let attempts = 0;
   let adopted = 0;
+  // Het systeem gaf geen token, of pas na de grens: dan vanzelf opnieuw, ook als
+  // de app in beeld blijft.
+  let misses = 0;
+  let retry: ReturnType<typeof setTimeout> | undefined;
   // Uitgezet zonder dat het te bewaren was: geldt zolang de app draait.
   const unsavedOff = new Set<string>();
   // Uitgelogd terwijl de opslag niet te lezen was: de bewaarde aanmelding moet
@@ -241,7 +247,20 @@ export function createPushDevice(deps: {
     const current = () => mine === epoch && session?.userId === userId;
     if (!(await clearMark())) return false;
 
-    const pushToken = await within(phone.token(), SERVER_WAIT_MS);
+    const asked = phone.token();
+    let late = false;
+    const again = (ms: number) => {
+      clearTimeout(retry);
+      retry = setTimeout(() => {
+        if (session && current() && attempt > adopted) void enter(session);
+      }, ms);
+    };
+    asked.then(
+      () => late && again(0),
+      () => current() && ++misses <= MAX_RETRIES && again(RETRY_MS),
+    );
+    const pushToken = await within(asked, SERVER_WAIT_MS);
+    late = pushToken === TIMED_OUT;
     if (pushToken === TIMED_OUT || !current()) return false;
 
     // Ook een antwoord na de grens telt nog: Convex verstuurt hem alsnog.
@@ -253,6 +272,7 @@ export function createPushDevice(deps: {
         return false;
       }
       adopted = attempt;
+      misses = 0;
       const old = registration;
       registration = { userId, registrationId: id };
       toUnregister = toUnregister.filter((x) => x !== id);
@@ -355,6 +375,7 @@ export function createPushDevice(deps: {
 
   async function turnOff(): Promise<PushOutcome> {
     epoch++;
+    misses = 0;
     const userId = session?.userId;
     // Meteen, zodat wat intussen loopt het ook ziet.
     if (userId) unsavedOff.add(userId);
@@ -368,6 +389,7 @@ export function createPushDevice(deps: {
 
   async function signOut(deletedUserId?: string): Promise<void> {
     epoch++;
+    misses = 0;
     signedOut = session?.sessionId ?? signedOut;
     session = null;
     ready = false;
