@@ -11,11 +11,11 @@ import { Text } from "../components/Text";
 import { successTap } from "../data/haptics";
 import { useGroupVisit, useHomeGroup } from "../data/homeGroupState";
 import { homeDecisions, homeSessionKey } from "../lib/homeDecision";
-import { groupPath } from "../lib/groupRoutes";
-import { homeButton, trackTabOrigin, type HomeButtonTarget, type TabOrigin } from "../lib/homeGroup";
+import { homeButton, homeStackMove, trackTabOrigin, type HomeButtonTarget, type TabOrigin } from "../lib/homeGroup";
 import { startAddPick } from "../data/webPick";
 import { albumIdFromPath } from "../lib/upload";
 import { border, plusButton, radius, size, space, useTheme } from "../theme";
+import { HOME, homeStack } from "./homeStack";
 import { setTabBarDocked, takeTabBarSnap } from "./tabBarState";
 
 // De ingelogde tabbalk (design.md §5, §7; WP15a invarianten 2, 9, 16): Home ·
@@ -187,21 +187,6 @@ function TabItem({
 
 // --- Home (WP32) ---------------------------------------------------------------
 
-const HOME = "(home)";
-
-type NavState = { key?: string; routes: { name: string; params?: object; state?: NavState }[] };
-
-// De routes van de Home-stack, uit de hele navigatieboom.
-function homeStackRoutes(root: NavState | undefined): NavState["routes"] | undefined {
-  if (!root) return undefined;
-  for (const route of root.routes) {
-    if (route.name === HOME) return route.state?.routes ?? [];
-    const found = homeStackRoutes(route.state);
-    if (found) return found;
-  }
-  return undefined;
-}
-
 // Ingelogd (met +): de thuisgroep, de herkomst op deze tab (besluit 1) en een
 // bezoek (besluit 2). Uitgelogd is er geen Home.
 function useHomeButton(
@@ -230,23 +215,11 @@ function useHomeButton(
     // Na een tik op Home kiest Mijn groepen niet alsnog zelf (A2).
     homeDecisions.markDecided(homeSessionKey(userId, sessionId));
     const onHome = state.routes[state.index]?.name === HOME;
-    const stack = homeStackRoutes(navigation.getRootState() as NavState | undefined) ?? [];
+    const stack = homeStack(navigation.getRootState())?.routes ?? [];
     if (!onHome) navigateToTab(homeRoute.key);
-    if (target.kind === "myGroups") {
-      if (stack.length > 1) router.dismissAll();
-      return;
-    }
-    // A3: Mijn groepen met daarop de groepspagina; wat erboven lag gaat weg.
-    const second = stack[1];
-    const groupOnTop =
-      second?.name === "groep/[groupId]/index" &&
-      (second.params as { groupId?: string } | undefined)?.groupId === target.groupId;
-    if (groupOnTop) {
-      if (stack.length > 2) router.dismissTo(groupPath(target.groupId));
-      return;
-    }
-    if (stack.length > 1) router.dismissAll();
-    router.push(groupPath(target.groupId));
+    const move = homeStackMove(stack, target);
+    if (move.dismiss > 0) router.dismiss(move.dismiss);
+    if (move.push !== null) router.push(move.push);
   };
 
   return { button, onPress: () => go(button.target) };

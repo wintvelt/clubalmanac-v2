@@ -1,5 +1,6 @@
 import { Stack } from "expo-router";
 import { filmScreenOptions } from "../../../lib/films";
+import { useStackAnimationPaused } from "../../../navigation/stackAnimation";
 import { CloseButton, photoDetailRouteOptions, useStackScreenOptions } from "../../../navigation/stackOptions";
 
 // WP16 §Routes: Mijn groepen → Groep → Album → Foto (WP17a) → Draaien (WP17b).
@@ -11,8 +12,10 @@ import { CloseButton, photoDetailRouteOptions, useStackScreenOptions } from "../
 export const unstable_settings = { anchor: "index" };
 
 export default function Layout() {
+  const screenOptions = useStackScreenOptions();
+  const still = useStackAnimationPaused();
   return (
-    <Stack screenOptions={useStackScreenOptions()}>
+    <Stack screenOptions={still ? { ...screenOptions, animation: "none" } : screenOptions}>
       <Stack.Screen name="index" options={{ title: "Mijn groepen", headerShown: false }} />
       <Stack.Screen name="groep/[groupId]/index" options={{ title: "Groep", headerShown: false }} />
       <Stack.Screen name="groep/[groupId]/album/[albumId]/index" options={{ title: "Album", headerShown: false }} />

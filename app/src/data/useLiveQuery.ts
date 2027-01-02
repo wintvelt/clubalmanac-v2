@@ -23,15 +23,17 @@ type Query = FunctionReference<"query">;
 // Gepauzeerd geeft het de laatst bekende waarde, tot de verse er is
 // (invariant 12). Die waarde leeft in deze hook; de poort mount alles opnieuw
 // per Clerk-sessie, dus er blijft niets van een vorige user staan.
+// `retain: false` (WP60 FC21): alleen de verse waarde, anders undefined.
 export function useLiveQuery<Q extends Query>(
   query: Q,
   args: FunctionArgs<Q>,
+  { retain = true }: { retain?: boolean } = {},
 ): FunctionReturnType<Q> | undefined {
   const focused = useIsFocused();
   const appState = useAppState();
   const authState = useAuthState();
   const live = screenQueryIsLive({ focused, appState, authState });
-  return useRetainedQuery(query, args, live);
+  return useRetainedQuery(query, args, live, retain);
 }
 
 // De ene query achter de auth-poort (users.current). Hangt niet van focus af:
@@ -49,20 +51,21 @@ export function useSessionQuery<Q extends Query>(
 ): FunctionReturnType<Q> | undefined {
   const appState = useAppState();
   const live = sessionQueryIsLive({ query: getFunctionName(query), appState, ...session });
-  return useRetainedQuery(query, args, live);
+  return useRetainedQuery(query, args, live, true);
 }
 
 function useRetainedQuery<Q extends Query>(
   query: Q,
   args: FunctionArgs<Q>,
   live: boolean,
+  retain: boolean,
 ): FunctionReturnType<Q> | undefined {
   const rest = [live ? args : "skip"] as OptionalRestArgsOrSkip<Q>;
   const result = useQuery(query, ...rest);
   const key = `${getFunctionName(query)}:${JSON.stringify(args)}`;
   const last = useRef<{ key: string; value: FunctionReturnType<Q> } | null>(null);
   if (result !== undefined) last.current = { key, value: result };
-  if (result !== undefined) return result;
+  if (result !== undefined || !retain) return result;
   // Alleen de waarde van dezelfde query met dezelfde args.
   return last.current?.key === key ? last.current.value : undefined;
 }

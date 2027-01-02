@@ -5,7 +5,8 @@ import { Text } from "./Text";
 
 type Props<K extends string> = {
   tabs: readonly { key: K; title: string }[];
-  selected: K;
+  // null: nog geen keuze te tonen (WP60 FC21).
+  selected: K | null;
   onSelect: (key: K) => void;
 };
 

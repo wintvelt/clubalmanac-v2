@@ -3,6 +3,8 @@
 // Spec: docs/work-packages/WP32-thuisgroep-ui-fixes.md, invarianten 1–8,
 // besluiten Wouter 2026-11-17, A1–A10.
 
+import { groupPath } from "./groupRoutes";
+
 export type HomeGroup =
   | { kind: "group"; groupId: string; name: string }
   | { kind: "none" }
@@ -48,6 +50,15 @@ export function groupIdOfPath(pathname: string): string | null {
 function isGroupPage(pathname: string, groupId: string): boolean {
   const parsed = parseGroupPath(pathname);
   return parsed !== null && parsed.groupId === groupId && (parsed.rest === "" || parsed.rest === "/");
+}
+
+// Een scherm in de Home-stack, zoals de navigatie het bewaart.
+export type StackRoute = { name: string; params?: object };
+
+export function isGroupRoute(route: StackRoute | undefined, groupId: string): boolean {
+  return (
+    route?.name === "groep/[groupId]/index" && (route.params as { groupId?: string } | undefined)?.groupId === groupId
+  );
 }
 
 type Tab = "home" | "mijn-fotos" | "profiel" | "instellingen" | "toevoegen";
@@ -121,4 +132,18 @@ export function homeButton(input: { pathname: string; homeGroup: HomeGroup; came
   // Een andere tab: rechtstreeks vanaf Mijn groepen gekomen, dan daarheen terug.
   if (cameFrom === MY_GROUPS) return toMyGroups;
   return toHomeGroup ?? toMyGroups;
+}
+
+// WP60 FC22: wat Home uit de stack haalt, geteld vanaf onder. Na een tik op een
+// melding kan er een tweede groepspagina in liggen. WP32 A3: Mijn groepen blijft
+// liggen, met daarop de thuisgroep.
+export function homeStackMove(
+  stack: readonly StackRoute[],
+  target: HomeButtonTarget,
+): { dismiss: number; push: string | null } {
+  if (target.kind === "none") return { dismiss: 0, push: null };
+  const above = (keep: number) => Math.max(0, stack.length - keep);
+  if (target.kind === "myGroups") return { dismiss: above(1), push: null };
+  if (isGroupRoute(stack[1], target.groupId)) return { dismiss: above(2), push: null };
+  return { dismiss: above(1), push: groupPath(target.groupId) };
 }

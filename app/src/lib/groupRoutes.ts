@@ -5,6 +5,13 @@ export function groupPath(groupId: string): string {
   return `/groep/${encodeURIComponent(groupId)}`;
 }
 
+// WP60 FC20: de groep onder het doel van een melding, op de tab van dat doel.
+export type BackTab = "albums" | "films" | "geld";
+
+export function groupTabPath(groupId: string, tab: BackTab): string {
+  return `${groupPath(groupId)}?tab=${tab}`;
+}
+
 export function albumPath(groupId: string, albumId: string): string {
   return `${groupPath(groupId)}/album/${encodeURIComponent(albumId)}`;
 }
