@@ -4,6 +4,7 @@ import {
   groupIdOfPath,
   homeButton,
   homeGroupOf,
+  homeStackMove,
   trackTabOrigin,
   type HomeGroup,
   type TabOrigin,
@@ -285,5 +286,40 @@ describe("homeButton: icoon, bestemming en label van de Home-knop", () => {
         expect(press(pathname, UNKNOWN, cameFrom).target.kind).not.toBe("group");
       }
     }
+  });
+});
+
+// --- homeStackMove (WP32 A3; WP60 FC22) ---------------------------------------------
+
+describe("homeStackMove: wat Home uit de stack haalt", () => {
+  const INDEX = { name: "index" };
+  const group = (groupId: string, tab?: string) => ({ name: "groep/[groupId]/index", params: { groupId, ...(tab ? { tab } : {}) } });
+  const film = { name: "groep/[groupId]/film/[filmId]", params: { groupId: "g1", filmId: "f1" } };
+  const toG1 = { kind: "group", groupId: "g1" } as const;
+
+  it("naar Mijn groepen: alles erboven weg", () => {
+    expect(homeStackMove([INDEX, group("g1"), film], { kind: "myGroups" })).toEqual({ dismiss: 2, push: null });
+    expect(homeStackMove([INDEX], { kind: "myGroups" })).toEqual({ dismiss: 0, push: null });
+  });
+
+  it("de thuisgroep ligt op Mijn groepen: alles daarboven weg", () => {
+    expect(homeStackMove([INDEX, group("g1"), film], toG1)).toEqual({ dismiss: 1, push: null });
+    expect(homeStackMove([INDEX, group("g1")], toG1)).toEqual({ dismiss: 0, push: null });
+  });
+
+  it("na een tik: ook een tweede pagina van dezelfde of een andere groep weg", () => {
+    expect(homeStackMove([INDEX, group("g1"), film, group("g1", "films"), film], toG1)).toEqual({ dismiss: 3, push: null });
+    expect(homeStackMove([INDEX, group("g1"), group("g2", "films"), film], toG1)).toEqual({ dismiss: 2, push: null });
+  });
+
+  it("een andere groep op die plek: eerst leeg, dan de thuisgroep", () => {
+    expect(homeStackMove([INDEX, group("g2"), group("g1", "films"), film], toG1)).toEqual({ dismiss: 3, push: "/groep/g1" });
+    expect(homeStackMove([INDEX], toG1)).toEqual({ dismiss: 0, push: "/groep/g1" });
+  });
+
+  it("nog geen stack, of niets te doen", () => {
+    expect(homeStackMove([], toG1)).toEqual({ dismiss: 0, push: "/groep/g1" });
+    expect(homeStackMove([], { kind: "myGroups" })).toEqual({ dismiss: 0, push: null });
+    expect(homeStackMove([INDEX, film], { kind: "none" })).toEqual({ dismiss: 0, push: null });
   });
 });
